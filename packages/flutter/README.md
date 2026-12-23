@@ -1,39 +1,17 @@
-<!--
-This README describes the package. If you publish this package to pub.dev,
-this README's contents appear on the landing page for your package.
+# lumen_player
 
-For information about how to write a good package README, see the guide for
-[writing package pages](https://dart.dev/tools/pub/writing-package-pages).
-
-For general information about developing packages, see the Dart guide for
-[creating packages](https://dart.dev/guides/libraries/create-packages)
-and the Flutter guide for
-[developing packages and plugins](https://flutter.dev/to/develop-packages).
--->
-
-TODO: Put a short description of the package here that helps potential users
-know whether this package might be useful for them.
-
-## Features
-
-TODO: List what your package can do. Maybe include images, gifs, or videos.
-
-## Getting started
-
-TODO: List prerequisites and provide or point to information on how to
-start using the package.
-
-## Usage
-
-TODO: Include short and useful examples for package users. Add longer examples
-to `/example` folder.
+Lumen for Flutter, on AVPlayer (iOS) and Media3 ExoPlayer (Android) through `video_player`. See the [main README](../../README.md) for all options.
 
 ```dart
-const like = 'sample';
+final controller = LumenController(
+  config: LumenConfig.fromJson({'autoplay': true, 'theme': {'accent': '#6fd3ff'}}),
+);
+controller.open(const MediaItem('https://example.com/film.m3u8', id: 'film-1', title: 'Film'));
+
+LumenPlayer(controller: controller);                  // inside a page, 16:9
+LumenPlayer(controller: controller, fullPage: true);  // fills its own page
 ```
 
-## Additional information
+Call `controller.dispose()` when done. Your app needs `uses-material-design: true` for the icons and, on Android, the `INTERNET` permission. Pass a `LumenStorage` to remember positions.
 
-TODO: Tell users more about the package: where to find more information, how to
-contribute to the package, how to file issues, what response they can expect
-from the package authors, and more.
+`video_player` does not offer in-stream HLS subtitles, DRM or picture in picture. List subtitles as separate files in `textTracks`.

@@ -1,5 +1,8 @@
-/// A Calculator.
-class Calculator {
-  /// Returns [value] plus 1.
-  int addOne(int value) => value + 1;
-}
+/// A configurable video player for links and local files.
+library;
+
+export 'src/config.dart';
+export 'src/controller.dart';
+export 'src/media.dart';
+export 'src/player.dart';
+export 'src/subtitles.dart' show Cue, parseCues;

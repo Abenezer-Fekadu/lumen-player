@@ -12,7 +12,7 @@ const start = $('start'), panel = $('panel'), link = $<HTMLInputElement>('link')
 const appButtons: PlayerPlugin = {
   name: 'app-buttons',
   setup({ player }) {
-    player.addControl({ id: 'customise', slot: 'top', label: 'Customise', icon: 'M4 20a1 1 0 0 0 1 1h3.2a2 2 0 0 0 1.4-.6L20.300 9.700a2.400 2.400 0 0 0 0-3.400l-2.600-2.600a2.400 2.400 0 0 0-3.400 0L3.600 14.400A2 2 0 0 0 3 15.800V20zm11-13.600 2.600 2.600-9.600 9.600H5v-2.600z', onPress: () => { panel.hidden = !panel.hidden; } });
+    player.addControl({ id: 'customise', slot: 'top', label: 'Customise', icon: 'M4 20a1 1 0 0 0 1 1h3.2a2 2 0 0 0 1.4-.6L20.300 9.700a2.400 2.400 0 0 0 0-3.400l-2.600-2.600a2.400 2.400 0 0 0-3.400 0L3.600 14.400A2 2 0 0 0 3 15.800V20zm11-13.600 2.600 2.600-9.600 9.600H5v-2.600z', onPress: () => showPanel(panel.hidden) });
     player.addControl({ id: 'close', slot: 'top', label: 'Close video', icon: icons.close, onPress: () => player.unload() });
   },
 };
@@ -23,8 +23,14 @@ player.on('itemchange', (item) => {
   start.hidden = !!item;
   document.title = item?.title ? `${item.title} – Lumen` : 'Lumen Player';
   if (item) document.querySelector('lumen-player')?.focus({ preventScroll: true });
-  else { panel.hidden = true; renderRecent(); }
+  else { showPanel(false); renderRecent(); }
 });
+
+/** Keeps the controls on screen while they are being changed. */
+function showPanel(on: boolean) {
+  panel.hidden = !on;
+  player.hold('customise', on);
+}
 
 // ---- opening ----
 function openLink(input: string) {
@@ -150,7 +156,7 @@ $('custom').append(...groups.map(([name, fields]) => {
   return set;
 }));
 showConfig();
-$('closePanel').addEventListener('click', () => { panel.hidden = true; });
+$('closePanel').addEventListener('click', () => showPanel(false));
 $('copy').addEventListener('click', async (e) => {
   const b = e.currentTarget as HTMLButtonElement;
   try { await navigator.clipboard.writeText($('config').textContent!); b.textContent = 'Copied'; } catch { b.textContent = 'Select and copy'; }

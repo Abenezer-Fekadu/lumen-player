@@ -214,7 +214,8 @@ test('customise panel changes the player live', async (page, t) => {
   await page.getByLabel('Accent').fill('#6fd3ff');
   await page.getByRole('checkbox', { name: 'Volume' }).uncheck();
   await page.getByLabel('Skip by').selectOption({ label: '30 seconds' });
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(3500);
+  assert.ok((await t.state()).controlsVisible, 'controls hid while being customised');
   await t.shot('customise');
   assert.deepEqual(JSON.parse(await page.textContent('#config')), { theme: { accent: '#6fd3ff' }, controls: { volume: false }, seekStep: 30 });
   assert.equal(await page.locator('lumen-player').locator('.vol').count(), 0);

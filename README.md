@@ -1,0 +1,130 @@
+# Lumen Player
+
+A video player for links and local files. Use it as a finished app, or put it inside your own web, React Native, Flutter or native app. One configuration format works everywhere.
+
+| You are building with | Use | Plays with |
+| --- | --- | --- |
+| Any website or web framework | `packages/web` | The browser's `<video>`, with [hls.js](https://github.com/video-dev/hls.js) and [dash.js](https://github.com/Dash-Industry-Forum/dash.js) loaded only when needed |
+| React Native / Expo | `packages/react-native` | AVPlayer, Media3 ExoPlayer (via [expo-video](https://docs.expo.dev/versions/latest/sdk/video/)) |
+| Flutter | `packages/flutter` | AVPlayer, Media3 ExoPlayer (via [video_player](https://pub.dev/packages/video_player)) |
+| Ionic, Capacitor, .NET MAUI, Kotlin, Swift | `lumen-embed.html` in a WebView | Same as web |
+
+`packages/core` holds the shared logic for web and React Native: state, playlists, resume, subtitles, power policy and plugins. The apps are in `apps/web`, `apps/mobile` and `packages/flutter/example`.
+
+## Run it
+
+```sh
+npm install
+npm run dev                                  # web app
+npm run build && npm run android -w lumen-mobile-app   # or: ios (needs a Mac with Xcode)
+cd packages/flutter/example && flutter run   # Flutter example
+```
+
+The mobile app contains native code, so it runs as its own build and not inside Expo Go.
+
+## Use it
+
+**Web**
+
+```js
+import { createPlayer } from '@lumen-player/web';
+
+const player = createPlayer('#video', { theme: { accent: '#6fd3ff' }, seekStep: 15 });
+player.load({ src: 'https://example.com/film.m3u8', title: 'Film', poster: 'poster.jpg' });
+```
+
+or as an element: `<lumen-player src="film.mp4" video-title="Film"></lumen-player>`. For files chosen by the viewer, use `openFiles(player, input.files)`.
+
+**React Native**
+
+```tsx
+import { VideoPlayer, usePlayer } from '@lumen-player/react-native';
+
+const player = usePlayer({ autoplay: true });
+useEffect(() => { player.load('https://example.com/film.m3u8'); }, [player]);
+return <VideoPlayer player={player} />;   // presentation="screen" when it fills the screen
+```
+
+**Flutter**: see [packages/flutter](packages/flutter/README.md).
+
+**Anything with a WebView**: ship `packages/web/dist/lumen-embed.html` with your app. Set `window.LumenOptions` before it loads, run `LumenEmbed.receive('{"lumen":1,"call":"load","args":[{"src":"…"}]}')` to control it, and expose an object named `LumenHost` with `postMessage(json)` to hear `ready`, `state`, `tracks`, `time`, `progress`, `ended` and `error`. In an iframe, use `postMessage` and list the parent's origin in the page's `lumen-origins` tag.
+
+The packages are not published. Install them from this workspace, or publish them under your own scope.
+
+## Media items
+
+```js
+{
+  src, id, title, subtitle, poster, headers, startTime,
+  type: 'hls' | 'dash' | 'file',                          // detected when left out
+  textTracks: [{ label: 'English', language: 'en', src: 'en.vtt', default: true }],   // .srt works too
+  chapters: [{ start: 0, title: 'Opening' }],
+  markers: [{ kind: 'intro', start: 30, end: 95 }, { kind: 'credits', start: 2700, end: 2790 }],
+  thumbnails: 'storyboard.vtt',                           // seek previews, web only
+  drm: { type: 'widevine', licenseServer: '…' },          // web and React Native
+}
+```
+
+Give each item a stable `id` so "continue watching" survives changing links. Pass an array to `load` for a playlist; a `credits` marker then offers the next episode.
+
+## Options
+
+All are optional and can be changed while playing with `player.configure({ … })`. The full list with defaults is in [`config.ts`](packages/core/src/config.ts).
+
+| Option | What it does |
+| --- | --- |
+| `theme` | `accent`, `onAccent`, `foreground`, `surface`, `backdrop`, `radius`, `scale`, `fontFamily` |
+| `controls` | Turn each control on or off: `seekButtons`, `subtitles`, `quality`, `pip`, `lock`, … |
+| `labels` | Every word on screen, for translation |
+| `seekStep`, `rates`, `hideDelay`, `gestures`, `keyboard`, `fit` | Behaviour |
+| `preferredAudioLanguage`, `preferredTextLanguage` | Chosen automatically when available |
+| `remember`, `storage` | Resume position and preferences; `storage` can be your own server |
+| `background` | Keep playing with the app in the background (mobile) |
+| `power` | See below |
+| `plugins` | See below (web and React Native) |
+
+## Plugins
+
+```js
+const signedUrls = {
+  name: 'signed-urls',
+  setup({ player, transformItem }) {
+    transformItem(async (item) => ({ ...item, src: await sign(item.src) }));
+    player.addControl({ id: 'share', label: 'Share', icon: '<svg path data>', onPress: share });
+    return player.on('progress', ({ item, time }) => saveToServer(item.id, time));
+  },
+};
+```
+
+To play through something else (libVLC, Chromecast, ...), implement the `MediaEngine` interface from the core. To draw your own interface, pass `ui: false` on web, or use `usePlayerState` in React Native.
+
+## Speed and battery
+
+- Video is decoded by the platform's own player, which uses the hardware decoder when the device has one for that format.
+- While controls are hidden the interface does nothing: no DOM changes on web, no widget builds in Flutter, and the React Native controls are removed. The first two are checked by tests.
+- Automatic quality never exceeds what the player's size can show (web), or `power.maxHeight`.
+- `power.saver: 'auto'` limits quality to 720p when the phone is in low-power mode, or a browser reports 20% battery or less.
+- No blur effects over video, a true black background for OLED screens, and the screen is kept on only during playback.
+- hls.js and dash.js are separate files, fetched only for streams that need them.
+
+H.264, HEVC and AV1 differ by device: a format without hardware support uses much more battery. For your own catalogue, offer H.264 plus HEVC or AV1 and let the player choose.
+
+## Limits
+
+- **MKV and AVI** play on Android where the device has the codecs. Browsers and iOS mostly cannot play them. That would need a libVLC engine.
+- **Web pages are not videos.** YouTube or Netflix links do not work; use direct `.mp4`, `.m3u8` or `.mpd` links. Browsers also require the video's server to allow cross-origin requests for HLS and DASH.
+- **iPhone browsers** can only go full screen with Apple's own controls.
+- **Quality choice on React Native** is an upper limit, not an exact pick.
+- **Flutter** has no in-stream HLS subtitles, DRM, picture in picture or plugins; saver mode fixes one quality instead of adapting below a limit.
+- **DRM** settings are passed to the engines but have not been tested against a licence server.
+
+## Tests
+
+```sh
+npm test              # core logic
+npm run test:e2e      # web player and embed in Chromium, on generated streams (needs ffmpeg and Playwright)
+npm run typecheck
+cd packages/flutter && flutter test
+```
+
+Licensed under MIT. The engines keep their own licences: hls.js Apache-2.0, dash.js BSD-3-Clause, expo-video MIT, video_player BSD-3-Clause.
