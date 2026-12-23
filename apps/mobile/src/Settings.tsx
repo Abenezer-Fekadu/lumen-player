@@ -3,6 +3,7 @@ import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } fr
 import { findSettings, getSetting, getTheme, matters, settingGroups, settingParts, SubtitleText, themes, type AppTheme, type Player, type SettingField, type SettingGroup } from '@lumen-player/react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { About } from './About';
+import { News } from './News';
 import { VideoRow } from './FileList';
 import type { Entry } from './model';
 import { useBack } from './screens';
@@ -30,7 +31,7 @@ const ThemeCard = ({ t, on, onPress }: { t: AppTheme; on: boolean; onPress: () =
 
 /** The pages, by what they are about. */
 const shelves: [title: string, pages: string[]][] = [['Player', ['Playback', 'Gestures', 'Buttons']], ['Look', ['Appearance', 'Subtitles']], ['Battery and privacy', ['Battery', 'Privacy']]];
-const aboutLine = `Version ${version}, updates, libraries`, ABOUT = 'About';
+const aboutLine = `Version ${version}, updates, libraries`, ABOUT = 'About', NEWS = 'What is new';
 
 /** Draws the settings that the player describes as data, so new ones show up here by themselves. */
 export function Settings({ player, onTheme, onChange, onReset, updates, onUpdates, onClose, active }: {
@@ -83,11 +84,11 @@ export function Settings({ player, onTheme, onChange, onReset, updates, onUpdate
   };
 
   const page = settingGroups.find((g) => g.title === section), theme = themes.find((t) => t.id === look.id) ?? themes[0];
-  const back = () => { if (section) setSection(null); else if (query) setQuery(''); else onClose(); };
+  const back = () => { if (section) setSection(section === NEWS ? ABOUT : null); else if (query) setQuery(''); else onClose(); };
   const found = findSettings(query, Platform.OS !== 'web'), native = (f: SettingField) => Platform.OS !== 'web' || f.on !== 'native';
   const wanted = query.trim().toLowerCase();
   const pages = wanted ? settingGroups.filter((g) => `${g.title} ${g.about}`.toLowerCase().includes(wanted)) : [];
-  const aboutFits = !!wanted && `${ABOUT} updates version libraries licences device github`.toLowerCase().includes(wanted);
+  const aboutFits = !!wanted && `${ABOUT} updates version libraries licences device github what is new release notes`.toLowerCase().includes(wanted);
   useBack(active, 'settings', back);
   const link = (g: SettingGroup, i: number) => (
     <Pressable key={g.title} accessibilityRole="button" onPress={() => setSection(g.title)} style={({ pressed }) => [s.section, i > 0 && s.line, pressed && { backgroundColor: c.raised }]}>
@@ -146,7 +147,8 @@ export function Settings({ player, onTheme, onChange, onReset, updates, onUpdate
             <View accessibilityRole="radiogroup" style={s.themes}>{themes.map((t) => <ThemeCard key={t.id} t={t} on={t.id === look.id} onPress={() => { onTheme(t.id); redraw((n) => n + 1); }} />)}</View>
           </View>
         )}
-        {section === ABOUT && <About updates={updates} onUpdates={onUpdates} />}
+        {section === ABOUT && <About updates={updates} onUpdates={onUpdates} onNews={() => setSection(NEWS)} />}
+        {section === NEWS && <News updates={updates} onUpdates={onUpdates} />}
         {page && settingParts(page).map((part) => <Card key={part.title} title={part.title}>{part.fields.filter((f) => native(f) && matters(player.config, f)).map(field)}</Card>)}
         {page?.title === 'Appearance' && (
           <Card title="Lists of videos">

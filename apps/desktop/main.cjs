@@ -71,8 +71,10 @@ function open() {
 function update() {
   if (!app.isPackaged) return;
   autoUpdater.on('error', () => {}); // offline, or nothing released yet
-  autoUpdater.on('update-downloaded', async ({ version }) => {
-    const { response } = await dialog.showMessageBox({ type: 'info', message: `Version ${version} is ready`, detail: 'Lumen restarts to finish the update.', buttons: ['Restart now', 'Later'], defaultId: 0, cancelId: 1 });
+  autoUpdater.on('update-downloaded', async ({ version, releaseNotes }) => {
+    // GitHub sends them as a web page.
+    const notes = typeof releaseNotes !== 'string' ? '' : releaseNotes.replace(/<li>\s*/g, '• ').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/\n\s*\n/g, '\n').trim();
+    const { response } = await dialog.showMessageBox({ type: 'info', message: `Version ${version} is ready`, detail: `${notes ? `What is new\n${notes}\n\n` : ''}Lumen restarts to finish the update.`, buttons: ['Restart now', 'Later'], defaultId: 0, cancelId: 1 });
     if (response === 0) autoUpdater.quitAndInstall();
   });
   autoUpdater.checkForUpdates()?.catch(() => {});

@@ -219,6 +219,11 @@ try {
   await page.getByText('AndroidX Media3 (ExoPlayer)').waitFor(); await page.waitForTimeout(300);
   await shot('libraries');
   await page.getByLabel('Close').last().click();
+  await page.getByRole('button', { name: 'What is new' }).click();
+  await page.getByText(/^Version \d+\.\d+\.\d+, installed$/).waitFor();
+  await shot('news');
+  await back(); // to About
+  await page.getByRole('button', { name: 'Libraries', exact: true }).waitFor();
   await back(); // to the settings, not out of them
   await page.getByRole('button', { name: 'Subtitles' }).click();
   await page.getByLabel('Edge of the letters').click(); await page.getByRole('radio', { name: 'Outline' }).click();

@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { requireOptionalNativeModule } from 'expo';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Platform } from 'react-native';
+import { Platform } from 'react-native';
 import app from '../app.json';
 import { read, type Answer, type Release } from './release';
 
@@ -17,28 +17,25 @@ const from = (app.expo.extra as { updates?: string } | undefined)?.updates;
 /** Not on iPhones and not in store versions, which are updated by the store. */
 export const updatable = !!native && !!from;
 
-const KEY = 'lumen:updates', EVERY = 6 * 3600_000;
-interface Kept { auto: boolean; at: number; later?: string }
+const KEY = 'lumen:updates';
 export type Stage = 'idle' | 'checking' | 'latest' | 'found' | 'loading' | 'ready' | 'failed';
 export interface Updates { stage: Stage; release: Release | null; part: number; problem: string; auto: boolean; /** Shown by itself, not asked for in the settings. */ offer: boolean; setAuto(on: boolean): void; check(): void; get(): void; later(): void }
 
-/** Looks for a new version when the app opens, a few times a day at most. */
+/** Looks for a new version every time the app starts, and asks whether to install it. */
 export function useUpdates(): Updates {
   const [s, set] = useState<{ stage: Stage; release: Release | null; part: number; problem: string; offer: boolean }>({ stage: 'idle', release: null, part: 0, problem: '', offer: false });
-  const [auto, keepAuto] = useState(true), kept = useRef<Kept>({ auto: true, at: 0 }), busy = useRef(false), path = useRef<string | null>(null);
-  const keep = (next: Partial<Kept>) => { kept.current = { ...kept.current, ...next }; void AsyncStorage.setItem(KEY, JSON.stringify(kept.current)).catch(() => {}); };
+  const [auto, keepAuto] = useState(true), busy = useRef(false), path = useRef<string | null>(null);
 
   const look = useCallback(async (quiet: boolean) => {
     if (!updatable || busy.current) return;
     busy.current = true;
     if (!quiet) set((x) => ({ ...x, stage: 'checking', problem: '' }));
     try {
-      const r = await fetch(`https://api.github.com/repos/${from}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } });
-      keep({ at: Date.now() });
+      const r = await fetch(`https://api.github.com/repos/${from}/releases?per_page=20`, { headers: { Accept: 'application/vnd.github+json' } });
       if (!r.ok) throw new Error(r.status === 404 ? 'No version can be found on GitHub. Its page may be private.' : 'GitHub is busy. Try again later.');
-      const release = read(await r.json() as Answer, version);
+      const release = read(await r.json() as Answer[], version);
       path.current = null;
-      if (release) set({ stage: 'found', release, part: 0, problem: '', offer: quiet && kept.current.later !== release.version });
+      if (release) set({ stage: 'found', release, part: 0, problem: '', offer: quiet });
       else if (!quiet) set((x) => ({ ...x, stage: 'latest', release: null }));
     } catch (e) { if (!quiet) set((x) => ({ ...x, stage: 'failed', problem: e instanceof TypeError ? 'Could not reach GitHub. Check the connection and try again.' : (e as Error).message })); }
     busy.current = false;
@@ -46,17 +43,16 @@ export function useUpdates(): Updates {
 
   useEffect(() => {
     if (!updatable) return;
-    const due = () => { if (kept.current.auto && Date.now() - kept.current.at > EVERY) void look(true); };
-    let sub: { remove(): void } | undefined, live = true;
+    let live = true;
     void AsyncStorage.getItem(KEY).then((t) => {
-      try { kept.current = { ...kept.current, ...JSON.parse(t ?? '{}') as Partial<Kept> }; } catch { /* start fresh */ }
+      let on = true;
+      try { on = (JSON.parse(t ?? '{}') as { auto?: boolean }).auto ?? true; } catch { /* start fresh */ }
       if (!live) return;
-      keepAuto(kept.current.auto);
-      due();
-      sub = AppState.addEventListener('change', (state) => { if (state === 'active') due(); });
+      keepAuto(on);
+      if (on) void look(true);
     }, () => {});
     const progress = native!.addListener('progress', ({ part }) => set((x) => (x.stage === 'loading' ? { ...x, part } : x)));
-    return () => { live = false; sub?.remove(); progress.remove(); };
+    return () => { live = false; progress.remove(); };
   }, [look]);
 
   const get = async () => {
@@ -78,8 +74,8 @@ export function useUpdates(): Updates {
   };
   return {
     ...s, auto,
-    setAuto: (on) => { keepAuto(on); keep({ auto: on }); },
+    setAuto: (on) => { keepAuto(on); void AsyncStorage.setItem(KEY, JSON.stringify({ auto: on })).catch(() => {}); },
     check: () => void look(false), get: () => void get(),
-    later: () => { if (s.release) keep({ later: s.release.version }); set((x) => ({ ...x, offer: false })); },
+    later: () => set((x) => ({ ...x, offer: false })),
   };
 }

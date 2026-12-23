@@ -1,6 +1,13 @@
 # Changelog
 
-The part for a version becomes the text of its release, which the app shows before it updates.
+The part for a version becomes the text of its release, which the app shows before it updates. The app carries all of it too: run `node tools/notes.mjs` after a change.
+
+## 0.3.2
+
+- The picture of a video comes from further into it, so episodes no longer all look the same, and black pictures are passed over.
+- The app looks for a new version every time it starts, and asks whether to install it.
+- An update shows what changed in every version since yours.
+- What is new, on the About page, opens inside the app and works without a connection.
 
 ## 0.3.1
 

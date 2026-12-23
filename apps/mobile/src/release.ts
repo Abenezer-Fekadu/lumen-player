@@ -1,4 +1,6 @@
-export interface Release { version: string; notes: string; url: string; size: number; sha256: string | null }
+/** What changed in a version, newest version first in lists. */
+export interface Note { version: string; lines: string[] }
+export interface Release { version: string; /** Every version since the installed one. */ news: Note[]; url: string; size: number; sha256: string | null }
 export interface Answer { tag_name?: string; body?: string; draft?: boolean; prerelease?: boolean; assets?: { name: string; browser_download_url: string; size: number; digest?: string | null }[] }
 
 export function newer(a: string, b: string) {
@@ -6,9 +8,17 @@ export function newer(a: string, b: string) {
   for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
   return false;
 }
-/** The release in GitHub's answer, if it is newer than this version and has an app to install. */
-export function read(answer: Answer, mine: string): Release | null {
-  const next = /^v?(\d+\.\d+\.\d+)$/.exec(answer.tag_name ?? '')?.[1], file = answer.assets?.find((a) => a.name.endsWith('.apk'));
-  if (!next || !file || answer.draft || answer.prerelease || !newer(next, mine) || !file.browser_download_url.startsWith('https://github.com/')) return null;
-  return { version: next, notes: (answer.body ?? '').replace(/^#+ */gm, '').replace(/\*\*/g, '').trim(), url: file.browser_download_url, size: file.size, sha256: /^sha256:([\da-f]{64})$/.exec(file.digest ?? '')?.[1] ?? null };
+/** The points of a text in Markdown, as plain sentences. */
+export const linesOf = (text: string) => text.split('\n').map((l) => l.replace(/^\s*([-*]|#+)\s+/, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\*\*|`/g, '').trim()).filter(Boolean);
+
+/** The newest release in GitHub's answer that this version can be replaced with, and what changed on the way there. */
+export function read(answers: Answer[], mine: string): Release | null {
+  const next = answers.flatMap((a) => {
+    const version = /^v?(\d+\.\d+\.\d+)$/.exec(a.tag_name ?? '')?.[1];
+    return version && !a.draft && !a.prerelease && newer(version, mine) ? [{ version, a, file: a.assets?.find((f) => f.name.endsWith('.apk') && f.browser_download_url.startsWith('https://github.com/')) }] : [];
+  }).sort((x, y) => (newer(x.version, y.version) ? -1 : 1));
+  const best = next.find((n) => n.file);
+  if (!best) return null;
+  const news = next.filter((n) => !newer(n.version, best.version)).map((n) => ({ version: n.version, lines: linesOf(n.a.body ?? '') })).filter((n) => n.lines.length);
+  return { version: best.version, news, url: best.file!.browser_download_url, size: best.file!.size, sha256: /^sha256:([\da-f]{64})$/.exec(best.file!.digest ?? '')?.[1] ?? null };
 }

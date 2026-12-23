@@ -228,18 +228,10 @@ class MediaModule : Module() {
     }
   }
   private fun still(context: Context, uri: Uri): ByteArray? {
-    if (Build.VERSION.SDK_INT >= 29 && uri.authority == "media") {
-      runCatching { return jpeg(context.contentResolver.loadThumbnail(uri, Size(640, 640), null)) }
-    }
+    runCatching { sceneOf(context, uri, 640) }.getOrNull()?.let { return jpeg(it) }
+    // Music has no scenes, but often a cover.
     val file = MediaMetadataRetriever()
-    try {
-      file.setDataSource(context, uri)
-      file.embeddedPicture?.let { return it }
-      val length = file.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0
-      val at = length * 100 // a tenth of the way, in microseconds
-      val frame = if (Build.VERSION.SDK_INT >= 27) file.getScaledFrameAtTime(at, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 640, 640) else file.getFrameAtTime(at)
-      return frame?.let(::jpeg)
-    } finally { file.release() }
+    try { file.setDataSource(context, uri); return file.embeddedPicture } finally { file.release() }
   }
 
   // ---- saving the picture on the screen ----

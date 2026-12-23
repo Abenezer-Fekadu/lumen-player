@@ -30,11 +30,11 @@ function device(): [string, string][] {
   return [['Plays in', 'This browser']];
 }
 
-export function About({ updates, onUpdates }: { updates: Updates; onUpdates: () => void }) {
+export function About({ updates, onUpdates, onNews }: { updates: Updates; onUpdates: () => void; onNews: () => void }) {
   const [listing, setListing] = useState(false);
   const links: [icon: Icon, name: string, about: string, run: () => void, away?: boolean][] = [
     ['github', 'GitHub', 'The source code of this app', () => open(HOME), true],
-    ['list', 'What is new', 'Every version and what changed', () => open(`${HOME}/releases`), true],
+    ['list', 'What is new', 'Every version and what changed', onNews],
     ['bug', 'Report a problem', 'Or ask for something new', () => open(`${HOME}/issues`), true],
     ['layers', 'Libraries', 'What this app is made with', () => setListing(true)],
   ];
@@ -61,7 +61,7 @@ export function About({ updates, onUpdates }: { updates: Updates; onUpdates: () 
       {updatable && (
         <Card title="Updates">
           <View style={s.row}>
-            <View style={{ flex: 1, gap: 2 }}><Text style={s.label}>Check for updates by itself</Text><Text style={ui.detail}>When the app opens</Text></View>
+            <View style={{ flex: 1, gap: 2 }}><Text style={s.label}>Check for updates by itself</Text><Text style={ui.detail}>Every time the app starts. It asks before it updates.</Text></View>
             <Toggle label="Check for updates by itself" on={updates.auto} onChange={updates.setAuto} />
           </View>
           <Pressable accessibilityRole="button" onPress={onUpdates} style={({ pressed }) => [s.check, pressed && { opacity: 0.7 }]}>
