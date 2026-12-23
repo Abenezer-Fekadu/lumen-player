@@ -11,7 +11,7 @@ The part for a version becomes the text of its release, which the app shows befo
 - Preview while sliding, and a camera button that saves the picture on screen.
 - Sleep timer and incognito mode.
 - Subtitle font, colour, outline, background and position.
-- A menu for every file, with details, sharing and deleting.
+- A menu for every file, with details, watched marks and deleting.
 - Rotation works, and the lists stay smooth with hundreds of videos.
 - Settings in sections, with a search, and an About page.
 - A new icon.

@@ -185,11 +185,12 @@ function Elsewhere({ player }: { player: Player }) {
 
 /**
  * Soft light in the empty bars around the picture. The video itself is not touched: a file gives a tiny still
- * every few seconds, a stream uses its poster, and without either the accent colour glows. Off while saving battery.
+ * now and then, a stream uses its poster, and without either the accent colour glows. Off while saving battery.
+ * Every frame of a fade draws the whole screen, so fades are short and rare.
  */
 function Ambient({ player }: { player: Player }) {
   const s = usePlayerState(player, (x) => ({
-    w: x.videoWidth, h: x.videoHeight, fit: x.fit, save: x.powerSave, pip: x.pip, ready: x.status === 'ready', on: x.wantsPlay && !x.waiting, item: x.item,
+    w: x.videoWidth, h: x.videoHeight, fit: x.fit, save: x.powerSave, pip: x.pip, ready: x.status === 'ready', on: x.wantsPlay, item: x.item,
   }));
   const [box, setBox] = useState({ w: 0, h: 0 }), [still, setStill] = useState<VideoThumbnail | null>(null);
   const bars = !s.save && !s.pip && s.ready && s.fit === 'contain' && box.h > 0 && Math.abs(box.w / box.h / (s.w && s.h ? s.w / s.h : 16 / 9) - 1) > 0.02;
@@ -199,7 +200,7 @@ function Ambient({ player }: { player: Player }) {
     let live = true;
     const look = () => void (player.engine as ExpoVideoEngine).frame(player.getState().currentTime + (s.on ? 2 : 0)).then((next) => { if (live && next) setStill(next); });
     look();
-    const timer = s.on ? setInterval(look, 10_000) : undefined;
+    const timer = s.on ? setInterval(look, 15_000) : undefined;
     return () => { live = false; clearInterval(timer); };
   }, [bars, s.on, s.item, player]);
   const uri = s.item?.picture || s.item?.poster, source = still ?? (uri ? { uri } : null);
@@ -211,7 +212,7 @@ function Ambient({ player }: { player: Player }) {
           <Rect width="100%" height="100%" fill="url(#lumenGlow)" />
         </Svg>
       )}
-      {bars && source && <><Picture accessible={false} source={source} style={styles.glow} contentFit="cover" blurRadius={still ? 5 : 40} transition={1500} /><View style={[StyleSheet.absoluteFill, styles.dusk]} /></>}
+      {bars && source && <><Picture accessible={false} source={source} style={styles.glow} contentFit="cover" blurRadius={still ? 5 : 40} transition={300} /><View style={[StyleSheet.absoluteFill, styles.dusk]} /></>}
     </View>
   );
 }

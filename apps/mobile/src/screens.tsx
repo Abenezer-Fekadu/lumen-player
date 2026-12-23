@@ -87,7 +87,8 @@ const Allow = ({ phone }: { phone: Phone }) => (
     <Primary label={phone.access === 'settings' ? 'Open system settings' : 'Allow access'} onPress={() => { if (phone.access === 'settings') openSettings(); else void phone.load(true); }} />
   </View>
 );
-const Busy = () => <ActivityIndicator color={c.accent} style={{ margin: 40 }} />;
+/** Stands still behind a playing video, where turning would draw the screen all the way through the film. */
+const Busy = () => <ActivityIndicator animating={useContext(Showing)} color={c.accent} style={{ margin: 40 }} />;
 const FAILED = 'The videos on this phone could not be listed. Pull down to try again.';
 
 interface FileScreen { phone: Phone; seen: Seen; play: Play; forget: (key: string) => void; addTo: (entry: Entry) => void; more: Actions }
