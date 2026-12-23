@@ -1,6 +1,6 @@
 // Drives the built web app in Chromium against real generated streams.
 import { createRequire } from 'node:module';
-import { mkdirSync, copyFileSync } from 'node:fs';
+import { mkdirSync, copyFileSync, readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 import { serve } from './server.mjs';
@@ -325,8 +325,8 @@ test('mark an intro, skip it next time', async (page, t) => {
   await page.keyboard.press('Escape');
   await page.reload();
   await t.link('/media/clip.mp4');
+  await t.until((s) => !s.paused && s.currentTime >= 15); // skipped by itself, and only once
   await t.do((p) => p.seek(0));
-  await t.until((s) => !s.paused);
   assert.deepEqual((await t.state()).markers.map((m) => [m.kind, Math.round(m.start), Math.round(m.end)]), [['intro', 0, 15], ['credits', 35, 40]]);
   await t.do((p) => p.configure({ autoSkip: false }));
   await lp.getByText('Skip intro').click();
@@ -487,6 +487,80 @@ test('comes back by itself after the connection drops', async (page, t) => {
   assert.equal((await t.state()).status, 'loading');
   await page.context().setOffline(false);
   await t.until((s) => s.status === 'ready' && !s.paused && !s.reconnecting && s.currentTime > 1.5);
+});
+
+test('picture sizes, subtitle style, sleep button', async (page, t) => {
+  const lp = page.locator('lumen-player');
+  await t.link('/media/clip.mp4');
+  await t.until((s) => s.status === 'ready' && !s.paused);
+  const shape = () => page.evaluate(() => { const r = document.querySelector('lumen-player').shadowRoot.querySelector('video').getBoundingClientRect(); return [r.width / r.height, r.width]; });
+  const button = lp.locator('button[aria-label^="Picture size"]');
+  const names = [];
+  for (let i = 0; i < 7; i++) {
+    await page.mouse.move(600 + i, 300);
+    await button.click();
+    names.push(await button.getAttribute('aria-label'));
+    const [ratio] = await shape(), want = { 3: 16 / 9, 4: 4 / 3, 5: 21 / 9 }[i + 1];
+    if (want) assert.ok(Math.abs(ratio - want) < 0.03, `${names.at(-1)}: ${ratio}`);
+    if (i === 3) await t.shot('fit-4-3');
+  }
+  assert.deepEqual(names.map((n) => n.slice(14)), ['Crop to fill', 'Stretch', '16:9', '4:3', '21:9', 'Original size', 'Best fit']);
+  await page.mouse.move(500, 300);
+  await lp.locator('button[aria-label="Sleep timer"]').click();
+  await lp.getByText('15 minutes').click();
+  await page.keyboard.press('Escape');
+  await page.mouse.move(520, 300);
+  await lp.locator('button[aria-label="Sleep timer, 15 min left"]').waitFor();
+  await t.do((p) => { p.addTextTrack({ label: 'x', content: '1\n00:00:00,000 --> 00:01:00,000\nHello there' }); p.configure({ subtitles: { edge: 'outline', background: 'rgba(0,0,0,0)', color: '#ffe066', font: 'serif', bold: true, position: 0.2 } }); });
+  await lp.getByText('Hello there').waitFor();
+  const look = await lp.getByText('Hello there').evaluate((e) => { const s = getComputedStyle(e); return [s.color, s.fontWeight, s.textShadow !== 'none', s.fontFamily.includes('Georgia')]; });
+  assert.deepEqual(look, ['rgb(255, 224, 102)', '700', true, true]);
+  await t.shot('subtitle-style');
+});
+
+test('a picture of the moment under the pointer', async (page, t) => {
+  await t.link('/media/clip.mp4');
+  await t.until((s) => s.status === 'ready' && !s.paused);
+  await t.do((p) => p.pause());
+  await page.mouse.move(600, 300);
+  const line = await page.locator('lumen-player').locator('.seek').boundingBox();
+  const y = line.y + line.height / 2;
+  await page.mouse.move(line.x + line.width / 4, y);
+  await page.mouse.down();
+  await page.mouse.move(line.x + line.width / 2, y, { steps: 6 });
+  await page.waitForFunction(() => { const v = document.querySelector('lumen-player').shadowRoot.querySelector('.peek.seen'); return v && !v.seeking && Math.abs(v.currentTime - 20) < 1; });
+  assert.ok((await t.state()).currentTime < 10, 'the film itself moved while dragging');
+  await t.shot('preview');
+  await page.mouse.up();
+  await t.until((s) => Math.abs(s.currentTime - 20) < 1);
+  await t.do((p) => p.unload());
+  await page.waitForFunction(() => !document.querySelector('lumen-player').shadowRoot.querySelector('.peek'));
+});
+
+test('the camera button saves the picture', async (page, t) => {
+  await t.link('/media/hls/main.m3u8');
+  await t.until((s) => s.status === 'ready' && !s.paused);
+  await page.mouse.move(600, 300);
+  const [file] = await Promise.all([page.waitForEvent('download'), page.locator('lumen-player').locator('button[aria-label="Save this picture"]').click()]);
+  assert.match(file.suggestedFilename(), / 0\.\d\d\.png$/);
+  const png = readFileSync(await file.path());
+  assert.deepEqual([png.toString('latin1', 1, 4), png.readUInt32BE(16) / png.readUInt32BE(20) > 1.7, png.length > 5000], ['PNG', true, true]);
+  await page.locator('lumen-player').getByText('Picture saved').waitFor();
+});
+
+test('incognito leaves nothing behind', async (page, t) => {
+  await page.click('#settings');
+  await page.locator('#custom summary', { hasText: 'Privacy' }).click();
+  await page.getByLabel('Incognito mode').check();
+  assert.equal(await page.locator('#custom').getByText('When I leave the app').count(), 0); // only on phones
+  const before = await page.evaluate(() => JSON.stringify(Object.entries(localStorage).filter(([k]) => k !== 'lumen:custom')));
+  await t.link('/media/clip.mp4');
+  await t.until((s) => s.status === 'ready' && !s.paused);
+  await t.do((p) => p.seek(20));
+  await t.until((s) => s.currentTime > 21);
+  await t.do((p) => { p.setVolume(0.4); p.unload(); });
+  assert.equal(await page.evaluate(() => JSON.stringify(Object.entries(localStorage).filter(([k]) => k !== 'lumen:custom'))), before);
+  await page.locator('#private').waitFor();
 });
 
 test('settings are kept, and reset', async (page, t) => {

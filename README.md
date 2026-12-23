@@ -21,7 +21,7 @@ npm run build && npm run android -w lumen-mobile-app   # or: ios (needs a Mac wi
 cd packages/flutter/example && flutter run   # Flutter example
 ```
 
-The mobile app contains native code, so it runs as its own build and not inside Expo Go. It has five tabs: all videos on the phone, folders, network links, playlists and history. Search, view and filter options, and settings are at the top.
+The mobile app contains native code, so it runs as its own build and not inside Expo Go. It has five tabs: all videos on the phone, folders, network links, playlists and history. Search, view and filter options, and settings are at the top. The menu of a file plays it as sound only, finds subtitles, adds it to a playlist, marks it as watched, shows information or deletes it.
 
 Public videos to test with:
 
@@ -70,7 +70,7 @@ The packages are not published. Install them from this workspace, or publish the
   markers: [{ kind: 'intro', start: 30, end: 95 }, { kind: 'credits', start: 2700, end: 2790 }],
   series: 'my-show',                                      // viewers' own intro marks are shared within a series
   ref: '…',                                               // whatever your app needs to open it again from the history
-  thumbnails: 'storyboard.vtt',                           // seek previews, web only
+  thumbnails: 'storyboard.vtt',                           // a sheet of seek previews; not needed for plain files. Web and React Native
   drm: { type: 'widevine', licenseServer: '…' },          // web and React Native
 }
 ```
@@ -92,10 +92,14 @@ All are optional and can be changed while playing with `player.configure({ … }
 | `ambient` | Soft light in the colours of the video in the empty bars. Off while saving battery. On phones the colours come from a still of a local file every 10 seconds, or from the poster or accent colour for streams and in Flutter |
 | `reconnect` | How often to try again when the connection drops |
 | `subtitleProvider`, `files` | Online subtitle search, and picking or saving files. See below |
-| `seekStep`, `rates`, `hideDelay`, `keyboard`, `fit` | Behaviour |
+| `seekStep`, `rates`, `hideDelay`, `keyboard` | Behaviour |
+| `fit` | `'contain'`, `'cover'`, `'fill'`, `'16:9'`, `'4:3'`, `'21:9'` or `'original'`. The button goes through them, and `player.cycleFit()` does the same |
 | `preferredAudioLanguage`, `preferredTextLanguage` | Chosen automatically when available |
 | `remember`, `storage` | Resume position, history and preferences; `storage` can be your own server |
-| `background` | Keep playing with the app in the background (mobile) |
+| `background` | What happens when the app is left: `true` plays on, `'pip'` shrinks to a small window, `false` pauses (mobile) |
+| `rotation` | `'auto'` turns to landscape in full screen for wide videos, `'system'` follows the phone, or `'landscape'` / `'portrait'` (React Native) |
+| `subtitles` | `color`, `background`, `edge`, `font`, `bold`, `scale`, `position` |
+| `incognito` | Nothing is remembered while it is on. What was kept before stays |
 | `power` | See below |
 | `plugins` | See below (web and React Native) |
 
@@ -111,6 +115,13 @@ All are optional and can be changed while playing with `player.configure({ … }
 - **Online subtitles**: `subtitleProvider: publicSubtitles()` finds subtitles from [OpenSubtitles](https://www.opensubtitles.com) by the title of the video, without an account or key. It uses two public services of Stremio, which sees the titles that are searched; pass your own `catalogue` and `subtitles` addresses for other add-ons of the same protocol. `openSubtitles({ apiKey })` uses the official API instead, which needs a key. Downloaded subtitles are kept for the video and can be saved as a file. Any other service works if it implements `SubtitleProvider`.
 - **Settings screens**: `settingGroups` describes every option a viewer may change, in sections, so an app can draw its own settings with `getSetting` and `withSetting`.
 
+## Notification, casting and previews
+
+- **Notification and lock screen** (Android, React Native): title, picture, play, skip, next and previous. The picture is the item's `poster`, or a frame of a local file. iOS shows Apple's own controls. On the web the browser's media controls are used.
+- **Casting** (Android, React Native): the cast button lists Chromecasts and TVs that speak DLNA on the same Wi-Fi. The TV loads links itself; files on the phone are served to it by the app, only while casting and under an address with a random part. Android asks for no extra permission. Subtitles are sent to Chromecasts, not to DLNA TVs. In browsers the button opens the browser's own list of screens, where it has one.
+- **Pictures**: the camera button saves the present frame in the video's own size: on Android under Pictures/Lumen, in browsers as a download, in Flutter through `saveSnapshot`. Not offered on iOS yet. Browsers refuse it for links whose server does not allow other sites to read the video, and protected (DRM) video cannot be saved anywhere.
+- **Previews**: dragging the timeline shows the moment under the finger. Files are looked up directly; HLS and DASH streams need `thumbnails`. Turn it off with `controls.preview`.
+
 ## Plugins
 
 ```js
@@ -124,7 +135,7 @@ const signedUrls = {
 };
 ```
 
-To play through something else (libVLC, Chromecast, ...), implement the `MediaEngine` interface from the core. To draw your own interface, pass `ui: false` on web, or use `usePlayerState` in React Native.
+To play through something else (libVLC, ...), implement the `MediaEngine` interface from the core. To draw your own interface, pass `ui: false` on web, or use `usePlayerState` in React Native.
 
 ## Speed and battery
 
@@ -146,8 +157,21 @@ H.264, HEVC and AV1 differ by device: a format without hardware support uses muc
 - **Separate audio files** are played by a second player and kept in step with the picture, which uses more battery than a track inside the video.
 - **The Network tab** plays links. It does not browse shared folders (SMB, DLNA).
 - **Quality choice on React Native** is an upper limit, not an exact pick.
-- **Flutter** has no in-stream HLS subtitles, DRM, picture in picture or plugins; saver mode fixes one quality instead of adapting below a limit.
+- **Casting** has been tested against a simulated TV only, not against a real Chromecast or television.
+- **Flutter** has no casting, notification controls, in-stream HLS subtitles, DRM, picture in picture or plugins; saver mode fixes one quality instead of adapting below a limit.
 - **DRM** settings are passed to the engines but have not been tested against a licence server.
+
+## Releases and updates
+
+To publish a version, raise `version` in `apps/mobile/app.json`, write what is new in `CHANGELOG.md`, and push to `main`. The workflow in `.github/workflows/release.yml` tests and builds it, and makes a [release](https://github.com/Abenezer-Fekadu/lumen-player/releases) with the Android app (64-bit phones) and the single-file web player.
+
+The Android app looks at the newest release when it opens, at most every six hours, shows what is new, and downloads and installs it after a tap. This can be turned off, and there is a check by hand under Settings, Updates. The repository has to be public for that: the app holds no GitHub password.
+
+Android only accepts an update signed with the key of the installed app. The key is not in this repository. The workflow reads it from two repository secrets (Settings, Secrets and variables, Actions): `LUMEN_KEYSTORE_BASE64` and `LUMEN_KEYSTORE_PASSWORD`. Keep a copy: without it, nobody can update without uninstalling first.
+
+For the Play Store, remove `extra.updates` from `app.json`. The permissions and the Updates page go with it, as the store does not accept apps that update themselves.
+
+The icons are drawn by `node tools/make-icons.mjs`.
 
 ## Tests
 

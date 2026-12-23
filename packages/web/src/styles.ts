@@ -14,7 +14,14 @@ export const css = /* css */ `
 video, .poster { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:var(--lp-backdrop) }
 .ambient video { background:none }
 .glow { position:absolute; inset:-6%; width:112%; height:112%; filter:blur(38px) saturate(1.35) brightness(.72) }
-.cover video, .cover .poster { object-fit:cover }
+.cover video, .cover .poster { object-fit:cover } .stretch video, .stretch .poster { object-fit:fill }
+.shaped video, .own video { inset:auto; left:50%; top:50%; transform:translate(-50%,-50%) }
+.shaped video { width:min(100cqw,calc(100cqh*var(--shape))); height:min(100cqh,calc(100cqw/var(--shape))); object-fit:fill }
+.own video { width:min(100cqw,var(--own-w)); height:min(100cqh,var(--own-h)) }
+.shape { position:absolute; inset:0; display:grid; place-items:center; font-size:7px; font-weight:800; letter-spacing:-.3px }
+.sleep { gap:4px; padding:0 6px } .left { font-size:.85em; font-weight:700; color:var(--lp-accent) } .left:empty { display:none }
+.private { color:var(--lp-accent); padding:0 6px; display:grid; place-items:center; font-size:.9em }
+.mark { position:relative; width:26px; height:26px; display:grid; place-items:center; flex:none } .mark svg { width:24px; height:24px; opacity:1 }
 .poster { background:none; transition:opacity .25s }
 button { all:unset; box-sizing:border-box; cursor:pointer; color:inherit; display:inline-flex; align-items:center; justify-content:center }
 button:focus-visible, [role=slider]:focus-visible { outline:2px solid var(--lp-accent); outline-offset:2px; border-radius:8px }
@@ -55,6 +62,7 @@ svg { width:1.7em; height:1.7em; fill:currentColor; display:block; flex:none }
 .tip { position:absolute; bottom:28px; left:0; pointer-events:none; text-align:center; opacity:0; width:max-content; max-width:240px }
 .seek:hover .tip, .seek.drag .tip { opacity:1 }
 .tip .thumb { border-radius:8px; margin:0 auto 6px; border:2px solid var(--lp-fg); background-repeat:no-repeat; box-sizing:content-box }
+.peek { width:100%; height:100%; object-fit:cover; display:block; border-radius:6px; inset:auto; position:static; opacity:0; transition:opacity .15s } .peek.seen { opacity:1 }
 .tip b { display:inline-block; background:var(--lp-surface); padding:3px 9px; border-radius:7px; font-weight:600; font-size:.9em }
 
 .vol { display:flex; align-items:center; pointer-events:auto }
@@ -90,8 +98,8 @@ svg { width:1.7em; height:1.7em; fill:currentColor; display:block; flex:none }
 .spin { position:absolute; left:50%; top:50%; width:46px; height:46px; margin:-23px; border-radius:50%; border:4px solid rgba(255,255,255,.25); border-top-color:var(--lp-accent); pointer-events:none; animation:spin .8s linear infinite }
 @keyframes spin { to { transform:rotate(1turn) } }
 
-.cues { position:absolute; left:6%; right:6%; bottom:5cqh; text-align:center; pointer-events:none; transition:transform .2s;
-  font-size:calc(clamp(13px,4.6cqh,44px)*var(--lp-cue-scale)); line-height:1.35; font-weight:500; color:var(--lp-cue-color) }
+.cues { position:absolute; left:6%; right:6%; bottom:var(--lp-cue-up); text-align:center; pointer-events:none; transition:transform .2s;
+  font-size:calc(clamp(13px,4.6cqh,44px)*var(--lp-cue-scale)); line-height:1.35; font-weight:var(--lp-cue-weight); font-family:var(--lp-cue-font); text-shadow:var(--lp-cue-edge); color:var(--lp-cue-color) }
 .cues span { background:var(--lp-cue-bg); padding:.1em .45em; border-radius:.22em; white-space:pre-line; -webkit-box-decoration-break:clone; box-decoration-break:clone }
 .root:not(.idle) .cues { transform:translateY(calc(-82px*var(--lp-scale))) }
 
@@ -134,7 +142,7 @@ button.item:hover, button.head:hover { background:rgba(255,255,255,.08) }
   .btn { min-width:calc(38px*var(--lp-scale)) }
 }
 @container (max-width:460px) {
-  .bar .fit, .root:not(.touch) .bar .step, .touch .bar .pip { display:none }
+  .root:not(.touch) .bar .step { display:none }
   .touch .bar { position:relative } .touch .time { position:absolute; left:6px; top:-20px }
 }
 @container (max-height:250px) { .rail { display:none } }

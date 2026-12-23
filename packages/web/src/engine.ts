@@ -1,6 +1,7 @@
 import type {
-  AudioCompanion, EngineSink, ErrorCode, ExternalAudioTrack, MediaEngine, MediaItem, MediaTrack, PlayerConfig, Quality, SourceType,
+  AudioCompanion, CastAdapter, EngineSink, ErrorCode, ExternalAudioTrack, MediaEngine, MediaItem, MediaTrack, PlayerConfig, Quality, SourceType,
 } from '@lumen-player/core';
+import { download } from './download';
 import type Hls from 'hls.js';
 import type { MediaPlayerClass } from 'dashjs';
 
@@ -49,7 +50,15 @@ export class HtmlEngine implements MediaEngine {
   private resize?: ResizeObserver;
   private wakeLock: WakeLockSentinel | null = null;
 
-  constructor(readonly video: HTMLVideoElement) {}
+  /** The browser's own chooser. AirPlay has a button of its own. */
+  readonly cast?: CastAdapter;
+
+  constructor(readonly video: HTMLVideoElement) {
+    if ('remote' in video && !('webkitShowPlaybackTargetPicker' in video)) {
+      const prompt = () => video.remote.prompt().catch(() => {}); // closed without choosing
+      this.cast = { prompt, disconnect: () => void prompt() };
+    }
+  }
 
   attach(sink: EngineSink, config: PlayerConfig) {
     this.sink = sink;
@@ -84,6 +93,13 @@ export class HtmlEngine implements MediaEngine {
     on('enterpictureinpicture', () => sink.update({ pip: true }));
     on('leavepictureinpicture', () => sink.update({ pip: false }));
     on('webkitpresentationmodechanged', () => sink.update({ pip: v.webkitPresentationMode === 'picture-in-picture' }));
+    if (this.cast) {
+      const { remote } = v;
+      on('connecting', () => sink.cast({ status: 'connecting' }), remote);
+      on('connect', () => sink.cast({ status: 'on' }), remote);
+      on('disconnect', () => sink.cast({ status: 'off' }), remote);
+      remote.watchAvailability((available) => sink.cast({ available })).catch(() => {});
+    }
     on('addtrack', () => this.watchCues(), v.textTracks);
     on('visibilitychange', () => void this.keepAwake(!v.paused), document);
 
@@ -173,6 +189,16 @@ export class HtmlEngine implements MediaEngine {
     list(this.video.textTracks).forEach((t, i) => { t.mode = String(i) === id ? 'hidden' : 'disabled'; });
   }
 
+  /** Downloads the picture. Browsers refuse it when the video's server does not allow other sites to read it. */
+  async snapshot(name: string) {
+    const v = this.video, canvas = document.createElement('canvas');
+    if (!v.videoWidth || v.readyState < 2) throw new Error('no picture');
+    canvas.width = v.videoWidth;
+    canvas.height = v.videoHeight;
+    canvas.getContext('2d')!.drawImage(v, 0, 0);
+    const blob = await new Promise<Blob>((ok, no) => canvas.toBlob((b) => (b ? ok(b) : no(new Error('no picture'))), 'image/png'));
+    download(`${name}.png`, blob);
+  }
   async setPip(on: boolean) {
     const v = this.video as AppleVideo;
     if (document.pictureInPictureEnabled) {

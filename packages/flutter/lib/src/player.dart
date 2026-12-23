@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 
+import 'config.dart';
 import 'controller.dart';
 import 'media.dart';
 import 'subtitle_search.dart';
@@ -147,14 +148,14 @@ class _Surface extends StatelessWidget {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  if (c.ambient && c.fit == BoxFit.contain && video != null && !size.isEmpty) _Ambient(c),
-                  if (video != null && !size.isEmpty)
-                    FittedBox(
-                      fit: c.fit,
-                      clipBehavior: Clip.hardEdge,
-                      child: SizedBox(width: size.width, height: size.height, child: VideoPlayer(video)),
+                  if (c.ambient && c.fit == LumenFit.contain && video != null && !size.isEmpty) _Ambient(c),
+                  if (video != null && !size.isEmpty) _Picture(c.fit, size, RepaintBoundary(key: c.pictureKey, child: VideoPlayer(video))),
+                  if (!c.started && poster != null)
+                    Image.network(
+                      poster,
+                      fit: c.fit == LumenFit.cover ? BoxFit.cover : BoxFit.contain,
+                      errorBuilder: (_, _, _) => const SizedBox(),
                     ),
-                  if (!c.started && poster != null) Image.network(poster, fit: c.fit, errorBuilder: (_, _, _) => const SizedBox()),
                   // The video repaints on its own; keep that away from the controls.
                   RepaintBoundary(
                     child: Stack(
@@ -369,10 +370,18 @@ class _Controls extends StatelessWidget {
                   ),
                 ),
               ),
+              if (cfg.incognito)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Icon(Icons.visibility_off_rounded, size: 20 * t.scale, color: t.accent, semanticLabel: cfg.label('incognito')),
+                ),
+              if (on.snapshot && c.saveSnapshot != null)
+                LumenButton(c, icon: Icons.photo_camera_rounded, label: cfg.label('snapshot'), onPressed: () => unawaited(c.snapshot())),
               if (on.episodes && c.playlist.length > 1)
                 LumenButton(c, icon: Icons.playlist_play_rounded, label: cfg.label('episodes'), onPressed: () => onMenu('episodes')),
+              if (on.settings)
+                LumenButton(c, icon: Icons.settings_rounded, label: cfg.label('settings'), onPressed: () => onMenu('settings')),
               ...widget.topActions,
-              if (on.lock) LumenButton(c, icon: Icons.lock_rounded, label: cfg.label('lock'), onPressed: () => c.setLocked(true)),
             ],
           ),
         ),
@@ -434,14 +443,14 @@ class _Controls extends StatelessWidget {
                 ),
               if (_offersAudio(c))
                 LumenButton(c, icon: Icons.music_note_rounded, label: cfg.label('audio'), onPressed: () => onMenu('audio')),
-              if (on.settings) LumenButton(c, icon: Icons.tune_rounded, label: cfg.label('settings'), onPressed: () => onMenu('settings')),
-              if (on.fit && full)
+              if (on.lock) LumenButton(c, icon: Icons.lock_rounded, label: cfg.label('lock'), onPressed: () => c.setLocked(true)),
+              if (on.fit)
                 LumenButton(
                   c,
-                  icon: Icons.fit_screen_rounded,
-                  label: cfg.label(c.fit == BoxFit.cover ? 'fitScreen' : 'fill'),
-                  active: c.fit == BoxFit.cover,
-                  onPressed: () => c.setFit(c.fit == BoxFit.cover ? BoxFit.contain : BoxFit.cover),
+                  icon: c.fit.icon,
+                  label: '${cfg.label('fit')}: ${cfg.label('fit.${c.fit.id}')}',
+                  active: c.fit != LumenFit.contain,
+                  onPressed: c.cycleFit,
                 ),
               if (on.fullscreen)
                 LumenButton(
@@ -620,10 +629,51 @@ class _TimelineState extends State<_Timeline> {
   double? _drag;
   LumenController get c => widget.c;
 
+  VideoPlayerController? _film;
+  int _dragId = 0;
+  bool _looking = false, _seen = false;
+
+  Future<void> _openPreview() async {
+    final id = ++_dragId;
+    if (!c.config.controls.preview) return;
+    final film = await c.openPreview();
+    if (film == null) return;
+    if (id != _dragId || _drag == null || !mounted) return film.dispose();
+    _film = film;
+    unawaited(_look());
+  }
+
+  /// One moment at a time, and always the one under the finger by then.
+  Future<void> _look() async {
+    final film = _film;
+    if (film == null || _looking) return;
+    _looking = true;
+    try {
+      Duration? done;
+      while (mounted && _film == film && _drag != null && c.duration * _drag! != done) {
+        done = c.duration * _drag!;
+        await film.seekTo(done);
+        if (mounted && _film == film && !_seen) setState(() => _seen = true);
+      }
+    } catch (_) {
+      // Only the picture is missing then.
+    } finally {
+      _looking = false;
+    }
+  }
+
+  void _closePreview() {
+    _dragId++;
+    _seen = false;
+    unawaited(_film?.dispose());
+    _film = null;
+  }
+
   @override
   void dispose() {
     // Deferred: releasing the hold shows the controls, which cannot happen during a build.
     if (_drag != null) scheduleMicrotask(() => c.hold('drag', false));
+    _closePreview();
     super.dispose();
   }
 
@@ -631,6 +681,7 @@ class _TimelineState extends State<_Timeline> {
     if (_drag == null) return;
     if (commit) unawaited(c.seek(c.duration * _drag!));
     setState(() => _drag = null);
+    _closePreview();
     c.hold('drag', false);
   }
 
@@ -676,6 +727,21 @@ class _TimelineState extends State<_Timeline> {
                 alignment: Alignment.centerLeft,
                 child: Padding(padding: const EdgeInsets.only(left: 2), child: time),
               ),
+            if (_drag != null && _seen && _film != null)
+              Align(
+                alignment: Alignment(_drag! * 2 - 1, 0),
+                child: Container(
+                  key: const ValueKey('preview'),
+                  constraints: const BoxConstraints(maxWidth: 172, maxHeight: 124),
+                  margin: const EdgeInsets.only(bottom: 6),
+                  padding: const EdgeInsets.all(2),
+                  decoration: BoxDecoration(color: t.foreground, borderRadius: BorderRadius.circular(10)),
+                  child: AspectRatio(
+                    aspectRatio: _film!.value.aspectRatio,
+                    child: ClipRRect(borderRadius: BorderRadius.circular(8), child: VideoPlayer(_film!)),
+                  ),
+                ),
+              ),
             if (_drag != null)
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -687,7 +753,11 @@ class _TimelineState extends State<_Timeline> {
               ),
             LayoutBuilder(
               builder: (context, box) {
-                void move(double x) => setState(() => _drag = (x / box.maxWidth).clamp(0, 1));
+                void move(double x) {
+                  setState(() => _drag = (x / box.maxWidth).clamp(0, 1));
+                  unawaited(_look());
+                }
+
                 return Semantics(
                   slider: true,
                   label: c.config.label('seek'),
@@ -704,6 +774,7 @@ class _TimelineState extends State<_Timeline> {
                         : (d) {
                             c.hold('drag', true);
                             move(d.localPosition.dx);
+                            unawaited(_openPreview());
                           },
                     onHorizontalDragUpdate: ms <= 0 ? null : (d) => move(d.localPosition.dx),
                     onHorizontalDragEnd: (_) => _end(true),
@@ -890,6 +961,38 @@ class _GesturesState extends State<_Gestures> {
   );
 }
 
+class _Picture extends StatelessWidget {
+  const _Picture(this.fit, this.size, this.child);
+  final LumenFit fit;
+  final Size size;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    // Sizes are in physical pixels, so "original" shows each pixel of the video as one of the screen.
+    final own = fit == LumenFit.original ? size / MediaQuery.devicePixelRatioOf(context) : size;
+    final picture = SizedBox(width: own.width, height: own.height, child: child);
+    if (fit.ratio case final ratio?) {
+      return Center(
+        child: AspectRatio(
+          aspectRatio: ratio,
+          child: FittedBox(fit: BoxFit.fill, child: picture),
+        ),
+      );
+    }
+    return FittedBox(
+      fit: switch (fit) {
+        LumenFit.cover => BoxFit.cover,
+        LumenFit.fill => BoxFit.fill,
+        LumenFit.original => BoxFit.scaleDown,
+        _ => BoxFit.contain,
+      },
+      clipBehavior: Clip.hardEdge,
+      child: picture,
+    );
+  }
+}
+
 class _Cues extends StatelessWidget {
   const _Cues(this.c);
   final LumenController c;
@@ -902,7 +1005,12 @@ class _Cues extends StatelessWidget {
         if (c.cues.value.isEmpty) return const SizedBox();
         final t = c.config.theme, raised = c.controlsVisible.value && !c.locked;
         return Padding(
-          padding: EdgeInsets.fromLTRB(box.maxWidth * .06, 0, box.maxWidth * .06, raised ? 108 * t.scale : box.maxHeight * .05),
+          padding: EdgeInsets.fromLTRB(
+            box.maxWidth * .06,
+            0,
+            box.maxWidth * .06,
+            math.max(raised ? 108 * t.scale : 0, box.maxHeight * t.cuePosition),
+          ),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.end,
             spacing: 3,
@@ -917,7 +1025,22 @@ class _Cues extends StatelessWidget {
                     style: TextStyle(
                       color: t.cueColor,
                       height: 1.35,
-                      fontWeight: FontWeight.w500,
+                      fontFamily: t.cueFont,
+                      fontWeight: t.cueBold ? FontWeight.w700 : FontWeight.w500,
+                      shadows: switch (t.cueEdge) {
+                        CueEdge.none => null,
+                        CueEdge.shadow => const [Shadow(offset: Offset(1, 1.5), blurRadius: 4)],
+                        CueEdge.outline => const [
+                          Shadow(offset: Offset(-1.5, 0)),
+                          Shadow(offset: Offset(1.5, 0)),
+                          Shadow(offset: Offset(0, -1.5)),
+                          Shadow(offset: Offset(0, 1.5)),
+                          Shadow(offset: Offset(-1, -1)),
+                          Shadow(offset: Offset(1, -1)),
+                          Shadow(offset: Offset(-1, 1)),
+                          Shadow(offset: Offset(1, 1)),
+                        ],
+                      },
                       fontSize: (box.maxHeight * .052).clamp(14, 30) * c.textScale,
                     ),
                   ),

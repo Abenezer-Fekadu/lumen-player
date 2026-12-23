@@ -5,10 +5,12 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
 import { initialWindowMetrics, SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
-  defaultConfig, episodesOf, getSetting, getTheme, playerColours, publicSubtitles, settingGroups, usePlayer, usePlayerState, VideoPlayer, withSetting,
+  defaultConfig, episodesOf, getSetting, getTheme, mergeConfig, playerColours, publicSubtitles, settingGroups, usePlayer, usePlayerState, VideoPlayer, withSetting,
   type HistoryEntry, type PlayerOptions, type StorageAdapter,
 } from '@lumen-player/react-native';
-import type { Play } from './src/FileList';
+import { asksTwice, paintBars, remove, stopAskingTwice } from './src/device';
+import type { Actions, Play } from './src/FileList';
+import { FindSubtitles } from './src/FindSubtitles';
 import { deviceFiles, libraryPlugin, pickVideos, reopen, toItems } from './src/files';
 import { base, type Entry } from './src/model';
 import { usePlaylists } from './src/playlists';
@@ -16,13 +18,18 @@ import { samples } from './src/samples';
 import { Folders, History, Kept, AddTo, Network, PlaylistsScreen, useBack, usePhone, Videos } from './src/screens';
 import { Settings } from './src/Settings';
 import { readLook, ThemeProvider, useLook, type Look } from './src/theme';
+import { UpdateSheet } from './src/UpdateSheet';
+import { useUpdates } from './src/updates';
 import { ViewProvider } from './src/view';
-import { c, OpenSettings, Option, Sheet, TabBar, type Tab } from './src/ui';
+import { c, confirm, Incognito, OpenSettings, Option, Questions, Sheet, TabBar, type Tab } from './src/ui';
 
 const storage: StorageAdapter = {
   get: (k) => AsyncStorage.getItem(k), set: (k, v) => AsyncStorage.setItem(k, v), remove: (k) => AsyncStorage.removeItem(k),
 };
 const CUSTOM = 'lumen:custom';
+/** What this app does unless the viewer chose otherwise. */
+const usual: PlayerOptions = { background: true };
+const start = mergeConfig(defaultConfig, usual);
 const subtitles = publicSubtitles();
 const folderOf = (e: Entry) => e.path?.split('/').slice(0, -1).join('/') ?? '';
 
@@ -52,7 +59,7 @@ export default function Root() {
 
 function App({ saved }: { saved: PlayerOptions }) {
   const { look, choose } = useLook();
-  const player = usePlayer({ ...saved, theme: { ...saved.theme, ...playerColours(getTheme(look.id, look.accent)) }, storage, autoplay: true, files: deviceFiles, subtitleProvider: subtitles, plugins: [libraryPlugin] });
+  const player = usePlayer({ ...usual, ...saved, theme: { ...saved.theme, ...playerColours(getTheme(look.id, look.accent)) }, storage, autoplay: true, files: deviceFiles, subtitleProvider: subtitles, plugins: [libraryPlugin] });
   const playing = usePlayerState(player, (st) => st.status !== 'idle');
   const [custom, setCustom] = useState(saved);
   const [tab, setTab] = useState<Tab>('videos'), [settings, setSettings] = useState(false);
@@ -61,8 +68,10 @@ function App({ saved }: { saved: PlayerOptions }) {
   const [problem, setProblem] = useState<{ text: string; again?: () => void } | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const seen = useMemo(() => new Map(history.map((e) => [e.key, e])), [history]);
+  const updates = useUpdates(), [updating, setUpdating] = useState(false);
   const phone = usePhone(playing), lists = usePlaylists();
-  const [adding, setAdding] = useState<Entry | null>(null);
+  const [adding, setAdding] = useState<Entry | null>(null), [finding, setFinding] = useState<Entry | null>(null), [gone, setGone] = useState(0);
+  const incognito = custom.incognito ?? false;
   const openSettings = useCallback(() => setSettings(true), []);
 
   // The lists behind a playing video are left alone, which saves battery.
@@ -86,21 +95,26 @@ function App({ saved }: { saved: PlayerOptions }) {
   };
   const reset = () => {
     const paths = settingGroups.flatMap((g) => g.fields.map((f) => f.path));
-    player.configure(paths.reduce<PlayerOptions>((o, path) => withSetting(o, path, getSetting(defaultConfig, path)), {}));
+    player.configure(paths.reduce<PlayerOptions>((o, path) => withSetting(o, path, getSetting(start, path)), {}));
     keep({});
     wear({ id: 'ember' });
   };
   // The player's own menu can change these too.
   useEffect(() => player.on('configchange', (config) => {
-    if (config.autoSkip !== !!custom.autoSkip) keep(withSetting(custom, 'autoSkip', config.autoSkip));
-    if (config.ambient !== (custom.ambient ?? true)) keep(withSetting(custom, 'ambient', config.ambient));
+    let next = custom;
+    for (const { path } of settingGroups.flatMap((g) => g.fields)) {
+      if (path.startsWith('theme.')) continue;
+      const now = getSetting(config, path);
+      if (now !== (getSetting(custom, path) ?? getSetting(start, path))) next = withSetting(next, path, now);
+    }
+    if (next !== custom) keep(next);
   }), [player, custom, keep]);
 
-  const play: Play = (list, entry, { near, place, fromStart, pool } = {}) => {
+  const play: Play = (list, entry, { near, place, fromStart, audioOnly, pool } = {}) => {
     // An episode goes with the rest of its series, in order, whatever the list was sorted or searched by.
     const queue = (pool && episodesOf(pool, entry, (e) => e.name, folderOf)) ?? list;
     const items = toItems(queue, near, place), index = Math.max(0, queue.findIndex((e) => e.id === entry.id));
-    void player.load(items, { index, autoplay: true, ...(fromStart && { startTime: 0 }) });
+    void player.load(items, { index, autoplay: true, audioOnly: !!audioOnly, ...(fromStart && { startTime: 0 }) });
   };
   const openLink = (input: string) => {
     const url = /^[a-z][a-z\d+.-]*:/i.test(input) ? input : `https://${input}`;
@@ -140,14 +154,28 @@ function App({ saved }: { saved: PlayerOptions }) {
     return () => sub.remove();
   }, [incoming]);
 
-  const files = { phone, seen, play, forget, addTo: setAdding };
+  const removeFile = (entry: Entry) => confirm(`Delete “${entry.name}”?`, `It is removed from this phone for good.${asksTwice() && !entry.ref.startsWith('folder:') ? ' Android will ask you once more.' : ''}`, 'Delete', () => void (async () => {
+    try {
+      if (!(await remove(entry))) return;
+      lists.gone(entry.id);
+      forget(entry.id);
+      setGone((n) => n + 1);
+      await phone.load();
+    } catch { setProblem({ text: `“${entry.name}” could not be deleted. Another app may be using it, or its folder is read-only.` }); }
+  })(), asksTwice() && !entry.ref.startsWith('folder:') ? { label: 'Stop Android from asking again', run: stopAskingTwice } : undefined);
+  const more: Actions = {
+    subtitles: setFinding, remove: removeFile,
+    watched: (entry, on) => { const [item] = toItems([entry]); void player.setWatched(item, on, entry.duration); },
+  };
+  const files = { phone, seen, play, forget, addTo: setAdding, more };
   const screens: Record<Tab, ReactNode> = {
     videos: <Videos {...files} />,
-    folders: <Folders {...files} onFiles={() => void openFiles()} />,
+    folders: <Folders {...files} gone={gone} onFiles={() => void openFiles()} />,
     network: <Network history={history} again={(e) => void again(e)} forget={forget} addTo={setAdding} onLink={openLink} problem={linkProblem} onSample={(item) => { setLinkProblem(''); void player.load({ ...item, ref: item.src }); }} />,
     playlists: <PlaylistsScreen {...files} lists={lists} />,
-    history: <History history={history} again={(e) => void again(e)} forget={forget} addTo={setAdding} />,
+    history: <History history={history} again={(e) => void again(e)} forget={forget} addTo={setAdding} incognito={incognito} onIncognito={(on) => change('incognito', on)} />,
   };
+  useEffect(() => paintBars(!!c.light && !playing), [c.light, playing]);
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
       <StatusBar style={c.light && !playing ? 'dark' : 'light'} />
@@ -155,16 +183,19 @@ function App({ saved }: { saved: PlayerOptions }) {
       <View style={[{ flex: 1 }, playing && { display: 'none' }]}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
           <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1 }}>
-            <OpenSettings.Provider value={openSettings}>
+            <OpenSettings.Provider value={openSettings}><Incognito.Provider value={incognito}>
               {visited.map((id) => <View key={id} style={[{ flex: 1 }, (settings || tab !== id) && { display: 'none' }]}><Kept on={!playing && !settings && tab === id}>{screens[id]}</Kept></View>)}
-            </OpenSettings.Provider>
-            {settings && <Settings player={player} onTheme={(id) => wear({ id })} onChange={change} onReset={reset} active={!playing} onClose={() => setSettings(false)} />}
+            </Incognito.Provider></OpenSettings.Provider>
+            {settings && <Settings player={player} onTheme={(id) => wear({ id })} onChange={change} onReset={reset} updates={updates} onUpdates={() => { setUpdating(true); if (!updates.release) updates.check(); }} active={!playing} onClose={() => setSettings(false)} />}
           </SafeAreaView>
         </KeyboardAvoidingView>
         {!settings && <TabBar tab={tab} onTab={show} />}
       </View>
       {playing && <View style={StyleSheet.absoluteFill}><VideoPlayer player={player} presentation="screen" onClose={close} /></View>}
       {adding && !playing && <AddTo entry={adding} lists={lists} onClose={() => setAdding(null)} />}
+      {finding && !playing && <FindSubtitles entry={finding} player={player} provider={subtitles} onClose={() => setFinding(null)} />}
+      {(updating || updates.offer) && !playing && <UpdateSheet up={updates} onClose={() => { setUpdating(false); updates.later(); }} />}
+      <Questions />
       {problem && !playing && (
         <Sheet title={problem.text} onClose={() => setProblem(null)}>
           {problem.again && <Option icon="file" label="Choose the file" onPress={() => { const run = problem.again!; setProblem(null); run(); }} />}

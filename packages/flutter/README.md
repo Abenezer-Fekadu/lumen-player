@@ -20,7 +20,8 @@ Call `controller.dispose()` when done. Your app needs `uses-material-design: tru
 | `subtitleProvider: PublicSubtitles()` | Finding subtitles online, without an account or key. `OpenSubtitles(apiKey: …)` uses the official API instead |
 | `pickSubtitles`, `pickAudio` | "Add subtitle file" and "Add audio file" in the menus |
 | `saveSubtitles` | Saving a subtitle file |
+| `saveSnapshot` | The camera button. It hands over the present frame as a PNG |
 
 The [example](example/lib/main.dart) uses all of them. Separate audio files go in `MediaItem.audioTracks`. The example has no folder browser; the full file library is in the React Native and web apps.
 
-`video_player` does not offer in-stream HLS subtitles, DRM or picture in picture. List subtitles as separate files in `textTracks`.
+`video_player` does not offer in-stream HLS subtitles, DRM or picture in picture, and this package has no casting or notification controls. List subtitles as separate files in `textTracks`.

@@ -20,13 +20,22 @@ for (const v of videos) { v.uri = '/media/clip.mp4'; v.thumb = `/media/thumb${Nu
 export type Access = 'granted' | 'ask' | 'settings';
 export const access = async (_ask: boolean): Promise<Access> => 'granted';
 export const openSettings = () => {};
-export const library = async (): Promise<Library> => ({ videos, albums, inside });
+let shown: { count: number; library: Library } = { count: 0, library: { videos, albums, inside } };
+export const library = async (): Promise<Library> => {
+  if (gone.size !== shown.count) { const left = toLibrary(list.filter((f) => !gone.has(`media:${f.uri}`))); for (const v of left.videos) Object.assign(v, { uri: '/media/clip.mp4', thumb: videos.find((x) => x.id === v.id)!.thumb }); shown = { count: gone.size, library: left }; }
+  return shown.library;
+};
 export async function open(place: Place): Promise<Listing> {
-  if (place.kind === 'album') return { places: [], entries: inside.get(place.id) ?? [], near: [] };
+  if (place.kind === 'album') return { places: [], entries: (await library()).inside.get(place.id) ?? [], near: [] };
   if (place.id === 'extras') return { places: [], entries: [], near: [] };
   const entry = (n: number): Entry => ({ id: `file:${n}`, ref: `folder:${JSON.stringify([place, `Episode ${n}.mp4`])}`, name: `Episode ${n}.mp4`, uri: '/media/clip.mp4', thumb: '' });
-  return { places: [{ id: 'extras', name: 'Extras', kind: 'folder' }], entries: [entry(1), entry(2)], near: [{ name: 'Episode 2.en.srt', uri: '/media/clip.en.srt' }] };
+  return { places: [{ id: 'extras', name: 'Extras', kind: 'folder' }], entries: [entry(1), entry(2)].filter((e) => !gone.has(e.id)), near: [{ name: 'Episode 2.en.srt', uri: '/media/clip.en.srt' }] };
 }
+const gone = new Set<string>();
+export const remove = async (e: Entry) => { gone.add(e.id); return true; };
+export const asksTwice = () => false;
+export const paintBars = (_light: boolean) => {};
+export const stopAskingTwice = () => {};
 export const pickFolder = async (): Promise<Place | null> => ({ id: 'show', name: 'My show', kind: 'folder' });
 export const addressOf = async (e: Entry) => e.uri!;
 export const nameOf = async (id: string) => videos.find((e) => e.id === `media:${id}`)!.name;

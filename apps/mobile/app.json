@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Lumen Player", "slug": "lumen-player", "version": "0.1.0", "scheme": "lumen",
+    "name": "Lumen Player", "slug": "lumen-player", "version": "0.2.0", "scheme": "lumen",
     "orientation": "default", "backgroundColor": "#0c0d10", "icon": "./assets/icon.png",
     "ios": {
       "bundleIdentifier": "app.lumen.player", "supportsTablet": true,
@@ -12,8 +12,8 @@
     },
     "android": {
       "package": "app.lumen.player",
-      "adaptiveIcon": { "foregroundImage": "./assets/icon-foreground.png", "backgroundColor": "#ffb23e" },
-      "blockedPermissions": ["android.permission.WRITE_EXTERNAL_STORAGE", "android.permission.SYSTEM_ALERT_WINDOW", "android.permission.WRITE_SETTINGS"],
+      "adaptiveIcon": { "foregroundImage": "./assets/icon-foreground.png", "monochromeImage": "./assets/icon-foreground.png", "backgroundColor": "#000000" },
+      "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW", "android.permission.WRITE_SETTINGS"],
       "intentFilters": [
         { "action": "VIEW", "category": ["DEFAULT", "BROWSABLE"], "data": [{ "scheme": "content", "mimeType": "video/*" }, { "scheme": "file", "mimeType": "video/*" }] },
         { "action": "VIEW", "category": ["DEFAULT", "BROWSABLE"], "data": [
@@ -21,10 +21,13 @@
           { "scheme": "https", "mimeType": "application/x-mpegURL" }, { "scheme": "https", "mimeType": "application/vnd.apple.mpegurl" }] }
       ]
     },
+    "extra": { "updates": "Abenezer-Fekadu/lumen-player" },
     "plugins": [
       ["expo-video", { "supportsBackgroundPlayback": true, "supportsPictureInPicture": true }],
       ["expo-build-properties", { "android": { "usesCleartextTraffic": true } }],
       "expo-screen-orientation",
+      "./plugins/storage.js",
+      "./plugins/updates.js",
       ["expo-media-library", {
         "granularPermissions": ["video"], "preventAutomaticLimitedAccessAlert": true, "savePhotosPermission": false,
         "photosPermission": "Lumen lists the videos in your photo library so you can play them here."

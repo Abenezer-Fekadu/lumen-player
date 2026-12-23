@@ -2,6 +2,29 @@ import 'package:material_ui/material_ui.dart';
 
 enum BatterySaver { auto, on, off }
 
+/// Ways to put the picture on the screen, in the order the button goes through them.
+enum LumenFit {
+  contain('contain', Icons.fit_screen_rounded),
+  cover('cover', Icons.crop_free_rounded),
+  fill('fill', Icons.open_in_full_rounded),
+  wide('16:9', Icons.crop_16_9_rounded, 16 / 9),
+  classic('4:3', Icons.crop_3_2_rounded, 4 / 3),
+  cinema('21:9', Icons.crop_7_5_rounded, 21 / 9),
+  original('original', Icons.crop_original_rounded);
+
+  const LumenFit(this.id, this.icon, [this.ratio]);
+
+  /// The name in the JSON that all Lumen players share.
+  final String id;
+  final IconData icon;
+
+  /// The shape the picture is forced into, if any.
+  final double? ratio;
+  LumenFit get next => values[(index + 1) % values.length];
+}
+
+enum CueEdge { none, shadow, outline }
+
 /// Every option has a default. [LumenConfig.fromJson] reads the same JSON the
 /// web and React Native players use, and ignores options that don't apply here.
 class LumenConfig {
@@ -11,7 +34,8 @@ class LumenConfig {
     this.muted = false,
     this.rates = const [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2],
     this.seekStep = 10,
-    this.fit = BoxFit.contain,
+    this.fit = LumenFit.contain,
+    this.incognito = false,
     this.autoNext = true,
     this.preferredAudioLanguage,
     this.preferredTextLanguage,
@@ -45,7 +69,8 @@ class LumenConfig {
       muted: j['muted'] as bool? ?? d.muted,
       rates: [for (final r in j['rates'] as List? ?? d.rates) (r as num).toDouble()],
       seekStep: (j['seekStep'] as num?)?.toInt() ?? d.seekStep,
-      fit: j['fit'] == 'cover' ? BoxFit.cover : BoxFit.contain,
+      fit: LumenFit.values.firstWhere((f) => f.id == j['fit'], orElse: () => d.fit),
+      incognito: j['incognito'] as bool? ?? d.incognito,
       autoNext: j['autoNext'] as bool? ?? d.autoNext,
       preferredAudioLanguage: j['preferredAudioLanguage'] as String?,
       preferredTextLanguage: j['preferredTextLanguage'] as String?,
@@ -57,7 +82,7 @@ class LumenConfig {
       swipeBrightness: gestures['brightness'] as bool? ?? d.swipeBrightness,
       swipeVolume: gestures['volume'] as bool? ?? d.swipeVolume,
       seekButtonsAtBottom: group('layout')['seekButtons'] != 'center',
-      background: j['background'] as bool? ?? d.background,
+      background: j['background'] == null ? d.background : j['background'] == true,
       hideDelay: Duration(milliseconds: (j['hideDelay'] as num?)?.toInt() ?? d.hideDelay.inMilliseconds),
       doubleTapSeek: gestures['doubleTapSeek'] as bool? ?? d.doubleTapSeek,
       longPressRate: (gestures['longPressRate'] as num?)?.toDouble() ?? d.longPressRate,
@@ -79,6 +104,9 @@ class LumenConfig {
   /// Skips intros and outros without asking. Viewers can change it in the menu.
   final bool autoSkip;
 
+  /// Nothing is remembered while this is on. What was kept before stays.
+  final bool incognito;
+
   /// Soft light around the picture, from the poster or the accent colour. Off while saving battery.
   final bool ambient;
 
@@ -92,7 +120,7 @@ class LumenConfig {
   final bool seekButtonsAtBottom;
   final List<double> rates;
   final int seekStep;
-  final BoxFit fit;
+  final LumenFit fit;
   final String? preferredAudioLanguage, preferredTextLanguage;
   final Duration hideDelay;
 
@@ -127,8 +155,18 @@ class LumenConfig {
     'audio': 'Audio',
     'fullscreen': 'Full screen',
     'exitFullscreen': 'Exit full screen',
-    'fill': 'Fill screen',
-    'fitScreen': 'Fit to screen',
+    'fit': 'Picture size',
+    'fit.contain': 'Best fit',
+    'fit.cover': 'Crop to fill',
+    'fit.fill': 'Stretch',
+    'fit.16:9': '16:9',
+    'fit.4:3': '4:3',
+    'fit.21:9': '21:9',
+    'fit.original': 'Original size',
+    'incognito': 'Incognito',
+    'snapshot': 'Save this picture',
+    'snapshotSaved': 'Picture saved',
+    'snapshotFailed': 'This picture could not be saved',
     'lock': 'Lock controls',
     'unlock': 'Unlock controls',
     'next': 'Next',
@@ -203,6 +241,8 @@ class LumenControls {
     this.brightness = true,
     this.volume = true,
     this.sleep = true,
+    this.preview = true,
+    this.snapshot = true,
     this.episodes = true,
   });
   factory LumenControls.fromJson(Map<String, dynamic> j) {
@@ -226,11 +266,19 @@ class LumenControls {
       brightness: on('brightness'),
       volume: on('volume'),
       sleep: on('sleep'),
+      preview: on('preview'),
+      snapshot: on('snapshot'),
       episodes: on('episodes'),
     );
   }
   final bool title, seekButtons, time, subtitles, settings, speed, quality, audio, fullscreen, fit, lock, playlist, skipMarkers;
   final bool editMarkers, sideSliders, brightness, volume, sleep, episodes;
+
+  /// A picture of the moment under the finger while the timeline is dragged.
+  final bool preview;
+
+  /// A camera button that saves the present picture. Needs `saveSnapshot` on the controller.
+  final bool snapshot;
 }
 
 class LumenTheme {
@@ -245,6 +293,10 @@ class LumenTheme {
     this.fontFamily,
     this.cueColor = Colors.white,
     this.cueBackground = const Color(0x9e000000),
+    this.cueBold = false,
+    this.cueEdge = CueEdge.none,
+    this.cuePosition = 0.05,
+    this.cueFont,
   });
   factory LumenTheme.fromJson(Map<String, dynamic> j, [Map<String, dynamic> cues = const {}]) {
     const d = LumenTheme();
@@ -259,9 +311,19 @@ class LumenTheme {
       fontFamily: j['fontFamily'] as String?,
       cueColor: _color(cues['color']) ?? d.cueColor,
       cueBackground: _color(cues['background']) ?? d.cueBackground,
+      cueBold: cues['bold'] as bool? ?? d.cueBold,
+      cueEdge: CueEdge.values.asNameMap()[cues['edge']] ?? d.cueEdge,
+      cuePosition: (cues['position'] as num?)?.toDouble() ?? d.cuePosition,
+      cueFont: const {'serif': 'serif', 'mono': 'monospace', 'condensed': 'sans-serif-condensed'}[cues['font']],
     );
   }
   final Color accent, onAccent, foreground, surface, backdrop, cueColor, cueBackground;
+  final bool cueBold;
+  final CueEdge cueEdge;
+
+  /// Space under the subtitles, as a part of the player's height.
+  final double cuePosition;
+  final String? cueFont;
   final double radius, scale;
   final String? fontFamily;
 }

@@ -9,3 +9,21 @@ version = '0.1.0'
 android {
   namespace "app.lumen.volume"
 }
+
+repositories {
+  maven { url new File(new File(["node", "--print", "require.resolve('expo-video/package.json')"].execute(null, rootDir).text.trim()).parentFile, "local-maven-repo") }
+}
+
+dependencies {
+  // Expo ships expo-video built, or as a project when the app asks for its sources.
+  def video = findProject(':expo-video')
+  def videoVersion = new groovy.json.JsonSlurper().parse(new File(["node", "--print", "require.resolve('expo-video/package.json')"].execute(null, rootDir).text.trim())).version
+  compileOnly(video ?: "host.exp.exponent:expo.modules.video:$videoVersion")
+  testImplementation(video ?: "host.exp.exponent:expo.modules.video:$videoVersion")
+  // The versions that expo-video uses.
+  implementation 'androidx.media3:media3-session:1.9.1'
+  implementation 'androidx.media3:media3-exoplayer:1.9.1'
+  implementation 'androidx.mediarouter:mediarouter:1.8.1'
+  implementation 'com.google.android.gms:play-services-cast-framework:22.3.1'
+  testImplementation 'junit:junit:4.13.2'
+}

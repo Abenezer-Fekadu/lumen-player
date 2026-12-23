@@ -107,7 +107,37 @@ export interface EngineState {
   engineCues: string[];
 }
 
+/** `original` shows one pixel as one pixel; shapes such as `16:9` stretch the picture to that shape. */
+export type Fit = 'contain' | 'cover' | 'fill' | 'original' | '16:9' | '4:3' | '21:9';
+
+/** A TV or speaker the video can be sent to. */
+export interface CastDevice { id: string; name: string; /** What it is, such as "Chromecast". */ about?: string }
+export interface CastState {
+  /** There is something to choose from, or the platform has its own chooser. */
+  available: boolean;
+  status: 'off' | 'connecting' | 'on';
+  /** Name of the device in use. */
+  device: string | null;
+  devices: CastDevice[];
+}
+/** Sending the video to another screen. While connected, the engine passes everything on to that screen. */
+export interface CastAdapter {
+  /** Looks for devices while on. */
+  scan?(on: boolean): void;
+  connect?(id: string): void | Promise<void>;
+  /** For platforms with a chooser of their own. */
+  prompt?(): void | Promise<void>;
+  /** Opens the system's screen mirroring. */
+  mirror?(): void;
+  disconnect(): void;
+  /** WebVTT of the separate subtitles in use, for devices that can draw them. */
+  setText?(vtt: string | null): void;
+}
+
 export interface EngineSink {
+  cast(patch: Partial<CastState>): void;
+  /** The other screen could not play this. */
+  castFailed(): void;
   update(patch: Partial<EngineState>): void;
   ended(): void;
   error(error: PlayerError): void;
@@ -155,6 +185,11 @@ export interface MediaEngine {
   setTextTrack(id: string | null): void;
   /** Needed for `audioTracks` on items and for audio files added by the viewer. */
   openAudio?(track: ExternalAudioTrack, onError: () => void): AudioCompanion;
+  readonly cast?: CastAdapter;
+  /** Saves what is on the screen as a picture, in full size. Rejects when that is not possible. */
+  snapshot?(name: string): Promise<void>;
+  /** Without a picture nothing is decoded for it, which saves battery. */
+  setPicture?(on: boolean): void;
   getBrightness?(): Promise<number>;
   /** `null` gives control back to the device. */
   setBrightness?(value: number | null): void;
@@ -250,7 +285,10 @@ export interface PlayerState extends EngineState {
   volume: number;
   muted: boolean;
   rate: number;
-  fit: 'contain' | 'cover';
+  fit: Fit;
+  /** Only the sound plays. */
+  audioOnly: boolean;
+  cast: CastState;
   /** Selected quality id, or `null` for automatic. */
   qualityId: string | null;
   textTracks: MediaTrack[];
@@ -267,6 +305,8 @@ export interface PlayerState extends EngineState {
   subtitleSearch: SubtitleSearchState;
   /** Minutes chosen, `end` for the end of this video, or `null`. */
   sleep: number | 'end' | null;
+  /** When the sleep timer pauses, in milliseconds since 1970. */
+  sleepAt: number | null;
   /** The connection dropped and the player is trying again by itself. */
   reconnecting: boolean;
   fullscreen: boolean;

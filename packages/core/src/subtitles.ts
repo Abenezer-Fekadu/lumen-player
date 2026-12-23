@@ -29,6 +29,14 @@ export function parseCues(input: string): Cue[] {
   return cues.sort((a, b) => a.start - b.start);
 }
 
+const stamp = (t: number) => {
+  const ms = Math.max(0, Math.round(t * 1000)), two = (n: number) => String(n).padStart(2, '0');
+  return `${two(Math.floor(ms / 3_600_000))}:${two(Math.floor(ms / 60_000) % 60)}:${two(Math.floor(ms / 1000) % 60)}.${String(ms % 1000).padStart(3, '0')}`;
+};
+/** Cues as a WebVTT file, for screens that draw subtitles themselves. */
+export const toVtt = (cues: Cue[], offset = 0) =>
+  `WEBVTT\n\n${cues.filter((c) => c.end + offset > 0).map((c) => `${stamp(c.start + offset)} --> ${stamp(c.end + offset)}\n${c.text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}\n`).join('\n')}`;
+
 /** Active lines at `time`, and when that answer next changes. */
 export function cuesAt(cues: Cue[], time: number): { lines: string[]; next: number } {
   const lines: string[] = [];

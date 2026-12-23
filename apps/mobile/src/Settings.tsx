@@ -1,11 +1,14 @@
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { getSetting, getTheme, settingGroups, themes, type AppTheme, type Player, type SettingField } from '@lumen-player/react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { findSettings, getSetting, getTheme, settingGroups, settingParts, SubtitleText, themes, type AppTheme, type Player, type SettingField, type SettingGroup } from '@lumen-player/react-native';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
+import { About } from './About';
 import { VideoRow } from './FileList';
 import type { Entry } from './model';
-import { confirm, useBack } from './screens';
+import { useBack } from './screens';
 import { themed, useLook } from './theme';
-import { c, Card, Glyph, IconButton, Option, Pills, Sheet, Tile, Toggle, ui } from './ui';
+import { c, Card, confirm, Glyph, IconButton, Option, Pills, Sheet, Tile, Toggle, ui } from './ui';
+import { version, type Updates } from './updates';
 import { fields, layouts, useView } from './view';
 
 /** Accents that can be read on a light page. */
@@ -25,13 +28,18 @@ const ThemeCard = ({ t, on, onPress }: { t: AppTheme; on: boolean; onPress: () =
   </Pressable>
 );
 
+/** The pages, by what they are about. */
+const shelves: [title: string, pages: string[]][] = [['Player', ['Playback', 'Gestures', 'Buttons']], ['Look', ['Appearance', 'Subtitles']], ['Battery and privacy', ['Battery', 'Privacy']]];
+const aboutLine = `Version ${version}, updates, libraries`, ABOUT = 'About';
+
 /** Draws the settings that the player describes as data, so new ones show up here by themselves. */
-export function Settings({ player, onTheme, onChange, onReset, onClose, active }: {
-  player: Player; onTheme: (id: string) => void; onChange: (path: string, value: unknown) => void; onReset: () => void; onClose: () => void; active: boolean;
+export function Settings({ player, onTheme, onChange, onReset, updates, onUpdates, onClose, active }: {
+  player: Player; onTheme: (id: string) => void; onChange: (path: string, value: unknown) => void; onReset: () => void; updates: Updates; onUpdates: () => void; onClose: () => void; active: boolean;
 }) {
   const [, redraw] = useState(0), { look } = useLook();
   const [choosing, setChoosing] = useState<Extract<SettingField, { type: 'select' }> | null>(null);
   const [section, setSection] = useState<string | null>(null), view = useView();
+  const [query, setQuery] = useState('');
   const set = (path: string, value: unknown) => { onChange(path, value); redraw((n) => n + 1); };
 
   const control = (f: SettingField) => {
@@ -41,7 +49,7 @@ export function Settings({ player, onTheme, onChange, onReset, onClose, active }
       case 'select': return <View style={s.value}><Text numberOfLines={1} style={{ color: c.dim, fontSize: 15 }}>{f.options.find(([, v]) => v === now)?.[0] ?? String(now)}</Text><Glyph name="chevron" size={18} /></View>;
       case 'color': return (
         <View style={s.swatches}>{(f.path === 'theme.accent' ? [...new Set([getTheme(look.id).accent, ...(c.light ? deep : f.presets)])].slice(0, 7) : f.presets).map((p) => (
-          <Pressable key={p} accessibilityRole="radio" accessibilityLabel={`${f.label} ${p}`} accessibilityState={{ checked: now === p }} onPress={() => set(f.path, p)} style={[s.swatch, { borderColor: now === p ? c.ink : 'transparent' }]}>
+          <Pressable key={p} accessibilityRole="radio" accessibilityLabel={`${f.label} ${(f.path === 'theme.accent' ? undefined : f.names?.[f.presets.indexOf(p)]) ?? p}`} accessibilityState={{ checked: now === p }} onPress={() => set(f.path, p)} style={[s.swatch, { borderColor: now === p ? c.ink : 'transparent' }]}>
             <View style={[s.colour, { backgroundColor: p }]} />
           </Pressable>
         ))}</View>
@@ -75,32 +83,61 @@ export function Settings({ player, onTheme, onChange, onReset, onClose, active }
   };
 
   const page = settingGroups.find((g) => g.title === section), theme = themes.find((t) => t.id === look.id) ?? themes[0];
-  const back = () => { if (page) setSection(null); else onClose(); };
+  const back = () => { if (section) setSection(null); else if (query) setQuery(''); else onClose(); };
+  const found = findSettings(query, Platform.OS !== 'web'), native = (f: SettingField) => Platform.OS !== 'web' || f.on !== 'native';
+  const wanted = query.trim().toLowerCase();
+  const pages = wanted ? settingGroups.filter((g) => `${g.title} ${g.about}`.toLowerCase().includes(wanted)) : [];
+  const aboutFits = !!wanted && `${ABOUT} updates version libraries licences device github`.toLowerCase().includes(wanted);
   useBack(active, 'settings', back);
+  const link = (g: SettingGroup, i: number) => (
+    <Pressable key={g.title} accessibilityRole="button" onPress={() => setSection(g.title)} style={({ pressed }) => [s.section, i > 0 && s.line, pressed && { backgroundColor: c.raised }]}>
+      <Tile icon={g.title === 'Appearance' ? 'palette' : g.icon} color={i % 2 ? c.second : c.accent} size={42} />
+      <View style={{ flex: 1, gap: 1 }}><Text style={s.name}>{g.title}</Text><Text style={ui.detail}>{g.about}</Text></View>
+      {g.title === 'Appearance' && <View style={{ flexDirection: 'row' }}>{[theme.bg, c.accent, c.second].map((x, n) => <View key={n} style={[s.bead, { backgroundColor: x, marginLeft: n ? -7 : 0 }]} />)}</View>}
+      <Glyph name="chevron" size={18} />
+    </Pressable>
+  );
+  const aboutRow = (i: number) => (
+    <Pressable key={ABOUT} accessibilityRole="button" onPress={() => setSection(ABOUT)} style={({ pressed }) => [s.section, i > 0 && s.line, pressed && { backgroundColor: c.raised }]}>
+      <Tile icon="info" size={42} />
+      <View style={{ flex: 1, gap: 1 }}><Text style={s.name}>{ABOUT}</Text><Text style={ui.detail}>{updates.release ? `Version ${updates.release.version} is here` : aboutLine}</Text></View>
+      {updates.release && <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: c.accent }} />}
+      <Glyph name="chevron" size={18} />
+    </Pressable>
+  );
   return (
     <>
       <View style={ui.bar}>
         <View style={{ marginLeft: -12 }}><IconButton icon="chevronLeft" label="Back" color={c.ink} size={26} onPress={back} /></View>
-        <Text accessibilityRole="header" style={ui.barTitle}>{page?.title ?? 'Settings'}</Text>
+        <Text accessibilityRole="header" style={ui.barTitle}>{section ?? 'Settings'}</Text>
       </View>
+      {page?.title === 'Subtitles' && (
+        // Stays in view, so that every change can be seen as it is made.
+        <View style={s.preview} accessible accessibilityLabel="Example of a subtitle">
+          <Svg width="100%" height="100%" style={StyleSheet.absoluteFill}>
+            <Defs><LinearGradient id="scene" x1="0" y1="0" x2="1" y2="1"><Stop offset="0" stopColor="#3b5f8a" /><Stop offset="0.5" stopColor="#c98a5b" /><Stop offset="1" stopColor="#f3d9a4" /></LinearGradient></Defs>
+            <Rect width="100%" height="100%" fill="url(#scene)" />
+          </Svg>
+          <View style={{ paddingBottom: 6 + player.config.subtitles.position * 130 }}><SubtitleText config={player.config} size={17 * player.config.subtitles.scale}>This is how subtitles look</SubtitleText></View>
+        </View>
+      )}
       <ScrollView key={section} contentContainerStyle={ui.list} keyboardShouldPersistTaps="handled">
-        {!page && (
+        {!section && (
           <>
-            <Card>
-              {settingGroups.map((g, i) => (
-                <Pressable key={g.title} accessibilityRole="button" onPress={() => setSection(g.title)} style={({ pressed }) => [s.section, i > 0 && { borderTopWidth: 1, borderTopColor: c.line }, pressed && { backgroundColor: c.raised }]}>
-                  <Tile icon={g.title === 'Appearance' ? 'palette' : g.icon} color={i % 2 ? c.second : c.accent} size={42} />
-                  <View style={{ flex: 1, gap: 1 }}><Text style={{ color: c.ink, fontSize: 16.5, fontWeight: '600' }}>{g.title}</Text><Text style={ui.detail}>{g.about}</Text></View>
-                  {g.title === 'Appearance' && <View style={{ flexDirection: 'row' }}>{[theme.bg, c.accent, c.second].map((x, n) => <View key={n} style={[s.bead, { backgroundColor: x, marginLeft: n ? -7 : 0 }]} />)}</View>}
-                  <Glyph name="chevron" size={18} />
-                </Pressable>
-              ))}
-            </Card>
-            <Card>
-              <Pressable accessibilityRole="button" onPress={() => confirm('Reset all settings?', 'Your history and playlists stay.', 'Reset', () => { onReset(); redraw((n) => n + 1); })} style={({ pressed }) => [s.section, pressed && { backgroundColor: c.raised }]}>
+            <View style={s.search}>
+              <Glyph name="search" size={19} />
+              <TextInput value={query} onChangeText={setQuery} placeholder="Search settings" placeholderTextColor={c.dim} accessibilityLabel="Search settings" autoCorrect={false} returnKeyType="search" style={ui.searchInput} />
+              {!!query && <IconButton icon="close" label="Clear search" size={16} onPress={() => setQuery('')} />}
+            </View>
+            {!wanted && shelves.map(([title, names]) => <Card key={title} title={title}>{names.map((name, i) => link(settingGroups.find((g) => g.title === name)!, i))}</Card>)}
+            {(pages.length > 0 || aboutFits) && <Card title="Pages">{pages.map(link)}{aboutFits && aboutRow(pages.length)}</Card>}
+            {found.map((g) => <Card key={g.title} title={g.title}>{g.fields.map(field)}</Card>)}
+            {!!wanted && !found.length && !pages.length && !aboutFits && <Text style={s.none}>{`No setting is called “${query.trim()}”.`}</Text>}
+            {!wanted && <Card title="App">{aboutRow(0)}
+              <Pressable accessibilityRole="button" onPress={() => confirm('Reset all settings?', 'Your history and playlists stay.', 'Reset', () => { onReset(); redraw((n) => n + 1); }, undefined, 'replay')} style={({ pressed }) => [s.section, s.line, pressed && { backgroundColor: c.raised }]}>
                 <Tile icon="replay" color={c.bad} size={42} /><Text style={{ color: c.bad, fontSize: 16.5, fontWeight: '600' }}>Reset all settings</Text>
               </Pressable>
-            </Card>
+            </Card>}
           </>
         )}
         {page?.title === 'Appearance' && (
@@ -109,7 +146,8 @@ export function Settings({ player, onTheme, onChange, onReset, onClose, active }
             <View accessibilityRole="radiogroup" style={s.themes}>{themes.map((t) => <ThemeCard key={t.id} t={t} on={t.id === look.id} onPress={() => { onTheme(t.id); redraw((n) => n + 1); }} />)}</View>
           </View>
         )}
-        {page && <Card title={page.title === 'Appearance' ? 'Player' : undefined}>{page.fields.map(field)}</Card>}
+        {section === ABOUT && <About updates={updates} onUpdates={onUpdates} />}
+        {page && settingParts(page).map((part) => <Card key={part.title} title={part.title}>{part.fields.filter(native).map(field)}</Card>)}
         {page?.title === 'Appearance' && (
           <Card title="Lists of videos">
             <View style={{ padding: 16, gap: 12 }}>
@@ -123,7 +161,8 @@ export function Settings({ player, onTheme, onChange, onReset, onClose, active }
         {page?.title === 'Subtitles' && <Text style={s.note}>Subtitles are searched on OpenSubtitles through its public service. No account or key is needed. The title of the video is sent there when you search.</Text>}
         {page?.title === 'Privacy' && (
           <>
-            <Card><Option icon="close" danger label="Clear watch history" onPress={() => confirm('Clear watch history?', 'This also forgets where every video stopped.', 'Clear', () => void player.clearHistory())} /></Card>
+            <Card><Option icon="trash" danger label="Clear watch history" onPress={() => confirm('Clear watch history?', 'This also forgets where every video stopped.', 'Clear', () => void player.clearHistory())} /></Card>
+            <Text style={s.note}>In incognito mode the history, the place where a video stopped and your choices in the player are not written down. What was saved before stays.</Text>
             <Text style={s.note}>History, playlists and settings are stored only on this device.</Text>
           </>
         )}
@@ -138,7 +177,12 @@ export function Settings({ player, onTheme, onChange, onReset, onClose, active }
 }
 
 const s = themed(() => StyleSheet.create({
+  preview: { height: 150, marginHorizontal: 20, borderRadius: 22, overflow: 'hidden', justifyContent: 'flex-end', alignItems: 'center' },
   section: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 68, paddingHorizontal: 14, paddingVertical: 10 },
+  line: { borderTopWidth: 1, borderTopColor: c.line },
+  name: { color: c.ink, fontSize: 16.5, fontWeight: '600' },
+  search: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 50, marginTop: 6, paddingLeft: 16, borderRadius: 18, backgroundColor: c.panel },
+  none: { color: c.dim, fontSize: 15, textAlign: 'center', paddingTop: 40 },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, minHeight: 58, paddingHorizontal: 16 },
   tall: { paddingHorizontal: 16, paddingVertical: 15 },
   label: { color: c.ink, fontSize: 16, flexShrink: 1 },

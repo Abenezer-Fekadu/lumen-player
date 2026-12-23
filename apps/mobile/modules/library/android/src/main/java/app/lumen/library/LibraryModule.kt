@@ -1,11 +1,14 @@
 package app.lumen.library
 
 import android.content.ContentUris
+import android.content.Intent
 import android.database.Cursor
 import android.net.Uri
+import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.MediaStore
+import android.provider.Settings
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
@@ -24,7 +27,31 @@ class LibraryModule : Module() {
     Name("LumenLibrary")
 
     AsyncFunction("videos") Coroutine { -> withContext(Dispatchers.IO) { videos() } }
+    AsyncFunction("remove") Coroutine { uri: String -> withContext(Dispatchers.IO) { remove(Uri.parse(uri)) } }
+    // Null where Android has no such switch.
+    Function("canManage") { if (Build.VERSION.SDK_INT >= 31) MediaStore.canManageMedia(appContext.reactContext ?: throw Exceptions.ReactContextLost()) else null }
+    // Phones with buttons at the bottom: the app shows behind them, and they stay readable.
+    Function("bars") { light: Boolean ->
+      appContext.currentActivity?.let { a ->
+        a.runOnUiThread {
+          @Suppress("DEPRECATION")
+          a.window.navigationBarColor = android.graphics.Color.TRANSPARENT
+          if (Build.VERSION.SDK_INT >= 29) a.window.isNavigationBarContrastEnforced = false
+          androidx.core.view.WindowCompat.getInsetsController(a.window, a.window.decorView).isAppearanceLightNavigationBars = light
+        }
+      }
+      Unit
+    }
+    Function("askManage") {
+      if (Build.VERSION.SDK_INT >= 31) appContext.currentActivity?.let { it.startActivity(Intent(Settings.ACTION_REQUEST_MANAGE_MEDIA, Uri.parse("package:${it.packageName}"))) }
+      Unit
+    }
     AsyncFunction("list") Coroutine { folder: String -> withContext(Dispatchers.IO) { list(Uri.parse(folder)) } }
+  }
+
+  private fun remove(uri: Uri): Boolean {
+    val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+    return if (DocumentsContract.isDocumentUri(context, uri)) DocumentsContract.deleteDocument(resolver, uri) else resolver.delete(uri, null, null) > 0
   }
 
   @Suppress("DEPRECATION") // DATA is only shown to the viewer and used to name folders.

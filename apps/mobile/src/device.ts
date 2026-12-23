@@ -3,7 +3,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { Album, Asset, AssetField, getPermissionsAsync, MediaType, Query, requestPermissionsAsync, type AssetMetadata } from 'expo-media-library';
 import { isAvailableAsync, shareAsync } from 'expo-sharing';
 import { requireNativeModule } from 'expo';
-import { Linking, Platform } from 'react-native';
+import { Linking, PermissionsAndroid, Platform } from 'react-native';
 import { byName, isAudio, isVideo, toLibrary, type Details, type Entry, type Found, type Library, type Listing, type Near, type Place } from './model';
 
 // Everything that asks the phone. `device.web.ts` stands in for it when the interface is opened in a browser.
@@ -22,7 +22,7 @@ const entry = (a: AssetMetadata): Entry => ({
 });
 const videos = () => new Query().eq(AssetField.MEDIA_TYPE, MediaType.VIDEO).orderBy({ key: AssetField.MODIFICATION_TIME, ascending: false });
 
-const android = Platform.OS === 'android' ? requireNativeModule<{ videos(): Promise<string>; list(folder: string): Promise<string> }>('LumenLibrary') : null;
+const android = Platform.OS === 'android' ? requireNativeModule<{ videos(): Promise<string>; list(folder: string): Promise<string>; remove(uri: string): Promise<boolean>; canManage(): boolean | null; askManage(): void; bars(light: boolean): void }>('LumenLibrary') : null;
 let last: { text: string; library: Library } | null = null;
 /** Every video on the phone and the folders they are in. Gives the same object again when nothing changed. */
 export async function library(): Promise<Library> {
@@ -53,6 +53,28 @@ export async function open(place: Place): Promise<Listing> {
   };
 }
 interface Item { uri: string; name: string; folder: boolean; size?: number; modified?: number; path?: string }
+/** Deletes a file for good. False when the viewer said no to the system's own question. */
+export async function remove(e: Entry): Promise<boolean> {
+  if (e.ref.startsWith('folder:')) {
+    if (android) return android.remove(await addressOf(e));
+    new File(await addressOf(e)).delete();
+    return true;
+  }
+  if (android && Number(Platform.Version) < 30) {
+    // Older phones have no question of their own, but need this permission once.
+    if (await PermissionsAndroid.request('android.permission.WRITE_EXTERNAL_STORAGE') !== 'granted') return false;
+    return android.remove(e.id.slice(6));
+  }
+  try { await new Asset(e.id.slice(6)).delete(); } catch { /* it was refused, which the next line finds out */ }
+  if (android) return !(JSON.parse(await android.videos()) as Found[]).some((f) => f.uri === e.id.slice(6));
+  try { await new Asset(e.id.slice(6)).getFilename(); return false; } catch { return true; }
+}
+/** Android asks once more before a file goes. From version 12 on, the viewer can turn that off for this app. */
+export const asksTwice = () => android?.canManage() === false;
+/** Dark or light buttons at the bottom of the phone. */
+export const paintBars = (light: boolean) => android?.bars(light);
+export const stopAskingTwice = () => android?.askManage();
+
 /** Null when cancelled. */
 export async function pickFolder(): Promise<Place | null> {
   try { const d = await Directory.pickDirectoryAsync(); return { id: d.uri, name: d.name || 'Folder', kind: 'folder' }; } catch { return null; }

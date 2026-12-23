@@ -1,5 +1,5 @@
 import {
-  browserFiles, createPlayer, getSetting, getTheme, historyLabel, icons, openFiles, playerColours, publicSubtitles, settingGroups, themes, withSetting,
+  browserFiles, createPlayer, defaultConfig, getSetting, getTheme, historyLabel, icons, openFiles, playerColours, publicSubtitles, settingGroups, themes, withSetting,
   type HistoryEntry, type PlayerOptions, type PlayerPlugin,
 } from '@lumen-player/web';
 import { createLibrary, el, glyph, progress } from './library';
@@ -43,8 +43,12 @@ const library = createLibrary($('library'), () => player, (text) => say(text));
 const player = createPlayer('#stage', { ...custom, theme: { ...custom.theme, ...paint() }, autoplay: true, plugins: [appButtons, library.plugin], files: browserFiles, subtitleProvider: publicSubtitles() });
 // The player's own menu can change these too.
 player.on('configchange', (c) => {
-  if (c.autoSkip !== !!custom.autoSkip) keep(withSetting(custom, 'autoSkip', c.autoSkip));
-  if (c.ambient !== (custom.ambient ?? true)) keep(withSetting(custom, 'ambient', c.ambient));
+  let next = custom;
+  for (const { path } of settingGroups.flatMap((g) => g.fields)) {
+    const now = getSetting(c, path);
+    if (!path.startsWith('theme.') && now !== (getSetting(custom, path) ?? getSetting(defaultConfig, path))) next = withSetting(next, path, now);
+  }
+  if (next !== custom) keep(next);
 });
 player.on('itemchange', (item) => {
   start.hidden = !!item;
@@ -122,6 +126,7 @@ async function renderHome() {
     el('button', { type: 'button', class: 'x', 'aria-label': `Forget ${e.title ?? 'this video'}`, title: 'Forget', onclick: () => void player.clearHistory(e.key) }, glyph('close')))));
   $('more').hidden = list.length <= short;
   $('more').textContent = allHistory ? 'Show fewer' : `Show all ${list.length}`;
+  $('private').hidden = !player.config.incognito;
   await library.refresh();
 }
 $('more').addEventListener('click', () => { allHistory = !allHistory; void renderHome(); });
@@ -145,7 +150,7 @@ function change(path: string, value: unknown) {
 }
 
 function drawSettings() {
-  $('custom').replaceChildren(...settingGroups.map(({ title, about, icon, fields }) => el('details', { name: 'settings' }, el('summary', {}, glyph(icon), el('span', {}, el('b', {}, title), el('small', {}, about))), title === 'Appearance' && themeCards(), ...fields.map((f) => {
+  $('custom').replaceChildren(...settingGroups.map(({ title, about, icon, fields }) => el('details', { name: 'settings' }, el('summary', {}, glyph(icon), el('span', {}, el('b', {}, title), el('small', {}, about))), title === 'Appearance' && themeCards(), ...fields.filter((f) => f.on !== 'native').map((f) => {
     const now = f.path === 'theme.accent' ? getTheme(look.id, look.accent).accent : getSetting(player.config, f.path);
     let input: HTMLElement;
     if (f.type === 'select') {
@@ -160,7 +165,8 @@ function drawSettings() {
         oninput: (e) => { const v = (e.target as HTMLInputElement).value; change(f.path, range ? Number(v) : v); },
       });
     }
-    return el('label', {}, f.label, input);
+    const row = el('label', {}, f.label, input);
+    return f.part ? el('div', { class: 'part' }, el('h3', {}, f.part), row) : row;
   }), title === 'Subtitles' && el('p', { class: 'hint' }, 'Subtitles are searched on OpenSubtitles through its public service, without an account or key. The title of the video is sent there when you search.'), title === 'Privacy' && el('p', { class: 'hint' }, 'History and settings are stored only in this browser.'))),
   el('button', { type: 'button', class: 'text', id: 'reset', onclick: () => {
     if (!confirm('Put every setting back to how it was? Your history stays.')) return;

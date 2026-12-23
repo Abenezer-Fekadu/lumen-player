@@ -21,6 +21,9 @@ try {
   const column = await page.getByText(/^[A-Z][a-z]{2} \d+(, \d{4})?$/).evaluateAll((l) => l.map((e) => Math.round(e.getBoundingClientRect().x)));
   if (column.length < 5 || new Set(column).size !== 1) throw new Error(`dates are not aligned: ${column}`);
   await page.getByLabel('Details of Birthday.mov').click();
+  await page.waitForTimeout(400);
+  await shot('file-menu');
+  await page.getByText('Information').click();
   await page.getByText('3840 × 2160, 4K').waitFor();
   await page.getByText('DCIM/Camera/Birthday.mov').waitFor();
   await page.waitForTimeout(400);
@@ -137,6 +140,26 @@ try {
   await page.getByTestId('ambient').waitFor({ state: 'detached' });
   await page.getByRole('switch', { name: 'Ambient light' }).click();
   await page.getByLabel('Close').last().click();
+  // The picture size goes round, and the button says which one it is.
+  await show();
+  const sizes = [];
+  for (let i = 0; i < 7; i++) { await show(); await page.getByLabel(/^Picture size: /).click(); sizes.push((await page.getByLabel(/^Picture size: /).getAttribute('aria-label')).slice(14)); if (i === 2) { await page.waitForTimeout(200); await shot('fit-16-9'); } }
+  if (sizes.join() !== 'Crop to fill,Stretch,16:9,4:3,21:9,Original size,Best fit') throw new Error(`sizes: ${sizes}`);
+  await show();
+  await page.getByLabel(/^Picture size: /).click(); await page.getByLabel(/^Picture size: /).click(); await page.getByLabel(/^Picture size: /).click();
+  await page.waitForFunction(() => { const b = document.querySelector('video').getBoundingClientRect(); return Math.abs(b.width / b.height - 16 / 9) < 0.02; });
+  for (let i = 0; i < 4; i++) { await show(); await page.getByLabel(/^Picture size: /).click(); }
+  // The sleep timer has its own button, which tells how long is left.
+  await show();
+  await page.getByLabel('Sleep timer').click();
+  await page.waitForTimeout(300);
+  await page.getByRole('radio', { name: '15 minutes' }).click();
+  await shot('sleep');
+  await page.getByLabel('Close').last().click();
+  await show();
+  await page.getByLabel('Sleep timer, 15 min left').click();
+  await page.getByRole('radio', { name: 'Off' }).click();
+  await page.getByLabel('Close').last().click();
   // Another episode, chosen while playing.
   await show();
   await page.getByLabel('Episodes').click();
@@ -171,6 +194,29 @@ try {
   await shot('history');
   await page.getByLabel('Settings').filter({ visible: true }).click();
   await shot('settings');
+  const find = page.getByLabel('Search settings');
+  await find.fill('outline');
+  await page.getByRole('button', { name: 'Edge' }).waitFor();
+  if (await page.getByLabel('Bold').count()) throw new Error('search shows settings that do not fit');
+  await shot('settings-search');
+  await find.fill('zzz'); await page.getByText('No setting is called').waitFor();
+  await page.getByLabel('Clear search').click();
+  await page.getByRole('button', { name: 'About' }).click();
+  await page.getByText(/^Version \d+\.\d+\.\d+$/).waitFor();
+  await shot('about');
+  await page.getByRole('button', { name: 'Libraries', exact: true }).click();
+  await page.getByText('AndroidX Media3 (ExoPlayer)').waitFor(); await page.waitForTimeout(300);
+  await shot('libraries');
+  await page.getByLabel('Close').last().click();
+  await back(); // to the settings, not out of them
+  await page.getByRole('button', { name: 'Subtitles' }).click();
+  await page.getByLabel('Edge').click(); await page.getByRole('radio', { name: 'Outline' }).click();
+  await page.getByLabel('Background').click(); await page.getByRole('radio', { name: 'None' }).click();
+  await page.getByLabel('Subtitle colour Yellow').click();
+  await page.getByRole('switch', { name: 'Bold' }).click();
+  await page.waitForTimeout(300);
+  await shot('settings-subtitles');
+  await page.getByLabel('Back', { exact: true }).filter({ visible: true }).click();
   await page.getByRole('button', { name: 'Appearance' }).click();
   await page.getByRole('checkbox', { name: 'Format' }).click();
   await shot('appearance');
@@ -249,6 +295,49 @@ try {
   if (!(await page.getByLabel('Close').isVisible())) await page.touchscreen.tap(300, 150);
   await page.getByLabel('Close').click();
   await page.getByText('Recent links').waitFor();
+  // Marking, finding out more, deleting, incognito.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await tab('Videos');
+  const menu = async (name) => { await page.getByLabel(`Details of ${name}`).filter({ visible: true }).click(); await page.waitForTimeout(350); };
+  await page.getByLabel('Search', { exact: true }).click();
+  await page.getByLabel('Search', { exact: true }).fill('lake');
+  await menu('Lake at sunrise.mp4');
+  await page.getByText('Mark as watched').click();
+  await page.getByText(/^Watched just now/).filter({ visible: true }).first().waitFor();
+  await menu('Lake at sunrise.mp4');
+  await page.getByText('Delete', { exact: true }).click();
+  await page.waitForTimeout(400);
+  await shot('delete');
+  await page.getByText('Cancel').click();
+  await page.getByText('Lake at sunrise.mp4').filter({ visible: true }).waitFor();
+  await menu('Lake at sunrise.mp4');
+  await page.getByText('Delete', { exact: true }).click();
+  await page.getByText('Delete', { exact: true }).click();
+  await page.getByText('Nothing here matches.').filter({ visible: true }).waitFor();
+  await page.getByLabel('Close search').click();
+  await page.getByText('6 videos').waitFor();
+  await tab('Playlists');
+  await page.getByText(/^2 videos/).waitFor(); // gone from there too
+  await page.getByText('Travel').click();
+  await page.getByText('More', { exact: true }).click();
+  await page.getByText('Delete playlist').click();
+  await page.waitForTimeout(400);
+  await shot('delete-playlist');
+  await page.getByText('Delete', { exact: true }).click();
+  await page.getByText('Put videos and links together').waitFor();
+  await tab('History');
+  await page.getByRole('switch', { name: 'Incognito mode' }).click();
+  await shot('incognito');
+  const kept = await page.evaluate(() => localStorage.getItem('lumen:history'));
+  await tab('Videos');
+  await page.getByText('Trip to Bahir Dar.mp4').filter({ visible: true }).click();
+  await page.waitForFunction(() => document.querySelector('video')?.readyState >= 3);
+  await page.evaluate(() => { const v = document.querySelector('video'); v.currentTime = 14; return v.play(); });
+  await page.getByText('0:15').first().waitFor();
+  await show();
+  await page.getByLabel('Close').click();
+  await page.waitForTimeout(300);
+  if (await page.evaluate(() => localStorage.getItem('lumen:history')) !== kept) throw new Error('incognito left a trace');
   // A big library: how long the interface is blocked while showing it, opening a video and coming back.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${web.url}/?many=3000`);

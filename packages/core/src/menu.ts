@@ -2,14 +2,17 @@ import type { Player } from './player';
 import type { MediaItem, PlayerState } from './types';
 import { episodesOf } from './episodes';
 import { languageName, subtitleLanguages } from './languages';
+import { fitBadge, fitIcon, fits } from './fit';
+import type { IconName } from './icons';
+import { getSetting, settingGroups, withSetting } from './settings';
 import { fill, formatTime } from './util';
 
 /** Menus are described here once; each interface only decides how rows look. */
-export type MenuPage = 'root' | 'quality' | 'speed' | 'subtitles' | 'audio' | 'markers' | 'sleep' | 'episodes' | 'subtitleSearch' | 'subtitleLanguage';
+export type MenuPage = 'root' | 'quality' | 'speed' | 'subtitles' | 'audio' | 'markers' | 'sleep' | 'fit' | 'cast' | 'rotation' | 'subtitleStyle' | 'episodes' | 'subtitleSearch' | 'subtitleLanguage';
 export type MenuRow =
   | { kind: 'link'; id: string; label: string; value: string; page: MenuPage }
-  | { kind: 'choice'; id: string; label: string; detail?: string; selected: boolean; busy?: boolean; /** A small picture, empty when there is none. Rows without this field have no place for one. */ picture?: string; /** The menu is done after this. */ closes?: boolean; select(): void; /** Where to go after choosing. */ page?: MenuPage }
-  | { kind: 'action'; id: string; label: string; value?: string; run(): void }
+  | { kind: 'choice'; id: string; label: string; detail?: string; selected: boolean; busy?: boolean; icon?: IconName; badge?: string; /** A small picture, empty when there is none. Rows without this field have no place for one. */ picture?: string; /** The menu is done after this. */ closes?: boolean; select(): void; /** Where to go after choosing. */ page?: MenuPage }
+  | { kind: 'action'; id: string; label: string; value?: string; closes?: boolean; run(): void }
   | { kind: 'note'; id: string; text: string }
   | { kind: 'input'; id: string; label: string; value: string; button: string; submit(value: string): void }
   | { kind: 'toggle'; id: string; label: string; on: boolean; toggle(): void }
@@ -18,11 +21,11 @@ export type MenuRow =
 export function menuTitle(player: Player, page: MenuPage): string {
   const l = player.labels;
   return { root: l.settings, quality: l.quality, speed: l.speed, subtitles: l.subtitles, audio: l.audio,
-    markers: l.markers, sleep: l.sleep, episodes: isSeries(player.getState().playlist) ? l.episodes : l.upNext, subtitleSearch: l.findSubtitles, subtitleLanguage: l.language }[page];
+    markers: l.markers, sleep: l.sleep, fit: l.fit, cast: l.cast, rotation: l.rotation, subtitleStyle: l.subtitleStyle, episodes: isSeries(player.getState().playlist) ? l.episodes : l.upNext, subtitleSearch: l.findSubtitles, subtitleLanguage: l.language }[page];
 }
 /** Where "back" goes from a page. */
 export const menuParent = (page: MenuPage): MenuPage =>
-  page === 'subtitleLanguage' ? 'subtitleSearch' : page === 'subtitleSearch' ? 'subtitles' : 'root';
+  page === 'subtitleLanguage' ? 'subtitleSearch' : page === 'subtitleSearch' || page === 'subtitleStyle' ? 'subtitles' : 'root';
 
 const series = new WeakMap<MediaItem[], boolean>();
 /** Whether a playlist is one show, rather than any videos. */
@@ -37,6 +40,12 @@ export const offersEpisodes = (player: Player) => player.config.controls.episode
 export const offersSubtitles = (player: Player) =>
   player.config.controls.subtitles && (player.getState().textTracks.length > 0 || !!player.config.files?.pick || !!player.config.subtitleProvider);
 export const offersAudio = (player: Player) => player.config.controls.audio && (player.getState().audioTracks.length > 1 || player.canAddAudio);
+
+export const offersCast = (player: Player) => player.config.controls.cast && !!player.engine.cast && player.getState().cast.available;
+/** Whether there is a picture here that can be saved. */
+export const offersSnapshot = (player: Player) => player.config.controls.snapshot && !!player.engine.snapshot && !player.getState().audioOnly && player.getState().cast.status !== 'on';
+/** The engine can turn a player that fills the screen. */
+const turns = (player: Player) => player.engine.name === 'expo-video';
 
 const signed = (n: number) => `${n > 0 ? '+' : ''}${n.toFixed(2)} s`;
 
@@ -68,6 +77,8 @@ export function menuRows(player: Player, page: MenuPage): MenuRow[] {
           kind: 'link', id: 'subtitles', page: 'subtitles', label: l.subtitles,
           value: s.textTracks.find((t) => t.id === s.textTrackId)?.label ?? l.off,
         });
+      if (c.fit && !s.audioOnly) rows.push({ kind: 'link', id: 'fit', page: 'fit', label: l.fit, value: l.fits[s.fit] });
+      if (offersCast(player)) rows.push({ kind: 'link', id: 'cast', page: 'cast', label: l.cast, value: s.cast.device ?? '' });
       if (c.skipMarkers && c.editMarkers && s.duration > 0 && !s.isLive)
         rows.push({ kind: 'link', id: 'markers', page: 'markers', label: l.markers, value: player.config.autoSkip ? l.auto : '' });
       if (player.engine.features.brightness && c.brightness)
@@ -78,9 +89,12 @@ export function menuRows(player: Player, page: MenuPage): MenuRow[] {
       if (c.sleep)
         rows.push({
           kind: 'link', id: 'sleep', page: 'sleep', label: l.sleep,
-          value: s.sleep === null ? l.off : s.sleep === 'end' ? l.endOfVideo : fill(l.minutes, s.sleep),
+          value: s.sleep === null ? l.off : s.sleep === 'end' ? l.endOfVideo : fill(l.sleepLeft, player.sleepLeft ?? 0),
         });
-      rows.push({ kind: 'toggle', id: 'ambient', label: l.ambient, on: player.config.ambient, toggle: () => player.configure({ ambient: !player.config.ambient }) });
+      if (turns(player)) rows.push({ kind: 'link', id: 'rotation', page: 'rotation', label: l.rotation, value: l.rotations[player.config.rotation] });
+      if (player.engine.setPicture) rows.push({ kind: 'toggle', id: 'audioOnly', label: l.audioOnly, on: s.audioOnly, toggle: () => player.setAudioOnly(!s.audioOnly) });
+      if (c.pip && player.engine.features.pip && !s.audioOnly) rows.push({ kind: 'action', id: 'pip', label: l.pip, closes: true, run: () => void Promise.resolve(player.setPip(true)).catch(() => {}) });
+      if (!s.audioOnly) rows.push({ kind: 'toggle', id: 'ambient', label: l.ambient, on: player.config.ambient, toggle: () => player.configure({ ambient: !player.config.ambient }) });
       rows.push({
         kind: 'toggle', id: 'saver', label: l.batterySaver, on: s.powerSave,
         toggle: () => player.configure({ power: { saver: s.powerSave ? 'off' : 'on' } }),
@@ -115,11 +129,45 @@ export function menuRows(player: Player, page: MenuPage): MenuRow[] {
         } satisfies MenuRow] : []),
         ...(player.canAddAudio ? [{ kind: 'action', id: 'addAudio', label: l.addAudio, run: () => void player.pickTracks('audio') } satisfies MenuRow] : []),
       ];
-    case 'sleep':
-      return ([null, 15, 30, 45, 60, 90, 'end'] as const).map((v): MenuRow => ({
-        kind: 'choice', id: String(v), label: v === null ? l.off : v === 'end' ? l.endOfVideo : fill(l.minutes, v), selected: s.sleep === v,
-        select: () => player.setSleep(v),
+    case 'fit':
+      return fits.map((f): MenuRow => ({ kind: 'choice', id: f, label: l.fits[f], icon: fitIcon(f), badge: fitBadge(f), selected: f === s.fit, select: () => player.setFit(f) }));
+    case 'rotation':
+      return (Object.keys(l.rotations) as (keyof typeof l.rotations)[]).map((r): MenuRow => ({
+        kind: 'choice', id: r, label: l.rotations[r], selected: r === player.config.rotation, select: () => player.configure({ rotation: r }),
       }));
+    case 'cast': {
+      const { cast } = player.engine, { status, device, devices } = s.cast, rows: MenuRow[] = [];
+      if (status !== 'off') rows.push(
+        { kind: 'note', id: 'now', text: fill(status === 'on' ? l.casting : l.connecting, device ?? '') },
+        { kind: 'action', id: 'stop', label: l.stopCasting, run: () => cast?.disconnect() });
+      else if (cast?.connect) rows.push(
+        ...devices.map((d): MenuRow => ({ kind: 'choice', id: d.id, label: d.name, detail: d.about, icon: 'cast', selected: false, select: () => void cast.connect!(d.id) })),
+        { kind: 'note', id: 'hint', text: devices.length ? l.castHint : `${l.searchingDevices} ${l.castHint}` });
+      if (cast?.prompt && status === 'off') rows.push({ kind: 'action', id: 'prompt', label: l.cast, run: () => void cast.prompt!() });
+      if (cast?.mirror) rows.push({ kind: 'action', id: 'mirror', label: l.mirror, run: () => cast.mirror!() });
+      return rows;
+    }
+    case 'subtitleStyle':
+      return settingGroups.find((g) => g.title === 'Subtitles')!.fields.filter((f) => f.path !== 'subtitles.scale').map((f): MenuRow => {
+        const now = getSetting(player.config, f.path), set = (v: unknown) => player.configure(withSetting({}, f.path, v));
+        if (f.type === 'toggle') return { kind: 'toggle', id: f.path, label: f.label, on: now === true, toggle: () => set(!now) };
+        if (f.type === 'range') {
+          const step = (d: number) => set(Math.min(f.max, Math.max(f.min, Math.round((Number(now) + d * f.step) * 100) / 100)));
+          return { kind: 'stepper', id: f.path, label: f.label, value: `${Math.round(Number(now) * 100)}%`, decrease: () => step(-1), increase: () => step(1) };
+        }
+        const options: [string, unknown][] = f.type === 'color' ? f.presets.map((p, i) => [f.names?.[i] ?? p, p]) : f.options;
+        const at = Math.max(0, options.findIndex(([, v]) => v === now)), go = (d: number) => set(options[(at + d + options.length) % options.length][1]);
+        return { kind: 'stepper', id: f.path, label: f.label, value: options[at][0], decrease: () => go(-1), increase: () => go(1) };
+      });
+    case 'sleep':
+      return [
+        ...(s.sleepAt ? [
+          { kind: 'note', id: 'left', text: fill(l.sleepLeft, player.sleepLeft ?? 0) } satisfies MenuRow,
+          { kind: 'action', id: 'more', label: l.moreTime, run: () => player.setSleep((player.sleepLeft ?? 0) + 10) } satisfies MenuRow] : []),
+        ...([null, 5, 10, 15, 30, 45, 60, 90, 'end'] as const).map((v): MenuRow => ({
+        kind: 'choice', id: String(v), label: v === null ? l.off : v === 'end' ? l.endOfVideo : fill(l.minutes, v), selected: s.sleep === v,
+          select: () => player.setSleep(v),
+        }))];
     case 'markers': {
       const intro = s.markers.find((m) => m.kind === 'intro'), outro = s.markers.find((m) => m.kind === 'credits');
       const long = s.duration >= 3600, show = (n?: number) => (n === undefined ? '' : formatTime(n, long));
@@ -178,6 +226,7 @@ export function menuRows(player: Player, page: MenuPage): MenuRow[] {
           decrease: () => player.setTextScale(player.getState().textScale - 0.25),
           increase: () => player.setTextScale(player.getState().textScale + 0.25),
         });
+      if (s.textTrackId) rows.push({ kind: 'link', id: 'style', page: 'subtitleStyle', label: l.subtitleStyle, value: '' });
       if (player.config.subtitleProvider) rows.push({ kind: 'link', id: 'find', page: 'subtitleSearch', label: l.findSubtitles, value: '' });
       if (player.config.files?.pick) rows.push({ kind: 'action', id: 'add', label: l.addSubtitles, run: () => void player.pickTracks('subtitles') });
       if (player.config.files?.save && s.textTrackId?.startsWith('ext:')) rows.push({ kind: 'action', id: 'save', label: l.saveSubtitles, run: () => void player.saveSubtitle() });
@@ -199,5 +248,5 @@ export function markerAction(player: Player): { label: string; run(): void } | n
 /** What a menu depends on; interfaces redraw an open menu when it changes. */
 export const menuState = (s: PlayerState) => [
   s.qualities, s.qualityId, s.activeHeight, s.rate, s.audioTracks, s.audioTrackId, s.audioOffset, s.textTracks, s.textTrackId, s.textOffset, s.textScale,
-  s.powerSave, s.markers, s.brightness, s.sleep, s.subtitleSearch, s.duration > 0, s.playlist, s.index,
+  s.powerSave, s.markers, s.brightness, s.sleep, s.subtitleSearch, s.duration > 0, s.playlist, s.index, s.fit, s.cast, s.audioOnly, s.sleepAt && Math.ceil((s.sleepAt - Date.now()) / 60_000),
 ];

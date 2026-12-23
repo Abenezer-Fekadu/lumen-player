@@ -1,0 +1,52 @@
+# A new version in apps/mobile/app.json, pushed to main, becomes a release that installed apps update to.
+name: Release
+on:
+  push:
+    branches: [main]
+    paths: [apps/mobile/app.json]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: release
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          v=$(node -p "require('./apps/mobile/app.json').expo.version")
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if gh release view "v$v" >/dev/null 2>&1; then echo "v$v is already released."; else echo "new=yes" >> "$GITHUB_OUTPUT"; fi
+      - id: key
+        if: steps.version.outputs.new
+        env: { KEYSTORE: '${{ secrets.LUMEN_KEYSTORE_BASE64 }}' }
+        run: |
+          # Apps only accept updates that were signed with the key they were signed with.
+          if [ -z "$KEYSTORE" ]; then echo "::warning::Nothing was released. Add the secrets LUMEN_KEYSTORE_BASE64 and LUMEN_KEYSTORE_PASSWORD, see README.md"; exit 0; fi
+          echo "ready=yes" >> "$GITHUB_OUTPUT"
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/lumen.keystore"
+      - if: steps.key.outputs.ready
+        uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - if: steps.key.outputs.ready
+        uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - if: steps.key.outputs.ready
+        run: npm ci && npm test && npm run typecheck && npm run build -w lumen-web-app
+      - if: steps.key.outputs.ready
+        env:
+          LUMEN_KEYSTORE: ${{ runner.temp }}/lumen.keystore
+          LUMEN_KEYSTORE_PASSWORD: ${{ secrets.LUMEN_KEYSTORE_PASSWORD }}
+          NODE_ENV: production
+        run: |
+          cd apps/mobile && npx expo prebuild -p android --no-install
+          cd android && ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --console=plain
+      - if: steps.key.outputs.ready
+        env: { GH_TOKEN: '${{ github.token }}', VERSION: '${{ steps.version.outputs.version }}' }
+        run: |
+          mkdir out && cp apps/mobile/android/app/build/outputs/apk/release/app-release.apk out/lumen-player.apk && cp apps/web/dist/lumen-player.html out/
+          node tools/notes.mjs "$VERSION" > notes.md
+          gh release create "v$VERSION" out/* --target "$GITHUB_SHA" --title "Lumen Player $VERSION" --notes-file notes.md

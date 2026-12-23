@@ -5,9 +5,9 @@ import { isAudio, sizeText, type Details, type Entry, type Near, type Place } fr
 import { useShown, type Tools } from './tools';
 import { infoOf, qualityOf, useInfo, useView, type Field } from './view';
 import { useLook } from './theme';
-import { c, Option, Row, Sheet, TextButton, ui, useStable, type Tag } from './ui';
+import { c, HeadThumb, Option, Row, Sheet, TextButton, ui, useStable, type Tag } from './ui';
 
-export type Play = (list: Entry[], entry: Entry, options?: { near?: Near[]; place?: Place; fromStart?: boolean; /** Where the other episodes of a series may be, when the list is not an order of its own. */ pool?: Entry[] }) => void;
+export type Play = (list: Entry[], entry: Entry, options?: { near?: Near[]; place?: Place; fromStart?: boolean; audioOnly?: boolean; /** Where the other episodes of a series may be, when the list is not an order of its own. */ pool?: Entry[] }) => void;
 export type Seen = Map<string, HistoryEntry>;
 
 const isLink = (e: Entry) => /^https?:/.test(e.ref);
@@ -41,9 +41,9 @@ export const VideoRow = memo(function VideoRow({ entry, seen, checked, onPress, 
 
 const NONE: Place[] = [];
 /** Folders first, then videos with a preview, their length, and where each one stopped. */
-export function FileList({ places = NONE, entries, near, place, tools, seen, play, onPlace, forget, addTo, refresh, header, empty, extra, ordered }: {
+export function FileList({ places = NONE, entries, near, place, tools, seen, play, onPlace, addTo, more, refresh, header, empty, extra, ordered }: {
   places?: Place[]; entries: Entry[]; near?: Near[]; place?: Place; tools: Tools; seen: Seen; play: Play; onPlace?: (p: Place) => void;
-  forget: (key: string) => void; addTo?: (entry: Entry) => void; refresh?: () => Promise<void>; header?: ReactElement; empty: string;
+  forget: (key: string) => void; more: Actions; addTo?: (entry: Entry) => void; refresh?: () => Promise<void>; header?: ReactElement; empty: string;
   /** The viewer chose this order, so it is played as it is. */
   ordered?: boolean;
   /** More choices for a file, shown with its details. */
@@ -77,37 +77,55 @@ export function FileList({ places = NONE, entries, near, place, tools, seen, pla
         renderItem={draw} />
       {tools.sheet}
       {about && (
-        <About entry={about} seen={seen.get(about.id)} onClose={() => setAbout(null)} forget={forget} addTo={addTo} extra={extra?.(about, () => setAbout(null))}
-          play={(fromStart) => { setAbout(null); play(shown, about, { near, place, fromStart, pool: ordered ? undefined : entries }); }} />
+        <About entry={about} seen={seen.get(about.id)} onClose={() => setAbout(null)} more={more} addTo={addTo} extra={extra?.(about, () => setAbout(null))}
+          play={(how) => { setAbout(null); play(shown, about, { near, place, ...how, pool: ordered ? undefined : entries }); }} />
       )}
     </>
   );
 }
 
-function About({ entry, seen, play, forget, addTo, extra, onClose }: { addTo?: (entry: Entry) => void; extra?: ReactNode; entry: Entry; seen?: HistoryEntry; play: (fromStart: boolean) => void; forget: (key: string) => void; onClose: () => void }) {
-  const [more, setMore] = useState<Details | null>(null), [failed, setFailed] = useState(false);
+/** What can be done with a file besides playing it. Kept short: the rest is in the player. */
+export interface Actions {
+  /** Which entry's subtitles to look for. */
+  subtitles: (entry: Entry) => void;
+  watched: (entry: Entry, on: boolean) => void;
+  remove: (entry: Entry) => void;
+}
+
+function About({ entry, seen, play, addTo, extra, more: act, onClose }: { addTo?: (entry: Entry) => void; extra?: ReactNode; entry: Entry; seen?: HistoryEntry; play: (how: { fromStart?: boolean; audioOnly?: boolean }) => void; more: Actions; onClose: () => void }) {
+  const [more, setMore] = useState<Details | null>(null), [failed, setFailed] = useState(false), [facts, setFacts] = useState(false);
   useEffect(() => { if (isLink(entry)) return; let on = true; infoOf(entry).then((d) => { if (on) setMore(d); }, () => { if (on) setFailed(true); }); return () => { on = false; }; }, [entry]);
-  const facts: [string, string | undefined | 0][] = [
+  const list: [string, string | undefined | 0][] = [
     ['Length', entry.duration && formatTime(entry.duration)], ['Picture', entry.width && entry.height ? `${entry.width} × ${entry.height}, ${qualityOf(entry)}` : ''],
     ['Format', isLink(entry) ? '' : /\.(\w{2,4})$/.exec(entry.name)?.[1].toUpperCase()],
     ['Size', more?.size && sizeText(more.size)], ['Changed', (more?.modified || entry.modified) ? new Date((more?.modified || entry.modified)!).toLocaleString() : ''],
     ['Watched', seen && historyLabel(seen)], ['Location', isLink(entry) ? entry.ref : more?.path],
   ];
-  return (
-    <Sheet title={entry.name} onClose={onClose}>
-      <View style={{ backgroundColor: c.raised, borderRadius: 18, paddingHorizontal: 16, paddingVertical: 8, marginBottom: 6 }}>
-        {facts.map(([k, v]) => !!v && (
-          <View key={k} style={{ flexDirection: 'row', gap: 14, paddingVertical: 5 }}>
+  if (facts) return (
+    <Sheet title="Information" onClose={onClose} onBack={() => setFacts(false)}>
+      <Text selectable style={{ color: c.ink, fontSize: 16, fontWeight: '600', lineHeight: 22, paddingHorizontal: 14, paddingBottom: 10 }}>{entry.name}</Text>
+      <View style={{ backgroundColor: c.raised, borderRadius: 18, paddingHorizontal: 16, paddingVertical: 8 }}>
+        {list.map(([k, v]) => !!v && (
+          <View key={k} style={{ flexDirection: 'row', gap: 14, paddingVertical: 6 }}>
             <Text style={[ui.text, { width: 76, fontSize: 14 }]}>{k}</Text><Text selectable style={[ui.text, { flex: 1, color: c.ink, fontSize: 14 }]}>{v}</Text>
           </View>
         ))}
       </View>
       {failed && <Text style={ui.problem}>This file could not be read. It may have been moved.</Text>}
-      <Option icon="play" label={seen && !seen.finished ? 'Continue' : 'Play'} onPress={() => play(false)} />
-      {seen && <Option icon="replay" label="Play from the start" onPress={() => play(true)} />}
-      {addTo && <Option icon="list" label="Add to playlist" onPress={() => { onClose(); addTo(entry); }} />}
+    </Sheet>
+  );
+  const then = (run: () => void) => () => { onClose(); run(); }, audio = isAudio(entry.name);
+  return (
+    <Sheet title={entry.name} onClose={onClose} lead={<HeadThumb uri={entry.thumb} icon={isLink(entry) ? 'globe' : audio ? 'audio' : 'file'} />}>
+      <Option icon="play" label={seen && !seen.finished ? 'Continue' : 'Play'} onPress={() => play({})} />
+      {seen && !seen.finished && <Option icon="replay" label="Play from the start" onPress={() => play({ fromStart: true })} />}
+      {!audio && <Option icon="audio" label="Play as audio" onPress={() => play({ audioOnly: true })} />}
+      {!audio && <Option icon="subtitles" label="Find subtitles" onPress={then(() => act.subtitles(entry))} />}
+      {addTo && <Option icon="list" label="Add to playlist" onPress={then(() => addTo(entry))} />}
+      <Option icon="check" label={seen?.finished ? 'Mark as not watched' : 'Mark as watched'} onPress={then(() => act.watched(entry, !seen?.finished))} />
       {extra}
-      {seen && <Option icon="close" danger label="Forget where it stopped" onPress={() => { forget(seen.key); onClose(); }} />}
+      <Option icon="info" label="Information" onPress={() => setFacts(true)} />
+      {!isLink(entry) && <Option icon="trash" danger label="Delete" onPress={then(() => act.remove(entry))} />}
     </Sheet>
   );
 }

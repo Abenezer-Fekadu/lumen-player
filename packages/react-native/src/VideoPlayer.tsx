@@ -1,6 +1,6 @@
 import {
-  clamp, fill, formatTime, icons, markerAction, menuParent, menuRows, menuState, menuTitle, offersAudio, offersEpisodes, offersSubtitles, shallowEqual,
-  type IconName, type MenuPage, type MenuRow, type Player, type PlayerState,
+  clamp, fill, fitBadge, fitBox, fitIcon, formatTime, icons, markerAction, menuParent, menuRows, menuState, menuTitle, offersAudio, offersCast, offersEpisodes, offersSnapshot, offersSubtitles, parseThumbnails, shallowEqual,
+  type IconName, type MenuPage, type MenuRow, type Player, type PlayerConfig, type PlayerState, type Thumbnail,
 } from '@lumen-player/core';
 import * as Orientation from 'expo-screen-orientation';
 import { Image as Picture } from 'expo-image';
@@ -8,12 +8,14 @@ import { VideoAirPlayButton, VideoView, type VideoThumbnail } from 'expo-video';
 import { memo, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import {
   ActivityIndicator, Animated, BackHandler, FlatList, Image, KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text,
-  TextInput, useWindowDimensions, View,
-  type GestureResponderEvent, type StyleProp, type ViewStyle,
+  PixelRatio, TextInput, useWindowDimensions, View,
+  type GestureResponderEvent, type StyleProp, type TextStyle, type ViewStyle,
 } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { ExpoVideoEngine } from './engine';
+import { media } from './media';
+import { Still } from './Still';
 
 /** Re-renders only when the selected value changes. */
 export function usePlayerState<T>(player: Player, selector: (s: PlayerState) => T): T {
@@ -30,7 +32,7 @@ export interface VideoPlayerProps {
   player: Player;
   /**
    * `inline`: a box in your layout; full screen opens above the app.
-   * `screen`: the player already fills its screen; the full-screen button only turns it to landscape.
+   * `screen`: the player already fills its screen; the full-screen button turns the picture.
    */
   presentation?: 'inline' | 'screen';
   style?: StyleProp<ViewStyle>;
@@ -46,17 +48,38 @@ export function VideoPlayer({ player, presentation = 'inline', style, onClose, c
   const [fullscreen, wide] = usePlayerState(player, (s) => [s.fullscreen, s.videoWidth === 0 || s.videoWidth >= s.videoHeight] as const);
   const modal = fullscreen && presentation === 'inline';
 
+  const { rotation } = player.config, screen = presentation === 'screen';
   useEffect(() => {
-    if (!fullscreen) return;
-    if (wide) void Orientation.lockAsync(Orientation.OrientationLock.LANDSCAPE).catch(() => {});
-    return () => void Orientation.unlockAsync().catch(() => {});
-  }, [fullscreen, wide]);
+    if (screen || !fullscreen) return;
+    if (wide) void turn(Orientation.OrientationLock.LANDSCAPE);
+    return release;
+  }, [screen, fullscreen, wide]);
+
+  // A player with a screen of its own turns with the phone, and `fullscreen` says that it lies on its side.
+  const size = useWindowDimensions(), lying = size.width > size.height;
+  /** The viewer pressed the button, so the picture stays that way until the phone is held to match. */
+  const [forced, setForced] = useState(false), seen = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (!screen) return;
+    void turn(locks[rotation]);
+    setForced(false);
+    return release;
+  }, [screen, rotation]);
+  useEffect(() => { if (screen) { seen.current = lying; player.setFullscreen(lying); } }, [screen, lying, player]);
+  useEffect(() => {
+    if (!screen || seen.current === null || fullscreen === seen.current) return;
+    let on = true;
+    setForced(true);
+    void turn(fullscreen ? Orientation.OrientationLock.LANDSCAPE : Orientation.OrientationLock.PORTRAIT_UP);
+    if (rotation === 'auto') void media?.waitForTurn(fullscreen).then((held) => { if (on && held) { setForced(false); void turn(locks.auto); } }, () => {});
+    return () => { on = false; };
+  }, [screen, fullscreen, rotation]);
 
   useEffect(() => {
-    if (!fullscreen || modal) return;
+    if (!fullscreen || modal || !forced) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => { player.setFullscreen(false); return true; });
     return () => sub.remove();
-  }, [fullscreen, modal, player]);
+  }, [fullscreen, modal, forced, player]);
 
   const surface = <Surface player={player} edge={modal || presentation === 'screen'} onClose={modal ? undefined : onClose}>{children}</Surface>;
   return (
@@ -74,10 +97,18 @@ export function VideoPlayer({ player, presentation = 'inline', style, onClose, c
   );
 }
 
+const { OrientationLock } = Orientation;
+/** `ALL` follows how the phone is held, whatever its own rotation switch says; `DEFAULT` obeys that switch. */
+const locks: Record<PlayerConfig['rotation'], Orientation.OrientationLock> = {
+  auto: OrientationLock.ALL, system: OrientationLock.DEFAULT, landscape: OrientationLock.LANDSCAPE, portrait: OrientationLock.PORTRAIT_UP,
+};
+const turn = (lock: Orientation.OrientationLock) => Orientation.lockAsync(lock).catch(() => {});
+const release = () => { void Orientation.unlockAsync().catch(() => {}); };
+
 function Surface({ player, edge, onClose, children }: { player: Player; edge: boolean; onClose?: () => void; children?: ReactNode }) {
   const engine = player.engine as ExpoVideoEngine;
   const s = usePlayerState(player, (x) => ({
-    fit: x.fit, visible: x.controlsVisible, status: x.status, error: x.error, locked: x.locked, pip: x.pip,
+    fit: x.fit, w: x.videoWidth, h: x.videoHeight, audioOnly: x.audioOnly, cast: x.cast.status, visible: x.controlsVisible, status: x.status, error: x.error, locked: x.locked, pip: x.pip,
     poster: !x.started ? x.item?.poster : undefined, busy: x.status === 'loading' ? x.wantsPlay : x.status === 'ready' && x.waiting,
   }));
   const [menu, setMenu] = useState<MenuPage | null>(null);
@@ -85,6 +116,8 @@ function Surface({ player, edge, onClose, children }: { player: Player; edge: bo
   const insets = useSafeAreaInsets();
   const pad = edge ? insets : { top: 0, bottom: 0, left: 0, right: 0 };
   const { theme } = player.config;
+  const [area, setArea] = useState({ width: 0, height: 0 }), away = s.audioOnly || s.cast !== 'off';
+  const { mode, size } = fitBox(s.fit, area, { width: s.w, height: s.h }, PixelRatio.get());
 
   const open = (page: MenuPage) => { opener.current = page; setMenu(page); };
   const menuOpen = menu !== null;
@@ -94,22 +127,23 @@ function Surface({ player, edge, onClose, children }: { player: Player; edge: bo
   }, [menuOpen, player]);
 
   return (
-    <View style={styles.fill}>
-      {player.config.ambient && <Ambient player={player} />}
+    <View style={styles.fill} onLayout={(e) => { const { width, height } = e.nativeEvent.layout; setArea({ width, height }); }}>
+      {player.config.ambient && !away && <Ambient player={player} />}
       <VideoView
         ref={(v) => { engine.view = v; }}
-        style={[StyleSheet.absoluteFill, styles.full]}
+        style={size ? { position: 'absolute', ...size, left: (area.width - size.width) / 2, top: (area.height - size.height) / 2 } : [StyleSheet.absoluteFill, styles.full]}
         player={engine.native}
         nativeControls={false}
-        contentFit={s.fit}
+        contentFit={mode}
         allowsPictureInPicture={player.config.controls.pip && engine.features.pip}
-        startsPictureInPictureAutomatically={player.config.controls.pip && player.config.background}
+        startsPictureInPictureAutomatically={player.config.controls.pip && player.config.background === 'pip' && !away}
         onPictureInPictureStart={() => engine.reportPip(true)}
         onPictureInPictureStop={() => engine.reportPip(false)}
         // SurfaceView goes straight to the display and is the cheapest way to show video on Android.
         surfaceType="surfaceView"
       />
-      {s.poster && <Image source={{ uri: s.poster }} style={StyleSheet.absoluteFill} resizeMode={s.fit} />}
+      {s.poster && <Image source={{ uri: s.poster }} style={StyleSheet.absoluteFill} resizeMode={mode === 'fill' ? 'stretch' : mode} />}
+      {away && !s.pip && <Elsewhere player={player} />}
       {!s.pip && (
         <>
           <Cues player={player} raised={s.visible && !s.locked} />
@@ -127,6 +161,24 @@ function Surface({ player, edge, onClose, children }: { player: Player; edge: bo
           {menu && s.status !== 'error' && <Menu player={player} page={menu} opener={opener.current} pad={pad} onPage={setMenu} />}
         </>
       )}
+    </View>
+  );
+}
+
+/** Stands in for the picture while only the sound plays, or another screen shows it. */
+function Elsewhere({ player }: { player: Player }) {
+  const s = usePlayerState(player, (x) => ({ item: x.item, cast: x.cast }));
+  const { theme, incognito } = player.config, { labels: l } = player, casting = s.cast.status !== 'off';
+  const uri = incognito ? undefined : s.item?.picture || s.item?.poster;
+  return (
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.center, { backgroundColor: theme.backdrop }]}>
+      {!!uri && <Picture accessible={false} source={{ uri }} style={[StyleSheet.absoluteFill, { opacity: 0.32 }]} contentFit="cover" blurRadius={20} />}
+      <View style={[styles.center, { gap: 12, paddingHorizontal: 40, marginTop: -190 }]}>
+        <Icon path={casting ? icons.cast : icons.audio} size={38} color={theme.accent} />
+        <Text accessibilityLiveRegion="polite" style={{ color: theme.foreground, fontSize: 16, fontWeight: '600', textAlign: 'center' }}>
+          {casting ? fill(s.cast.status === 'on' ? l.casting : l.connecting, s.cast.device ?? '') : l.audioOnly}
+        </Text>
+      </View>
     </View>
   );
 }
@@ -168,8 +220,10 @@ const Icon = memo(({ path, size, color }: { path: string; size: number; color: s
   <Svg width={size} height={size} viewBox="0 0 24 24"><Path d={path} fill={color} /></Svg>
 ));
 
-function Button({ player, icon, label, onPress, size = 24, active, disabled, badge }: {
+function Button({ player, icon, label, onPress, size = 24, active, disabled, badge, framed }: {
   player: Player; icon: string; label: string; onPress(): void; size?: number; active?: boolean; disabled?: boolean; badge?: string;
+  /** The badge stands inside a frame instead of a round arrow. */
+  framed?: boolean;
 }) {
   const { theme } = player.config;
   const box = Math.max(44, size * 1.5) * theme.scale;
@@ -178,18 +232,24 @@ function Button({ player, icon, label, onPress, size = 24, active, disabled, bad
       onPress={() => { onPress(); player.poke(); }}
       style={({ pressed }) => [styles.center, { width: box, height: box, borderRadius: box / 2, opacity: disabled ? 0.35 : 1 }, pressed && styles.pressed]}>
       <Icon path={icon} size={size * theme.scale} color={theme.foreground} />
-      {badge && <Text style={{ position: 'absolute', top: box / 2 - size * 0.06, fontSize: size * 0.27 * theme.scale, fontWeight: '700', color: theme.foreground }}>{badge}</Text>}
+      {badge && !framed && <Text style={{ position: 'absolute', top: box / 2 - size * 0.06, fontSize: size * 0.27 * theme.scale, fontWeight: '700', color: theme.foreground }}>{badge}</Text>}
+      {badge && framed && <Badge text={badge} size={size * theme.scale} color={theme.foreground} />}
       {active && <View style={[styles.dot, { backgroundColor: theme.accent }]} />}
     </Pressable>
   );
 }
+
+/** Words such as "16:9" in the middle of an icon. */
+const Badge = ({ text, size, color }: { text: string; size: number; color: string }) => (
+  <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.center]}><Text allowFontScaling={false} style={{ fontSize: size * 0.27, lineHeight: size * 0.36, letterSpacing: -0.3, fontWeight: '800', color }}>{text}</Text></View>
+);
 
 interface Pad { top: number; bottom: number; left: number; right: number }
 
 function Controls({ player, edge, pad, busy, onMenu, onClose }: { player: Player; edge: boolean; pad: Pad; busy: boolean; onMenu(p: MenuPage): void; onClose?: () => void }) {
   const s = usePlayerState(player, (x) => ({
     item: x.item, on: x.wantsPlay, ended: x.ended, started: x.started, many: x.playlist.length > 1, index: x.index, texts: x.textTracks.length, audios: x.audioTracks.length,
-    text: x.textTrackId !== null, fit: x.fit, full: x.fullscreen, custom: x.customControls,
+    text: x.textTrackId !== null, fit: x.fit, full: x.fullscreen, custom: x.customControls, audioOnly: x.audioOnly, cast: x.cast, sleep: x.sleep, left: player.sleepLeft,
   }));
   const { config, labels: l } = player;
   const { theme, controls: c, seekStep } = config, low = config.layout.seekButtons === 'bottom';
@@ -203,6 +263,16 @@ function Controls({ player, edge, pad, busy, onMenu, onClose }: { player: Player
   const custom = (slot: 'top' | 'bottom') => s.custom.filter((x) => (x.slot ?? 'bottom') === slot)
     .map((x) => <Button key={x.id} player={player} icon={x.icon} label={x.label} active={x.active} onPress={() => x.onPress(player)} />);
 
+  // On a narrow phone the buttons that are also in the menu give way.
+  const { width } = useWindowDimensions();
+  const have = { audio: offersAudio(player), subtitles: offersSubtitles(player), fit: c.fit && !s.audioOnly };
+  const pip = c.pip && player.engine.features.pip && !s.audioOnly;
+  const room = Math.floor(((edge ? width : 360) - pad.left - pad.right - 16) / (44 * theme.scale) - (c.seekButtons && low ? 2.1 : c.time ? 2.6 : 0));
+  const wanted = Object.values(have).filter(Boolean).length + Number(c.lock) + Number(c.fullscreen) + s.custom.filter((x) => (x.slot ?? 'bottom') === 'bottom').length;
+  if (wanted > room) have.audio = false;
+  const sleeping = s.sleep !== null, beside = [!!onClose, offersCast(player), offersSnapshot(player), pip, offersEpisodes(player), c.settings].filter(Boolean).length + s.custom.length;
+  // The title keeps some room for itself.
+  const roomy = width - pad.left - pad.right - 16 - (beside + 1) * 44 * theme.scale > 120;
   return (
     <Animated.View style={[StyleSheet.absoluteFill, { opacity }]} pointerEvents="box-none">
       <Scrim />
@@ -212,10 +282,20 @@ function Controls({ player, edge, pad, busy, onMenu, onClose }: { player: Player
           {c.title && !!s.item?.title && <Text numberOfLines={1} style={[styles.title, color, { fontSize: 17 * theme.scale }]}>{s.item.title}</Text>}
           {c.title && !!s.item?.subtitle && <Text numberOfLines={1} style={[color, { opacity: 0.72, fontSize: 13 * theme.scale }]}>{s.item.subtitle}</Text>}
         </View>
+        {config.incognito && <View accessible accessibilityLabel="Incognito" style={[styles.center, { width: 30 }]}><Icon path={icons.incognito} size={20} color={theme.accent} /></View>}
+        {offersCast(player) && <Button player={player} icon={icons.cast} label={s.cast.device ? fill(l.casting, s.cast.device) : l.cast} active={s.cast.status === 'on'} onPress={() => onMenu('cast')} />}
+        {c.sleep && (sleeping || roomy) && (
+          <Pressable accessibilityRole="button" accessibilityLabel={s.left ? `${l.sleep}, ${fill(l.sleepLeft, s.left)}` : l.sleep} onPress={() => { onMenu('sleep'); player.poke(); }} style={({ pressed }) => [styles.center, styles.sleep, pressed && styles.pressed]}>
+            <Icon path={icons.moon} size={22 * theme.scale} color={sleeping ? theme.accent : theme.foreground} />
+            {s.left !== null && <Text maxFontSizeMultiplier={1.2} style={{ color: theme.accent, fontSize: 13, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{s.left}m</Text>}
+          </Pressable>
+        )}
+        {offersSnapshot(player) && <Button player={player} icon={icons.camera} label={l.snapshot} onPress={() => void player.snapshot()} />}
+        {pip && <Button player={player} icon={icons.pip} label={l.pip} onPress={() => void Promise.resolve(player.setPip(true)).catch(() => {})} />}
         {offersEpisodes(player) && <Button player={player} icon={icons.list} label={l.episodes} onPress={() => onMenu('episodes')} />}
-        {custom('top')}
         {c.airplay && Platform.OS === 'ios' && <VideoAirPlayButton tint={theme.foreground} activeTint={theme.accent} prioritizeVideoDevices style={styles.airplay} />}
-        {c.lock && <Button player={player} icon={icons.lock} label={l.lock} onPress={() => player.setLocked(true)} />}
+        {c.settings && <Button player={player} icon={icons.settings} label={l.settings} onPress={() => onMenu('root')} />}
+        {custom('top')}
       </View>
 
       <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, styles.middle]}>
@@ -240,11 +320,10 @@ function Controls({ player, edge, pad, busy, onMenu, onClose }: { player: Player
       <View pointerEvents="box-none" style={[styles.bottom, { paddingBottom: pad.bottom + 4, paddingLeft: pad.left + 8, paddingRight: pad.right + 8 }]}>
         <Timeline player={player} start={c.seekButtons && low && <>{step(-1, 30)}{step(1, 30)}</>}>
           {custom('bottom')}
-          {offersSubtitles(player) && <Button player={player} icon={icons.subtitles} label={l.subtitles} active={s.text} onPress={() => onMenu('subtitles')} />}
-          {offersAudio(player) && <Button player={player} icon={icons.audio} label={l.audio} onPress={() => onMenu('audio')} />}
-          {c.settings && <Button player={player} icon={icons.settings} label={l.settings} onPress={() => onMenu('root')} />}
-          {c.fit && s.full && <Button player={player} icon={icons.fit} label={s.fit === 'cover' ? l.fitScreen : l.fill} active={s.fit === 'cover'} onPress={() => player.setFit(s.fit === 'cover' ? 'contain' : 'cover')} />}
-          {c.pip && player.engine.features.pip && <Button player={player} icon={icons.pip} label={l.pip} onPress={() => void Promise.resolve(player.setPip(true)).catch(() => {})} />}
+          {have.subtitles && <Button player={player} icon={icons.subtitles} label={l.subtitles} active={s.text} onPress={() => onMenu('subtitles')} />}
+          {have.audio && <Button player={player} icon={icons.audio} label={l.audio} onPress={() => onMenu('audio')} />}
+          {c.lock && <Button player={player} icon={icons.lock} label={l.lock} onPress={() => player.setLocked(true)} />}
+          {have.fit && <Button player={player} icon={icons[fitIcon(s.fit)]} badge={fitBadge(s.fit)} framed label={`${l.fit}: ${l.fits[s.fit]}`} active={s.fit !== 'contain'} onPress={() => player.cycleFit()} />}
           {c.fullscreen && <Button player={player} icon={icons[s.full ? 'exitFullscreen' : 'fullscreen']} label={s.full ? l.exitFullscreen : l.fullscreen} onPress={() => player.setFullscreen(!s.full)} />}
         </Timeline>
       </View>
@@ -324,8 +403,42 @@ function Notice({ player }: { player: Player }) {
   return <View pointerEvents="none" accessibilityLiveRegion="polite" style={[styles.hint, { alignSelf: 'center', top: '14%' }]}><Text style={styles.hintText}>{text}</Text></View>;
 }
 
+/** The picture for a moment: a cell of the item's `thumbnails` sheet, or a frame out of the file. */
+function usePreview(player: Player, at: number | null) {
+  const [frame, setFrame] = useState<Awaited<ReturnType<ExpoVideoEngine['preview']>>>(null), [cells, setCells] = useState<Thumbnail[] | null>(null);
+  const want = useRef<number | null>(null), busy = useRef(false), on = at !== null && player.config.controls.preview;
+  const sheet = usePlayerState(player, (s) => s.item?.thumbnails);
+  want.current = on ? at : null;
+  useEffect(() => {
+    setCells(null);
+    if (!on || !sheet) return;
+    let live = true;
+    fetch(sheet).then((r) => (r.ok ? r.text() : '')).then((t) => { if (live) setCells(parseThumbnails(t, sheet)); }).catch(() => {});
+    return () => { live = false; };
+  }, [on, sheet]);
+  useEffect(() => {
+    if (!on || sheet) return;
+    return () => { setFrame(null); (player.engine as ExpoVideoEngine).endPreview(); };
+  }, [on, sheet, player]);
+  // One at a time, and always for where the finger is by then.
+  useEffect(() => {
+    if (!on || sheet || busy.current) return;
+    busy.current = true;
+    void (async () => {
+      for (let done: number | null = null; want.current !== null && Math.floor(want.current) !== done;) {
+        done = Math.floor(want.current);
+        const next = await (player.engine as ExpoVideoEngine).preview(want.current);
+        if (!next) break;
+        if (want.current !== null) setFrame(next);
+      }
+      busy.current = false;
+    })();
+  }, [on && Math.floor(at!), sheet, player]);
+  return { frame: on ? frame : null, cell: on ? cells?.find((x) => at! >= x.start && at! < x.end) ?? null : null };
+}
+
 function Timeline({ player, start, children }: { player: Player; start: ReactNode; children: ReactNode }) {
-  const s = usePlayerState(player, (x) => ({ time: x.currentTime, duration: x.duration, buffered: x.bufferedEnd, live: x.isLive, chapters: x.item?.chapters }));
+  const s = usePlayerState(player, (x) => ({ time: x.currentTime, duration: x.duration, buffered: x.bufferedEnd, live: x.isLive, chapters: x.item?.chapters, w: x.videoWidth, h: x.videoHeight }));
   const [drag, setDrag] = useState<number | null>(null);
   const width = useRef(1), origin = useRef(0), latest = useRef(0);
   const { theme, controls, seekStep } = player.config;
@@ -346,22 +459,32 @@ function Timeline({ player, start, children }: { player: Player; start: ReactNod
   // The controls can unmount mid-drag, for example on an error.
   useEffect(() => () => player.hold('drag', false), [player]);
 
-  const at = drag ?? s.time;
+  const at = drag ?? s.time, { frame, cell } = usePreview(player, drag), [bubble, setBubble] = useState(0);
+  const ratio = s.w > 0 && s.h > 0 ? s.w / s.h : 16 / 9, tall = Math.min(168 / ratio, 128);
+  const under = s.duration > 0 && drag !== null ? drag / s.duration : 0;
   const pct = (t: number) => `${(s.duration > 0 ? clamp(t / s.duration, 0, 1) : 0) * 100}%` as const;
   const long = s.duration >= 3600;
   const chapter = drag === null ? undefined : s.chapters?.filter((ch) => ch.start <= drag).pop();
   const text = { color: theme.foreground, fontSize: 13 * theme.scale, fontVariant: ['tabular-nums' as const], fontFamily: theme.fontFamily ?? undefined };
   return (
     <>
-      {controls.time && !!start && !s.live && <Text style={[text, styles.clock]}>{formatTime(at, long)}<Text style={{ opacity: 0.65 }}> / {formatTime(s.duration, long)}</Text></Text>}
-      {drag !== null && (
-        <Text style={[text, styles.bubble, { backgroundColor: theme.surface }]}>{chapter ? `${chapter.title} · ` : ''}{formatTime(drag, long)}</Text>
-      )}
+      {controls.time && !!start && !s.live && <Text style={[text, styles.clock, drag !== null && { opacity: 0 }]}>{formatTime(at, long)}<Text style={{ opacity: 0.65 }}> / {formatTime(s.duration, long)}</Text></Text>}
       <View style={styles.seek} onLayout={(e) => { width.current = e.nativeEvent.layout.width || 1; }} {...pan.panHandlers}
         accessible accessibilityRole="adjustable" accessibilityLabel={player.labels.seek}
         accessibilityValue={{ text: `${formatTime(s.time)} / ${formatTime(s.duration)}` }}
         accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
         onAccessibilityAction={(e) => player.seekBy(e.nativeEvent.actionName === 'increment' ? seekStep : -seekStep)}>
+        {drag !== null && (
+          <View pointerEvents="none" onLayout={(e) => setBubble(e.nativeEvent.layout.width)}
+            style={[styles.bubble, { opacity: bubble ? 1 : 0, left: clamp(under * width.current - bubble / 2, 0, Math.max(0, width.current - bubble)) }]}>
+            {cell ? (
+              <View testID="preview" style={[styles.shot, { width: cell.w, height: cell.h, borderColor: theme.foreground }]}>
+                <Sheet uri={cell.url} x={cell.x} y={cell.y} />
+              </View>
+            ) : frame && <Picture testID="preview" accessible={false} source={frame} contentFit="cover" cachePolicy="none" style={[styles.shot, { width: tall * ratio, height: tall, borderColor: theme.foreground }]} />}
+            <Text numberOfLines={1} style={[text, styles.stamp, { backgroundColor: theme.surface }]}>{chapter ? `${chapter.title} · ` : ''}{formatTime(drag, long)}</Text>
+          </View>
+        )}
         <View pointerEvents="none" style={[styles.track, drag !== null && styles.trackActive]}>
           <View style={[styles.part, { width: pct(s.buffered), backgroundColor: 'rgba(255,255,255,0.32)' }]} />
           <View style={[styles.part, { width: pct(at), backgroundColor: theme.accent }]} />
@@ -380,6 +503,13 @@ function Timeline({ player, start, children }: { player: Player; start: ReactNod
       </View>
     </>
   );
+}
+
+/** A picture with all previews in it, moved so that the right one shows. */
+function Sheet({ uri, x, y }: { uri: string; x: number; y: number }) {
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  useEffect(() => { Image.getSize(uri, (width, height) => setSize({ width, height }), () => {}); }, [uri]);
+  return <Image source={{ uri }} style={[size, { position: 'absolute', left: -x, top: -y }]} />;
 }
 
 /** Tap for controls, double-tap a side to skip, hold to speed up, swipe the sides for brightness and volume. */
@@ -448,15 +578,41 @@ function Gestures({ player, edge, pad }: { player: Player; edge: boolean; pad: P
   );
 }
 
+const faces = {
+  standard: undefined,
+  serif: Platform.select({ android: 'serif', default: 'Georgia' }),
+  mono: Platform.select({ android: 'monospace', default: 'Menlo' }),
+  condensed: Platform.select({ android: 'sans-serif-condensed', ios: 'AvenirNextCondensed-Medium', default: 'Arial Narrow' }),
+};
+/** One subtitle in the viewer's style, also for showing what a setting does. */
+export function SubtitleText({ config, size, children }: { config: PlayerConfig; size: number; children: string }) {
+  const { subtitles: look, theme } = config, edge = Math.max(1, size * 0.07);
+  const text: TextStyle = {
+    fontSize: size, lineHeight: size * 1.35, color: look.color, fontWeight: look.bold ? '700' : '400', textAlign: 'center',
+    fontFamily: look.font === 'standard' ? theme.fontFamily ?? undefined : faces[look.font],
+    ...(look.edge === 'shadow' && { textShadowColor: 'rgba(0,0,0,0.95)', textShadowOffset: { width: edge * 0.6, height: edge * 0.8 }, textShadowRadius: size * 0.16 }),
+  };
+  return (
+    <View style={[styles.cue, { backgroundColor: look.background }]}>
+      {/* Phones cannot draw a line around letters, so dark copies stand behind them. */}
+      {look.edge === 'outline' && [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 1.3], [0, -1.3], [1.3, 0], [-1.3, 0]].map(([x, y]) => (
+        <Text key={`${x},${y}`} accessible={false} aria-hidden importantForAccessibility="no" style={[text, styles.behind, { color: '#000', transform: [{ translateX: x * edge * 0.7 }, { translateY: y * edge * 0.7 }] }]}>{children}</Text>
+      ))}
+      <Text style={text}>{children}</Text>
+    </View>
+  );
+}
+
 function Cues({ player, raised }: { player: Player; raised: boolean }) {
-  const s = usePlayerState(player, (x) => ({ cues: x.cues, scale: x.textScale }));
+  const s = usePlayerState(player, (x) => ({ cues: x.cues, scale: x.textScale, casting: x.cast.status === 'on' }));
   const [height, setHeight] = useState(0);
   const { subtitles, theme } = player.config;
-  const size = clamp(height * 0.052, 14, 30) * s.scale;
+  const size = clamp(height * 0.052, 14, 30) * s.scale, up = height * subtitles.position;
+  if (s.casting) return null; // shown there
   return (
-    <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.cues, { paddingBottom: raised ? 92 * theme.scale : height * 0.05 }]} onLayout={(e) => setHeight(e.nativeEvent.layout.height)}>
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.cues, { paddingBottom: raised ? Math.max(92 * theme.scale, up) : up }]} onLayout={(e) => setHeight(e.nativeEvent.layout.height)}>
       {s.cues.map((text, i) => (
-        <Text key={i} style={[styles.cue, { fontSize: size, lineHeight: size * 1.35, color: subtitles.color, backgroundColor: subtitles.background, fontFamily: theme.fontFamily ?? undefined }]}>{text}</Text>
+        <SubtitleText key={i} config={player.config} size={size}>{text}</SubtitleText>
       ))}
     </View>
   );
@@ -521,6 +677,8 @@ function ErrorCard({ player, message, pad, onClose }: { player: Player; message:
 function Menu({ player, page, opener, pad, onPage }: { player: Player; page: MenuPage; opener: MenuPage; pad: Pad; onPage(p: MenuPage | null): void }) {
   usePlayerState(player, menuState);
   useEffect(() => { if (page === 'subtitleSearch' && player.getState().subtitleSearch.status === 'idle') void player.searchSubtitles(); }, [page, player]);
+  // Looking for devices costs power, so only while they are being chosen.
+  useEffect(() => { if (page !== 'cast') return; player.engine.cast?.scan?.(true); return () => player.engine.cast?.scan?.(false); }, [page, player]);
   const { theme } = player.config;
   const text = { color: theme.foreground, fontSize: 15, fontFamily: theme.fontFamily ?? undefined };
   const row = ({ pressed }: { pressed: boolean }) => [styles.item, { borderRadius: theme.radius }, pressed && styles.pressed];
@@ -546,11 +704,12 @@ function Menu({ player, page, opener, pad, onPage }: { player: Player; page: Men
           onPress={() => { r.select(); if (r.closes) onPage(null); else if (r.page) onPage(r.page); }}>
           {r.selected && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: theme.radius, backgroundColor: theme.accent, opacity: 0.17 }]} />}
           {r.picture !== undefined && (
-            <View style={[styles.still, styles.center, { borderRadius: theme.radius * 0.7 }]}>
+            <View style={[styles.shot, styles.center, { borderRadius: theme.radius * 0.7 }]}>
               <Icon path={icons.file} size={22} color="rgba(255,255,255,0.45)" />
-              {!!r.picture && <Picture accessible={false} source={{ uri: r.picture }} recyclingKey={r.picture} contentFit="cover" style={StyleSheet.absoluteFill} />}
+              {!!r.picture && <Still uri={r.picture} style={StyleSheet.absoluteFill} />}
             </View>
           )}
+          {r.icon && <View style={styles.choice}><Icon path={icons[r.icon]} size={26} color={r.selected ? theme.accent : theme.foreground} />{r.badge && <Badge text={r.badge} size={26} color={r.selected ? theme.accent : theme.foreground} />}</View>}
           <View style={styles.grow}>
             <Text numberOfLines={2} style={[text, r.selected && { fontWeight: '700' }]}>{r.label}</Text>
             {!!r.detail && (r.picture !== undefined || r.label.length > 24) && <Text numberOfLines={1} style={[text, styles.small, r.selected && { color: theme.accent, opacity: 1 }]}>{r.detail}</Text>}
@@ -566,7 +725,7 @@ function Menu({ player, page, opener, pad, onPage }: { player: Player; page: Men
         </Pressable>
       );
       case 'action': return (
-        <Pressable key={r.id} accessibilityRole="button" style={row} onPress={r.run}>
+        <Pressable key={r.id} accessibilityRole="button" style={row} onPress={() => { r.run(); if (r.closes) onPage(null); }}>
           <Text style={[text, styles.grow]}>{r.label}</Text>{!!r.value && <Text style={[text, styles.value]}>{r.value}</Text>}
         </Pressable>
       );
@@ -628,6 +787,9 @@ const styles = StyleSheet.create({
   pressed: { backgroundColor: 'rgba(255,255,255,0.14)' },
   dot: { position: 'absolute', bottom: 5, width: 16, height: 3, borderRadius: 2 },
   row: { flexDirection: 'row', alignItems: 'center' },
+  sleep: { flexDirection: 'row', gap: 4, minWidth: 44, height: 44, paddingHorizontal: 6, borderRadius: 22 },
+  behind: { position: 'absolute', left: 8, right: 8, top: 0 },
+  choice: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
   top: { position: 'absolute', top: 0, left: 0, right: 0, flexDirection: 'row', alignItems: 'center' },
   titles: { flex: 1, paddingHorizontal: 8 },
   title: { fontWeight: '700', letterSpacing: -0.2 },
@@ -640,12 +802,14 @@ const styles = StyleSheet.create({
   part: { position: 'absolute', left: 0, top: 0, bottom: 0 },
   tick: { position: 'absolute', top: 0, bottom: 0, width: 3, backgroundColor: 'rgba(0,0,0,0.75)' },
   knob: { position: 'absolute', width: 14, height: 14, borderRadius: 7, marginLeft: -7, top: 8 },
-  bubble: { alignSelf: 'center', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 9, overflow: 'hidden', fontWeight: '600' },
+  bubble: { position: 'absolute', bottom: 34, alignItems: 'center', gap: 6, zIndex: 2 },
+  shot: { borderRadius: 10, borderWidth: 2, overflow: 'hidden', backgroundColor: '#000' },
+  stamp: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: 9, overflow: 'hidden', fontWeight: '600' },
   live: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#ff4d4d' },
   hint: { position: 'absolute', backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: 999, paddingHorizontal: 18, paddingVertical: 11 },
   hintText: { color: '#fff', fontWeight: '700', fontSize: 16 },
   cues: { justifyContent: 'flex-end', alignItems: 'center', paddingHorizontal: '6%', gap: 3 },
-  cue: { textAlign: 'center', fontWeight: '500', paddingHorizontal: 9, borderRadius: 5, overflow: 'hidden' },
+  cue: { paddingHorizontal: 9, borderRadius: 5, overflow: 'hidden' },
   skip: { position: 'absolute', paddingHorizontal: 18, paddingVertical: 12 },
   skipText: { color: '#111', fontWeight: '700', fontSize: 15 },
   spinner: { width: 46, height: 46, borderRadius: 23, borderWidth: 4, borderColor: 'rgba(255,255,255,0.25)' },

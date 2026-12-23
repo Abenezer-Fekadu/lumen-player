@@ -8,7 +8,7 @@
     "dev": "npm run build && npm run dev -w lumen-web-app",
     "mobile": "npm run build && npm run start -w lumen-mobile-app",
     "typecheck": "npm run build && tsc --noEmit -p packages/core && tsc --noEmit -p packages/web && tsc --noEmit -p packages/react-native && tsc --noEmit -p apps/web && tsc --noEmit -p apps/mobile",
-    "test": "vitest run --root packages/core",
+    "test": "vitest run --root packages/core && vitest run --root apps/mobile",
     "test:media": "bash tests/make-media.sh",
     "test:e2e": "npm run build && npm run build -w lumen-web-app && npm run test:media && node tests/e2e.mjs"
   },

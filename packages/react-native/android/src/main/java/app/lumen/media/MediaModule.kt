@@ -1,0 +1,347 @@
+package app.lumen.media
+
+import android.app.Activity
+import android.app.Application
+import android.app.PendingIntent
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import android.provider.Settings
+import android.util.Base64
+import android.util.Size
+import android.view.OrientationEventListener
+import android.view.PixelCopy
+import android.view.SurfaceView
+import android.view.TextureView
+import android.view.View
+import android.view.ViewGroup
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.CommandButton
+import androidx.media3.session.MediaSession
+import expo.modules.kotlin.Promise
+import expo.modules.kotlin.exception.Exceptions
+import expo.modules.kotlin.modules.Module
+import expo.modules.kotlin.modules.ModuleDefinition
+import expo.modules.kotlin.records.Field
+import expo.modules.kotlin.records.Record
+import expo.modules.video.player.VideoPlayer
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.Executors
+
+class ShownRecord : Record {
+  @Field val title: String = ""
+  @Field val artist: String = ""
+  @Field val artwork: String = ""
+  @Field val uri: String = ""
+  @Field val next: Boolean = false
+  @Field val previous: Boolean = false
+  @Field val step: Int = 10
+}
+class CastRecord : Record {
+  @Field val uri: String = ""
+  @Field val type: String = "file"
+  @Field val title: String = ""
+  @Field val artwork: String = ""
+  @Field val start: Double = 0.0
+  @Field val text: String? = null
+}
+
+/** Playing on while the app is away, and sending videos to TVs. */
+@OptIn(UnstableApi::class)
+class MediaModule : Module() {
+  private val context: Context get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+  private val main = Handler(Looper.getMainLooper())
+  private val pictures = Executors.newSingleThreadExecutor()
+
+  private val frames = Executors.newSingleThreadExecutor()
+  private val lazyThumbs = lazy { Thumbs(context.applicationContext) }
+  private val thumbs by lazyThumbs
+  private var film: MediaMetadataRetriever? = null
+  private var filmAt = ""
+
+  private var local: LocalPlayer? = null
+  private var stay = false
+  private var picture = true
+  private var away = false
+  private var session: MediaSession? = null
+  private var shown: Shown? = null
+  /** The picture for `drawn`, which is an address. */
+  private var drawn = ""
+  private var artwork: ByteArray? = null
+
+  private var caster: Caster? = null
+  private var onTv: RemotePlayer? = null
+  private var tilt: OrientationEventListener? = null
+  private var asked: Promise? = null
+
+  override fun definition() = ModuleDefinition {
+    Name("LumenMedia")
+    Events("command", "devices", "cast", "remote")
+
+    OnCreate { (context.applicationContext as? Application)?.registerActivityLifecycleCallbacks(activities) }
+    OnDestroy {
+      (appContext.reactContext?.applicationContext as? Application)?.unregisterActivityLifecycleCallbacks(activities)
+      main.post { close(); caster?.release(); caster = null }
+      frames.execute { closeFrames() }
+      frames.shutdown()
+      if (lazyThumbs.isInitialized()) thumbs.close()
+    }
+
+    Function("attach") { player: VideoPlayer, stay: Boolean -> main.post { attach(player, stay) }; Unit }
+    Function("detach") { main.post { close(); local = null }; Unit }
+    Function("show") { what: ShownRecord? -> main.post { show(what?.let { Shown(it.title, it.artist, it.artwork, it.uri, it.next, it.previous, it.step) }) }; Unit }
+    Function("setPicture") { on: Boolean -> main.post { picture = on; applyPicture() }; Unit }
+    AsyncFunction("waitForTurn") { wide: Boolean, promise: Promise -> main.post { waitForTurn(wide, promise) }; Unit }
+
+    AsyncFunction("snapshot") { player: VideoPlayer, name: String, promise: Promise -> main.post { snapshot(player, name, promise) }; Unit }
+    AsyncFunction("thumb") { uri: String, promise: Promise -> thumbs.ask(uri) { promise.resolve(it) } }
+    Function("dropThumb") { uri: String -> thumbs.drop(uri) }
+    AsyncFunction("frame") { uri: String, headers: Map<String, String>, time: Double, size: Int, promise: Promise ->
+      frames.execute { promise.resolve(runCatching { frame(uri, headers, time, size) }.getOrNull()) }
+    }
+    Function("endFrames") { frames.execute { closeFrames() }; Unit }
+
+    Function("scan") { on: Boolean -> main.post { if (on || caster != null) caster().scan(on) }; Unit }
+    Function("connect") { id: String -> main.post { caster().connect(id) }; Unit }
+    Function("disconnect") { main.post { caster?.disconnect() }; Unit }
+    Function("mirror") { mirror() }
+    Function("castLoad") { it: CastRecord -> main.post { caster?.load(CastItem(it.uri, it.type, it.title, it.artwork, it.start, it.text)) }; Unit }
+    Function("castText") { vtt: String? -> main.post { caster?.text(vtt) }; Unit }
+    Function("castPlay") { main.post { caster?.play() }; Unit }
+    Function("castPause") { main.post { caster?.pause() }; Unit }
+    Function("castSeek") { time: Double -> main.post { caster?.seek(time) }; Unit }
+    Function("castVolume") { level: Double -> main.post { caster?.volume(level) }; Unit }
+  }
+
+  private val command: (String) -> Unit = { sendEvent("command", Bundle().apply { putString("name", it) }) }
+
+  private fun caster() = caster ?: Caster(context.applicationContext, { name, data -> sendEvent(name, data) }, ::castChanged).also { caster = it }
+
+  // ---- playing on out of sight ----
+
+  private fun attach(video: VideoPlayer, stay: Boolean) {
+    if (local?.exo !== video.player) {
+      close()
+      local = LocalPlayer(video.player, command)
+      // The phone may sleep between two frames of sound otherwise.
+      video.player.setWakeMode(C.WAKE_MODE_NETWORK)
+    }
+    this.stay = stay
+    // Setting this the usual way also starts expo-video's own service, whose media session would get the buttons
+    // of headphones and cannot go to the next video.
+    try {
+      VideoPlayer::class.java.getDeclaredField("staysActiveInBackground").apply { isAccessible = true }.setBoolean(video, stay)
+    } catch (_: ReflectiveOperationException) { video.staysActiveInBackground = stay }
+    if (stay) video.mediaSession.release()
+    applyPicture()
+  }
+
+  private fun show(what: Shown?) {
+    shown = what
+    local?.shown = what
+    onTv?.shown = what
+    if (what == null) return close()
+    draw(what)
+    update()
+    val player = current() ?: return
+    val s = session ?: MediaSession.Builder(context, player).setId("lumen").apply {
+      context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
+        setSessionActivity(PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+      }
+    }.build().also { session = it; PlaybackService.session = it }
+    s.setMediaButtonPreferences(buttons(what))
+    try {
+      PlaybackService.running?.let { if (!it.isSessionAdded(s)) it.addSession(s) }
+        ?: context.startService(Intent(context, PlaybackService::class.java))
+    } catch (_: IllegalStateException) { /* the app went away in the meantime */ }
+  }
+
+  /** Skipping stands next to play when there is no other video to go to, and further out when there is. */
+  private fun buttons(what: Shown): List<CommandButton> {
+    val (back, forward) = when (what.step) {
+      5 -> CommandButton.ICON_SKIP_BACK_5 to CommandButton.ICON_SKIP_FORWARD_5
+      10 -> CommandButton.ICON_SKIP_BACK_10 to CommandButton.ICON_SKIP_FORWARD_10
+      15 -> CommandButton.ICON_SKIP_BACK_15 to CommandButton.ICON_SKIP_FORWARD_15
+      30 -> CommandButton.ICON_SKIP_BACK_30 to CommandButton.ICON_SKIP_FORWARD_30
+      else -> CommandButton.ICON_SKIP_BACK to CommandButton.ICON_SKIP_FORWARD
+    }
+    fun button(icon: Int, name: String, command: Int, vararg slots: Int) =
+      CommandButton.Builder(icon).setDisplayName(name).setPlayerCommand(command).setSlots(*slots).build()
+    val alone = !what.next && !what.previous
+    return listOf(
+      if (alone) button(back, "Back ${what.step} seconds", Player.COMMAND_SEEK_BACK, CommandButton.SLOT_BACK)
+      else button(back, "Back ${what.step} seconds", Player.COMMAND_SEEK_BACK, CommandButton.SLOT_BACK_SECONDARY, CommandButton.SLOT_OVERFLOW),
+      if (alone) button(forward, "Forward ${what.step} seconds", Player.COMMAND_SEEK_FORWARD, CommandButton.SLOT_FORWARD)
+      else button(forward, "Forward ${what.step} seconds", Player.COMMAND_SEEK_FORWARD, CommandButton.SLOT_FORWARD_SECONDARY, CommandButton.SLOT_OVERFLOW)
+    )
+  }
+
+  private fun current(): Player? = if (caster?.on == true) onTv ?: RemotePlayer(caster!!, command).also { it.shown = shown; onTv = it } else local
+
+  private fun update() {
+    val what = shown ?: return
+    val data = MediaMetadata.Builder().setTitle(what.title).setDisplayTitle(what.title).setArtist(what.artist.ifEmpty { null }).setMediaType(MediaMetadata.MEDIA_TYPE_VIDEO)
+    if (what.artwork.isNotEmpty()) data.setArtworkUri(Uri.parse(what.artwork)) else artwork?.let { data.setArtworkData(it, MediaMetadata.PICTURE_TYPE_FRONT_COVER) }
+    val metadata = data.build()
+    local?.let { it.metadata = metadata; it.refresh() }
+    onTv?.let { it.metadata = metadata; it.refresh() }
+  }
+
+  /** Takes a picture out of a file on the phone. */
+  private fun draw(what: Shown) {
+    val from = if (what.artwork.isEmpty() && !what.uri.startsWith("http")) what.uri else ""
+    if (from == drawn) return
+    drawn = from
+    artwork = null
+    if (from.isEmpty()) return
+    val app = context.applicationContext
+    pictures.execute {
+      val bytes = runCatching { still(app, Uri.parse(from)) }.getOrNull() ?: return@execute
+      main.post { if (drawn == from) { artwork = bytes; update() } }
+    }
+  }
+  private fun still(context: Context, uri: Uri): ByteArray? {
+    if (Build.VERSION.SDK_INT >= 29 && uri.authority == "media") {
+      runCatching { return jpeg(context.contentResolver.loadThumbnail(uri, Size(640, 640), null)) }
+    }
+    val file = MediaMetadataRetriever()
+    try {
+      file.setDataSource(context, uri)
+      file.embeddedPicture?.let { return it }
+      val length = file.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0
+      val at = length * 100 // a tenth of the way, in microseconds
+      val frame = if (Build.VERSION.SDK_INT >= 27) file.getScaledFrameAtTime(at, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 640, 640) else file.getFrameAtTime(at)
+      return frame?.let(::jpeg)
+    } finally { file.release() }
+  }
+
+  // ---- saving the picture on the screen ----
+
+  private fun snapshot(video: VideoPlayer, name: String, promise: Promise) {
+    val size = video.player.videoSize
+    val screen = appContext.currentActivity?.window?.decorView?.let(::picture)
+    if (screen == null || size.width <= 0 || size.height <= 0) return promise.reject("ERR_SNAPSHOT", "There is no picture", null)
+    // The surface holds the video in its own size, whatever size it is shown in.
+    val into = Bitmap.createBitmap((size.width * size.pixelWidthHeightRatio).toInt(), size.height, Bitmap.Config.ARGB_8888)
+    val keep = { frames.execute { runCatching { save(into, name) }.fold({ promise.resolve(null) }, { promise.reject("ERR_SNAPSHOT", it.message, it) }) } }
+    try {
+      if (screen is TextureView) { screen.getBitmap(into); keep() }
+      else PixelCopy.request(screen as SurfaceView, into, { if (it == PixelCopy.SUCCESS) keep() else promise.reject("ERR_SNAPSHOT", "The picture is protected or gone ($it)", null) }, main)
+    } catch (e: IllegalArgumentException) { promise.reject("ERR_SNAPSHOT", e.message, e) }
+  }
+
+  /** The largest video on the screen. */
+  private fun picture(view: View): View? = when {
+    !view.isShown -> null
+    view is SurfaceView || view is TextureView -> view
+    view is ViewGroup -> (0 until view.childCount).mapNotNull { picture(view.getChildAt(it)) }.maxByOrNull { it.width * it.height }
+    else -> null
+  }
+
+  private fun save(picture: Bitmap, name: String) {
+    val resolver = context.contentResolver
+    val about = ContentValues().apply {
+      put(MediaStore.Images.Media.DISPLAY_NAME, "$name.jpg")
+      put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+      if (Build.VERSION.SDK_INT >= 29) { put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Lumen"); put(MediaStore.Images.Media.IS_PENDING, 1) }
+    }
+    val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, about) ?: throw IllegalStateException("The picture library did not answer")
+    try {
+      resolver.openOutputStream(uri)!!.use { picture.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+      if (Build.VERSION.SDK_INT >= 29) resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+    } catch (e: Exception) { resolver.delete(uri, null, null); throw e }
+  }
+
+  /** Opening a file takes longer than finding a picture in it, so it stays open while the timeline is dragged. */
+  private fun frame(uri: String, headers: Map<String, String>, time: Double, size: Int): String? {
+    val from = film?.takeIf { filmAt == uri } ?: run {
+      closeFrames()
+      MediaMetadataRetriever().also {
+        try { if (uri.startsWith("http")) it.setDataSource(uri, headers) else it.setDataSource(context, Uri.parse(uri)) } catch (e: Exception) { it.release(); throw e }
+        film = it
+        filmAt = uri
+      }
+    }
+    val at = (time * 1_000_000).toLong()
+    // Whole pictures only: the ones in between have to be worked out from those, which is slow for large videos.
+    val picture = (if (Build.VERSION.SDK_INT >= 27) from.getScaledFrameAtTime(at, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, size, size) else from.getFrameAtTime(at)) ?: return null
+    return "data:image/jpeg;base64," + Base64.encodeToString(jpeg(picture), Base64.NO_WRAP)
+  }
+  private fun closeFrames() { film?.release(); film = null; filmAt = "" }
+
+  private fun jpeg(picture: Bitmap) = ByteArrayOutputStream().also { picture.compress(Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
+
+  private fun close() {
+    session?.let { s ->
+      PlaybackService.session = null
+      PlaybackService.running?.let { if (it.isSessionAdded(s)) it.removeSession(s); it.stopSelf() }
+      s.release()
+    }
+    session = null
+    drawn = ""
+    artwork = null
+  }
+
+  /** Another screen took over, gave back, or says where it is. */
+  private fun castChanged() {
+    val player = current()
+    if (player != null && session != null && session?.player !== player) { session?.player = player; update() } else onTv?.refresh()
+    if (caster?.on != true) onTv = null
+  }
+
+  // ---- saving battery: nobody sees the picture of an app that is away ----
+
+  private fun applyPicture() {
+    val exo = local?.exo ?: return
+    val off = !picture || (away && stay)
+    val now = exo.trackSelectionParameters
+    if (now.disabledTrackTypes.contains(C.TRACK_TYPE_VIDEO) != off) exo.trackSelectionParameters = now.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, off).build()
+  }
+
+  // A small window only pauses its activity; one that cannot be seen is stopped.
+  private val activities = object : Application.ActivityLifecycleCallbacks {
+    override fun onActivityStarted(activity: Activity) { if (activity === appContext.currentActivity || away) { away = false; applyPicture() } }
+    override fun onActivityStopped(activity: Activity) { if (activity === appContext.currentActivity && !activity.isChangingConfigurations) { away = true; applyPicture() } }
+    override fun onActivityCreated(activity: Activity, state: Bundle?) {}
+    override fun onActivityResumed(activity: Activity) {}
+    override fun onActivityPaused(activity: Activity) {}
+    override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) {}
+    override fun onActivityDestroyed(activity: Activity) {}
+  }
+
+  // ---- turning ----
+
+  /** After a button turned the picture, it follows the phone again once the phone is held to match. */
+  private fun waitForTurn(wide: Boolean, promise: Promise) {
+    asked?.resolve(false)
+    tilt?.disable()
+    asked = promise
+    tilt = object : OrientationEventListener(context) {
+      override fun onOrientationChanged(degrees: Int) {
+        if (degrees == ORIENTATION_UNKNOWN) return
+        val side = minOf(kotlin.math.abs(degrees - 90), kotlin.math.abs(degrees - 270)) < 25
+        val up = degrees < 25 || degrees > 335
+        if (if (wide) side else up) { disable(); tilt = null; asked = null; promise.resolve(true) }
+      }
+    }.also { it.enable() }
+  }
+
+  private fun mirror() {
+    val from = appContext.currentActivity ?: return
+    for (action in listOf("android.settings.CAST_SETTINGS", "com.samsung.wfd.LAUNCH_WFD_PICKER_DLG", Settings.ACTION_WIRELESS_SETTINGS)) {
+      try { from.startActivity(Intent(action)); return } catch (_: Exception) { /* another phone calls it something else */ }
+    }
+  }
+}

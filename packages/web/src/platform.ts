@@ -1,3 +1,4 @@
+import { download } from './download';
 import type { ExternalAudioTrack, ExternalTextTrack, FileAdapter, PickedFile, MediaItem, Player, StorageAdapter } from '@lumen-player/core';
 
 export const localStorageAdapter: StorageAdapter = {
@@ -44,8 +45,9 @@ export function mediaSession(player: Player): () => void {
   const claim = () => {
     owner = true;
     const { item } = player.getState();
-    if (item?.title && typeof MediaMetadata !== 'undefined')
-      session.metadata = new MediaMetadata({ title: item.title, artist: item.subtitle, artwork: item.poster ? [{ src: item.poster }] : [] });
+    if (player.config.incognito) session.metadata = typeof MediaMetadata === 'undefined' ? null : new MediaMetadata({ title: player.labels.privateVideo });
+    else if (item?.title && typeof MediaMetadata !== 'undefined')
+      session.metadata = new MediaMetadata({ title: item.title, artist: item.subtitle, artwork: item.poster || item.picture ? [{ src: (item.poster || item.picture)! }] : [] });
     handlers.forEach(([a, fn]) => set(a, fn));
     set('nexttrack', player.hasNext ? () => player.next() : null);
     set('previoustrack', player.hasPrevious ? () => player.previous() : null);
@@ -108,11 +110,7 @@ export const browserFiles: FileAdapter = {
     input.click();
   }),
   save(name, text) {
-    const a = document.createElement('a'), url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
-    a.href = url;
-    a.download = name;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    download(name, new Blob([text], { type: 'text/plain' }));
   },
 };
 

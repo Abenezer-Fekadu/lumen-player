@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:video_player/video_player.dart' show VideoPlayer;
 import 'package:lumen_player/lumen_player.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart' as p;
@@ -189,6 +190,8 @@ void main() {
       'keyboard': true,
     });
     expect(c.theme.accent, const Color(0xff6fd3ff));
+    expect(c.fit, LumenFit.cover);
+    expect(LumenConfig.fromJson({'fit': '21:9', 'incognito': true, 'background': 'pip'}).fit, LumenFit.cinema);
     expect((c.theme.cueBackground.a * 255).round(), 128);
     expect(
       [c.controls.lock, c.controls.title, c.seekStep, c.maxHeight, c.label('play'), c.label('pause'), c.label('error.network')],
@@ -607,6 +610,74 @@ void main() {
     expect(c.ambient, true);
     c.setBatterySaver(true);
     expect(c.ambient, false);
+    await finish(t, c);
+  });
+
+  testWidgets('goes through the picture sizes', (t) async {
+    final c = await start(t);
+    double ratio() {
+      final box = t.renderObject<RenderBox>(find.byType(VideoPlayer));
+      final r = MatrixUtils.transformRect(box.getTransformTo(null), Offset.zero & box.size);
+      return r.width / r.height;
+    }
+
+    final seen = <String>[];
+    for (final fit in LumenFit.values) {
+      c.poke();
+      await wait(t, 1);
+      expect(c.fit, fit);
+      expect(find.byTooltip('Picture size: ${c.config.label('fit.${fit.id}')}'), findsOneWidget);
+      if (fit.ratio != null) expect(ratio(), closeTo(fit.ratio!, .02));
+      await t.tap(find.byIcon(fit.icon));
+      await wait(t, 1);
+      seen.add(c.notice.value ?? '');
+    }
+    expect(seen, ['Crop to fill', 'Stretch', '16:9', '4:3', '21:9', 'Original size', 'Best fit']);
+    await finish(t, c);
+  });
+
+  testWidgets('shows the moment under the finger', (t) async {
+    final c = await start(t, items: const [MediaItem('https://a.b/film.mp4')]);
+    c.poke();
+    await wait(t, 1);
+    final line = find.byWidgetPredicate(
+      (w) => w is Semantics && w.properties.slider == true && w.properties.label == c.config.label('seek'),
+    );
+    final g = await t.startGesture(t.getCenter(line));
+    await g.moveBy(const Offset(40, 0));
+    await g.moveBy(const Offset(40, 0));
+    await wait(t, 2);
+    expect(find.byKey(const ValueKey('preview')), findsOneWidget);
+    expect(find.byType(VideoPlayer), findsNWidgets(2));
+    await g.up();
+    await wait(t, 2);
+    expect(find.byKey(const ValueKey('preview')), findsNothing);
+    expect(find.byType(VideoPlayer), findsOneWidget);
+    await finish(t, c);
+  });
+
+  testWidgets('hands over the picture on the screen', (t) async {
+    String? name;
+    var size = 0;
+    final c = LumenController(
+      saveSnapshot: (n, png) async {
+        name = n;
+        size = png.length;
+      },
+    );
+    await t.pumpWidget(
+      WidgetsApp(
+        color: const Color(0xff000000),
+        pageRouteBuilder: <T>(s, b) => PageRouteBuilder<T>(settings: s, pageBuilder: (x, _, _) => b(x)),
+        home: LumenPlayer(controller: c, fullPage: true),
+      ),
+    );
+    unawaited(c.openAll(const [film], autoplay: true));
+    await wait(t, 1);
+    expect(find.byTooltip('Save this picture'), findsOneWidget);
+    expect(await t.runAsync(c.snapshot), isTrue);
+    expect([name!.startsWith('The Long Way North 0.'), name!.endsWith('.png'), size > 1000], everyElement(isTrue));
+    expect(c.notice.value, 'Picture saved');
     await finish(t, c);
   });
 

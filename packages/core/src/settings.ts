@@ -1,10 +1,12 @@
+import { defaultLabels } from './config';
+import { fits } from './fit';
 import type { IconName } from './icons';
 import { subtitleLanguages } from './languages';
 
 /** A settings screen as data, so each app only decides how a row looks. Paths point into `PlayerConfig`. */
-export type SettingField = { path: string; label: string } & (
+export type SettingField = { path: string; label: string; /** Leave it out elsewhere. */ on?: 'native'; /** A heading above this one and those that follow. */ part?: string } & (
   | { type: 'toggle' }
-  | { type: 'color'; presets: string[] }
+  | { type: 'color'; presets: string[]; /** Read out, and shown where there is no room for the colours. */ names?: string[] }
   | { type: 'range'; min: number; max: number; step: number }
   | { type: 'select'; options: [label: string, value: unknown][] });
 /** One section of the settings, with a page of its own on phones. */
@@ -12,47 +14,76 @@ export interface SettingGroup { title: string; about: string; icon: IconName; fi
 
 const languages: [string, unknown][] = [['No preference', null], ...subtitleLanguages.map(([code, name]): [string, unknown] => [name, code])];
 const seconds = (list: number[], times = 1): [string, unknown][] => list.map((n) => [`${n} seconds`, n * times]);
-const toggle = (path: string, label: string): SettingField => ({ path, label, type: 'toggle' });
+const toggle = (path: string, label: string, part?: string): SettingField => ({ path, label, type: 'toggle', ...(part && { part }) });
 
 export const settingGroups: SettingGroup[] = [
   { title: 'Playback', about: 'Skipping, resuming, languages', icon: 'play', fields: [
-    { path: 'seekStep', label: 'Skip by', type: 'select', options: seconds([5, 10, 15, 30]) },
-    toggle('remember.position', 'Resume where I stopped'),
+    { path: 'background', part: 'Screen', label: 'When I leave the app', type: 'select', on: 'native', options: [['Keep playing the sound', true], ['Small window', 'pip'], ['Pause', false]] },
+    { path: 'rotation', label: 'Rotation', type: 'select', on: 'native', options: Object.entries(defaultLabels.rotations).map(([v, name]): [string, unknown] => [name, v]) },
+    { path: 'fit', label: 'Picture size', type: 'select', options: fits.map((f): [string, unknown] => [defaultLabels.fits[f], f]) },
+    { path: 'seekStep', part: 'Skipping', label: 'Skip by', type: 'select', options: seconds([5, 10, 15, 30]) },
+    toggle('remember.position', 'Resume where I stopped', 'Watching on'),
     toggle('autoNext', 'Play next automatically'),
     toggle('autoSkip', 'Skip intros and outros automatically'),
-    { path: 'preferredAudioLanguage', label: 'Audio language', type: 'select', options: languages },
+    { path: 'preferredAudioLanguage', part: 'Languages', label: 'Audio language', type: 'select', options: languages },
     { path: 'preferredTextLanguage', label: 'Subtitle language', type: 'select', options: languages },
   ] },
-  { title: 'Appearance', about: 'Colours, sizes, where buttons sit', icon: 'sun', fields: [
-    { path: 'theme.accent', label: 'Accent', type: 'color', presets: ['#ffb23e', '#ff7a6b', '#ff93c4', '#c99bff', '#6fd3ff', '#8fe388', '#ffffff'] },
+  { title: 'Appearance', about: 'Themes, colours, sizes', icon: 'sun', fields: [
+    { path: 'theme.accent', part: 'Colours', label: 'Accent', type: 'color', presets: ['#ffb23e', '#ff7a6b', '#ff93c4', '#c99bff', '#6fd3ff', '#8fe388', '#ffffff'] },
     toggle('ambient', 'Ambient light around the video'),
-    { path: 'theme.scale', label: 'Control size', type: 'range', min: 0.8, max: 1.4, step: 0.1 },
+    { path: 'theme.scale', part: 'Controls', label: 'Control size', type: 'range', min: 0.8, max: 1.4, step: 0.1 },
     { path: 'theme.radius', label: 'Corners', type: 'range', min: 0, max: 28, step: 2 },
     { path: 'layout.seekButtons', label: 'Skip buttons', type: 'select', options: [['At the bottom', 'bottom'], ['In the middle', 'center']] },
     { path: 'hideDelay', label: 'Hide controls after', type: 'select', options: seconds([2, 3, 5, 8], 1000) },
   ] },
-  { title: 'Subtitles', about: 'Colour, size, online search', icon: 'subtitles', fields: [
-    { path: 'subtitles.color', label: 'Subtitle colour', type: 'color', presets: ['#ffffff', '#ffe066', '#9be7ff', '#b6f2a1'] },
-    { path: 'subtitles.background', label: 'Background', type: 'select', options: [['Dark', 'rgba(0,0,0,0.62)'], ['Solid', 'rgba(0,0,0,1)'], ['None', 'rgba(0,0,0,0)']] },
-    { path: 'subtitles.scale', label: 'Size', type: 'range', min: 0.5, max: 2.5, step: 0.25 },
+  { title: 'Subtitles', about: 'Letters, colours, place', icon: 'subtitles', fields: [
+    { path: 'subtitles.scale', part: 'Letters', label: 'Size', type: 'range', min: 0.5, max: 2.5, step: 0.25 },
+    { path: 'subtitles.font', label: 'Letters', type: 'select', options: [['Standard', 'standard'], ['Serif', 'serif'], ['Typewriter', 'mono'], ['Narrow', 'condensed']] },
+    toggle('subtitles.bold', 'Bold'),
+    { path: 'subtitles.color', part: 'Colours', label: 'Subtitle colour', type: 'color', presets: ['#ffffff', '#ffe066', '#9be7ff', '#b6f2a1', '#ffb3c7', '#ffb866'], names: ['White', 'Yellow', 'Blue', 'Green', 'Pink', 'Orange'] },
+    { path: 'subtitles.background', label: 'Background', type: 'select', options: [['None', 'rgba(0,0,0,0)'], ['Light shade', 'rgba(0,0,0,0.35)'], ['Dark', 'rgba(0,0,0,0.62)'], ['Solid', 'rgba(0,0,0,1)']] },
+    { path: 'subtitles.edge', label: 'Edge', type: 'select', options: [['None', 'none'], ['Shadow', 'shadow'], ['Outline', 'outline']] },
+    { path: 'subtitles.position', part: 'Place', label: 'Height on the screen', type: 'range', min: 0, max: 0.4, step: 0.05 },
   ] },
-  { title: 'Gestures', about: 'Swipes, double-tap, hold to speed up', icon: 'forward', fields: [
-    toggle('gestures.brightness', 'Swipe left side for brightness'),
+  { title: 'Gestures', about: 'Swipes, taps, speeding up', icon: 'forward', fields: [
+    toggle('gestures.brightness', 'Swipe left side for brightness', 'Swipes'),
     toggle('gestures.volume', 'Swipe right side for volume'),
-    toggle('gestures.doubleTapSeek', 'Double-tap sides to skip'),
+    toggle('gestures.doubleTapSeek', 'Double-tap sides to skip', 'Taps'),
     { path: 'gestures.longPressRate', label: 'Hold to speed up', type: 'select', options: [['Off', 0], ['1.5×', 1.5], ['2×', 2], ['3×', 3]] },
   ] },
-  { title: 'Buttons', about: 'What the player shows', icon: 'settings', fields: [
-    toggle('controls.seekButtons', 'Skip back and forward'), toggle('controls.sideSliders', 'Brightness and volume sliders'),
-    toggle('controls.volume', 'Volume'), toggle('controls.time', 'Time'), toggle('controls.subtitles', 'Subtitles'),
-    toggle('controls.fit', 'Fill screen'), toggle('controls.pip', 'Picture in picture'), toggle('controls.title', 'Title'), toggle('controls.episodes', 'List of episodes'),
+  { title: 'Buttons', about: 'What the player shows', icon: 'sliders', fields: [
+    toggle('controls.title', 'Title', 'At the top'), toggle('controls.cast', 'Cast to a TV'), toggle('controls.sleep', 'Sleep timer'), toggle('controls.snapshot', 'Camera, to save a picture'),
+    toggle('controls.pip', 'Picture in picture'), toggle('controls.episodes', 'List of episodes'),
+    toggle('controls.sideSliders', 'Brightness and volume sliders', 'On the picture'), toggle('controls.preview', 'Picture while dragging the timeline'),
+    toggle('controls.time', 'Time', 'At the bottom'), toggle('controls.seekButtons', 'Skip back and forward'), toggle('controls.volume', 'Volume'), toggle('controls.subtitles', 'Subtitles'), toggle('controls.fit', 'Picture size'),
   ] },
   { title: 'Battery', about: 'Saving power, highest quality', icon: 'battery', fields: [
     { path: 'power.saver', label: 'Battery saver', type: 'select', options: [['Automatic', 'auto'], ['On', 'on'], ['Off', 'off']] },
     { path: 'power.maxHeight', label: 'Highest quality', type: 'select', options: [['No limit', null], ['1080p', 1080], ['720p', 720], ['480p', 480]] },
   ] },
-  { title: 'Privacy', about: 'Watch history', icon: 'lock', fields: [toggle('remember.history', 'Keep a watch history')] },
+  { title: 'Privacy', about: 'Incognito, watch history', icon: 'lock', fields: [toggle('incognito', 'Incognito mode', 'History'), toggle('remember.history', 'Keep a watch history')] },
 ];
+
+/** The fields of one page under their headings, or under the page's own name. */
+export function settingParts(group: SettingGroup): { title: string; fields: SettingField[] }[] {
+  const parts: { title: string; fields: SettingField[] }[] = [];
+  for (const f of group.fields) {
+    if (f.part || !parts.length) parts.push({ title: f.part ?? group.title, fields: [] });
+    parts.at(-1)!.fields.push(f);
+  }
+  return parts;
+}
+/** What someone may be looking for: every word has to be in a setting's name, its choices, or its place. */
+export function findSettings(query: string, native = false): SettingGroup[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  return settingGroups.map((g) => ({ ...g, fields: settingParts(g).flatMap(({ title, fields }) => fields.filter((f) => {
+    // Languages are choices of two settings, which their names say already.
+    const choices = f.type === 'select' && f.options.length < 20 ? f.options.map(([name]) => name).join(' ') : '';
+    const text = `${g.title} ${title} ${f.label} ${choices}`.toLowerCase();
+    return (native || f.on !== 'native') && words.every((w) => text.includes(w));
+  })) })).filter((g) => g.fields.length);
+}
 
 export const getSetting = (config: object, path: string) =>
   path.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], config);

@@ -3,10 +3,12 @@ import * as Battery from 'expo-battery';
 import { useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { ExpoVideoEngine } from './engine';
+import { media } from './media';
 
 export * from '@lumen-player/core';
+export { Still } from './Still';
 export { ExpoVideoEngine } from './engine';
-export { VideoPlayer, usePlayerState, type VideoPlayerProps } from './VideoPlayer';
+export { SubtitleText, VideoPlayer, usePlayerState, type VideoPlayerProps } from './VideoPlayer';
 
 /** Creates a player outside React, for example one shared by several screens. Call `destroy()` when done. */
 export function createPlayer(options?: PlayerOptions): Player {
@@ -20,7 +22,36 @@ export function createPlayer(options?: PlayerOptions): Player {
   // The system may end the app at any time once it is in the background.
   const app = AppState.addEventListener('change', (state) => { if (state === 'active') player.reconnectNow(); else player.save(); });
   player.on('destroy', () => app.remove());
+  if (media) nowPlaying(player);
   return player;
+}
+
+/** Tells the notification and the lock screen what plays, and follows their buttons. */
+function nowPlaying(player: Player) {
+  let last = '';
+  const tell = () => {
+    const { item, status } = player.getState(), { background, incognito, seekStep } = player.config;
+    const casting = player.getState().cast.status === 'on';
+    const shown = !item || status === 'idle' || status === 'error' || (background !== true && !casting) ? null : {
+      title: incognito ? player.labels.privateVideo : item.title ?? '', artist: incognito ? '' : item.subtitle ?? '',
+      // A file has no poster, so a picture is taken out of it.
+      artwork: incognito ? '' : item.poster ?? (/^https?:/.test(item.picture ?? '') ? item.picture! : ''), uri: incognito ? '' : item.picture || item.src,
+      next: player.hasNext, previous: player.hasPrevious, step: seekStep,
+    };
+    const text = JSON.stringify(shown);
+    if (text !== last) { last = text; media!.show(shown); }
+  };
+  let was = player.getState();
+  const offs = [
+    player.subscribe(() => {
+      const s = player.getState();
+      if (s.item !== was.item || s.status !== was.status || s.index !== was.index || s.playlist !== was.playlist || s.cast !== was.cast) tell();
+      was = s;
+    }),
+    player.on('configchange', tell),
+  ];
+  const sub = media!.addListener('command', ({ name }) => { if (name === 'next') player.next(); else player.previous(); });
+  player.on('destroy', () => { offs.forEach((off) => off()); sub.remove(); });
 }
 
 /** A player that lives as long as the component. Later option changes go through `player.configure()`. */

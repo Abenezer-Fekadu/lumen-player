@@ -11,6 +11,8 @@ export interface Playlists {
   /** Leaves out what is already in it. */
   add: (id: string, entries: Entry[]) => void;
   drop: (id: string, entry: string) => void;
+  /** Takes a deleted file out of every playlist. */
+  gone: (entry: string) => void;
   move: (id: string, entry: string, by: 1 | -1) => void;
 }
 
@@ -30,6 +32,7 @@ export function usePlaylists(): Playlists {
     remove: (id) => save(latest.current.filter((p) => p.id !== id)),
     add: (id, entries) => edit(id, (p) => ({ ...p, entries: [...p.entries, ...entries.filter((e) => !p.entries.some((x) => x.id === e.id))] })),
     drop: (id, entry) => edit(id, (p) => ({ ...p, entries: p.entries.filter((e) => e.id !== entry) })),
+    gone: (entry) => { if (latest.current.some((p) => p.entries.some((e) => e.id === entry))) save(latest.current.map((p) => ({ ...p, entries: p.entries.filter((e) => e.id !== entry) }))); },
     move: (id, entry, by) => edit(id, (p) => {
       const list = [...p.entries], from = list.findIndex((e) => e.id === entry), to = from + by;
       if (from < 0 || to < 0 || to >= list.length) return p;

@@ -1,9 +1,9 @@
-import { Image } from 'expo-image';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Animated, KeyboardAvoidingView, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Animated, KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Path } from 'react-native-svg';
-import { icons as playerIcons, type HistoryEntry } from '@lumen-player/react-native';
+import Svg, { Circle, Path } from 'react-native-svg';
+import { icons as playerIcons, Still, type HistoryEntry } from '@lumen-player/react-native';
 import { c, themed, tint } from './theme';
 
 
@@ -13,7 +13,8 @@ const icons = {
   ...playerIcons,
   globe: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm6.900 6h-2.700a14 14 0 0 0-1.300-3.400A8 8 0 0 1 18.900 8zM12 4c.7 1 1.400 2.300 1.900 4h-3.800c.5-1.700 1.200-3 1.900-4zM4.300 14a8 8 0 0 1 0-4h3.200a17 17 0 0 0 0 4zm.8 2h2.700c.3 1.200.7 2.400 1.300 3.400A8 8 0 0 1 5.100 16zm2.700-8H5.100a8 8 0 0 1 4-3.400A14 14 0 0 0 7.800 8zM12 20c-.7-1-1.400-2.300-1.900-4h3.800c-.5 1.700-1.200 3-1.900 4zm2.400-6H9.600a15 15 0 0 1 0-4h4.800a15 15 0 0 1 0 4zm.5 5.400c.6-1 1-2.200 1.300-3.400h2.700a8 8 0 0 1-4 3.400zm1.600-5.400a17 17 0 0 0 0-4h3.200a8 8 0 0 1 0 4z',
   clock: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm0 2.500a1 1 0 0 0-1 1V12c0 .3.1.5.3.7l3 3a1 1 0 0 0 1.400-1.400L13 11.600V7.500a1 1 0 0 0-1-1z',
-  filter: 'M4 6a1 1 0 0 0 0 2h16a1 1 0 0 0 0-2zm3 5a1 1 0 0 0 0 2h10a1 1 0 0 0 0-2zm3 5a1 1 0 0 0 0 2h4a1 1 0 0 0 0-2z',
+  trash: 'M9 2.5a1 1 0 0 0-1 1V5H4a1 1 0 0 0 0 2h.6l.9 12.200A3 3 0 0 0 8.500 22h7a3 3 0 0 0 3-2.800L19.400 7H20a1 1 0 1 0 0-2h-4V3.500a1 1 0 0 0-1-1zm1 2.500v-.5h4V5zM6.600 7h10.800l-.9 12.100a1 1 0 0 1-1 .9h-7a1 1 0 0 1-1-.9zM10 9.500a1 1 0 0 0-1 1v6a1 1 0 1 0 2 0v-6a1 1 0 0 0-1-1zm4 0a1 1 0 0 0-1 1v6a1 1 0 1 0 2 0v-6a1 1 0 0 0-1-1z',
+  info: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm0 2.500a1.300 1.300 0 1 0 0 2.600 1.300 1.300 0 0 0 0-2.600zm0 4a1 1 0 0 0-1 1V16a1 1 0 1 0 2 0v-4.500a1 1 0 0 0-1-1z',
   up: 'M12.700 6.300a1 1 0 0 0-1.400 0l-6 6a1 1 0 0 0 1.400 1.400L12 8.400l5.300 5.300a1 1 0 0 0 1.400-1.400z',
   down: 'M12.700 17.700a1 1 0 0 1-1.400 0l-6-6a1 1 0 0 1 1.400-1.400l5.300 5.300 5.300-5.300a1 1 0 0 1 1.400 1.400z',
   edit: 'M4 20a1 1 0 0 0 1 1h3.200a2 2 0 0 0 1.400-.6L20.300 9.700a2.400 2.400 0 0 0 0-3.400l-2.600-2.600a2.400 2.400 0 0 0-3.400 0L3.600 14.400A2 2 0 0 0 3 15.800V20zm11-13.600 2.600 2.600-9.600 9.600H5v-2.600z',
@@ -30,6 +31,31 @@ export const Glyph = ({ name, color = c.dim, size = 24 }: { name: Icon; color?: 
   <Svg width={size} height={size} viewBox="0 0 24 24"><Path d={icons[name]} fill={color} /></Svg>
 );
 
+const drawn = new Map<Icon, string>();
+/**
+ * An icon for the rows of long lists. A vector is painted anew for every row, on the thread that scrolls;
+ * this is one picture, made once in the background and coloured by the phone.
+ */
+const RowGlyph = ({ name, color = c.dim, size = 24 }: { name: Icon; color?: string; size?: number }) => {
+  if (Platform.OS === 'web') return <Glyph name={name} color={color} size={size} />;
+  let uri = drawn.get(name);
+  // Black here, as only the shape counts.
+  if (!uri) drawn.set(name, uri = `data:image/svg+xml;base64,${btoa(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><path d="${icons[name]}"/></svg>`)}`);
+  return <Image source={{ uri, width: 24, height: 24 }} tintColor={color} style={{ width: size, height: size }} contentFit="contain" cachePolicy="memory" accessible={false} />;
+};
+/** The buttons at the top of a screen: larger, in two tones, on a soft patch. */
+export const TopButton = ({ icon, label, on, onPress }: { icon: 'search' | 'filter' | 'settings'; label: string; /** Something is chosen behind it. */ on?: boolean; onPress: () => void }) => {
+  const line = { stroke: on ? c.accent : c.ink, strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round', fill: 'none' } as const, soft = tint(c.accent, 0.28);
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} hitSlop={4} onPress={onPress} style={({ pressed }) => [ui.top, on && { backgroundColor: tint(c.accent, 0.16) }, pressed && { opacity: 0.55, transform: [{ scale: 0.94 }] }]}>
+      <Svg width={27} height={27} viewBox="0 0 28 28">
+        {icon === 'search' && <><Circle cx={12} cy={12} r={8} {...line} fill={soft} /><Path d="M18.200 18.200 24 24" {...line} strokeWidth={3} /><Path d="M8.200 11.500a4 4 0 0 1 3.300-3.300" {...line} stroke={c.accent} strokeWidth={2} /></>}
+        {icon === 'filter' && <><Path d="M4 8h9M21 8h3M4 20h3M15 20h9" {...line} /><Circle cx={17} cy={8} r={3.600} {...line} stroke={c.accent} fill={soft} /><Circle cx={11} cy={20} r={3.600} {...line} stroke={c.accent} fill={soft} /></>}
+        {icon === 'settings' && <><Path d="M11.900 3.500h4.200l.8 3.100 2.200 1.300 3.100-.9 2.100 3.600-2.300 2.200v2.500l2.300 2.200-2.100 3.600-3.100-.9-2.200 1.300-.8 3.100h-4.200l-.8-3.100-2.200-1.300-3.100.9-2.100-3.600L6 15.300v-2.500l-2.300-2.200L5.800 7l3.100.9 2.200-1.300z" {...line} /><Circle cx={14} cy={14} r={3.500} {...line} stroke={c.accent} fill={soft} /></>}
+      </Svg>
+    </Pressable>
+  );
+};
 export const TextButton = ({ label, onPress }: { label: string; onPress: () => void }) => (
   <Pressable accessibilityRole="button" hitSlop={12} onPress={onPress}><Text style={{ color: c.dim, fontSize: 15 }}>{label}</Text></Pressable>
 );
@@ -48,6 +74,8 @@ export const Chip = ({ icon, label, main, onPress }: { icon: Icon; label: string
 
 /** `value` is null while the search field is closed. */
 export interface BarSearch { value: string | null; set: (v: string | null) => void }
+/** Nothing is remembered at the moment. */
+export const Incognito = createContext(false);
 /** Every top bar can lead to the settings. */
 export const OpenSettings = createContext<() => void>(() => {});
 
@@ -55,7 +83,7 @@ export const OpenSettings = createContext<() => void>(() => {});
 export function Bar({ title, onBack, search, filter, children }: {
   title: string; onBack?: () => void; search?: BarSearch; filter?: { on: boolean; open: () => void } | null; children?: ReactNode;
 }) {
-  const settings = useContext(OpenSettings), typing = !!search && search.value !== null;
+  const settings = useContext(OpenSettings), hidden = useContext(Incognito), typing = !!search && search.value !== null;
   return (
     <View style={ui.bar}>
       {onBack && !typing && <View style={{ marginLeft: -12 }}><IconButton icon="chevronLeft" label="Back" color={c.ink} size={26} onPress={onBack} /></View>}
@@ -66,11 +94,12 @@ export function Bar({ title, onBack, search, filter, children }: {
           <IconButton icon="close" label="Close search" size={16} onPress={() => search.set(null)} />
         </View>
       ) : <Text numberOfLines={1} accessibilityRole="header" style={ui.barTitle}>{title}</Text>}
+      {!typing && hidden && <View accessible accessibilityLabel="Incognito is on" style={ui.hidden}><Glyph name="incognito" size={18} color={c.accent} /></View>}
       {!typing && children}
-      <View style={{ flexDirection: 'row', marginRight: -12 }}>
-        {search && !typing && <IconButton icon="search" label="Search" color={c.ink} onPress={() => search.set('')} />}
-        {filter && <IconButton icon="filter" label={filter.on ? 'View and filter, filter is on' : 'View and filter'} color={filter.on ? c.accent : c.ink} onPress={filter.open} />}
-        {!typing && <IconButton icon="settings" label="Settings" color={c.ink} onPress={settings} />}
+      <View style={{ flexDirection: 'row', gap: 8, marginRight: -4 }}>
+        {search && !typing && <TopButton icon="search" label="Search" onPress={() => search.set('')} />}
+        {filter && <TopButton icon="filter" label={filter.on ? 'View and filter, filter is on' : 'View and filter'} on={filter.on} onPress={filter.open} />}
+        {!typing && <TopButton icon="settings" label="Settings" onPress={settings} />}
       </View>
     </View>
   );
@@ -86,7 +115,7 @@ const Tags = ({ tags, large }: { tags: Tag[]; large?: boolean }) => {
     <View style={[ui.tags, large && { flexDirection: 'row', flexWrap: 'wrap', columnGap: 12 }]}>{lines.map((line) => (
       <View key={line[0].line} style={[ui.tagLine, line[0].kind === 'plain' && { gap: 9 }]}>{line.map(({ text, kind, icon, column }) => {
         const color = kind === 'strong' ? c.accent : kind === 'second' ? c.second : kind === 'outline' ? c.ink : c.dim;
-        if (kind === 'plain') return <View key={text} style={[ui.fact, !large && { minWidth: column }]}>{icon && <Glyph name={icon} size={13} color={c.dim} />}<Text numberOfLines={1} style={ui.factText}>{text}</Text></View>;
+        if (kind === 'plain') return <View key={text} style={[ui.fact, !large && { minWidth: column }]}>{icon && <RowGlyph name={icon} size={13} />}<Text numberOfLines={1} style={ui.factText}>{text}</Text></View>;
         return (
           <View key={text} style={[ui.tag, !large && { minWidth: column }, kind === 'outline' ? { borderColor: c.line } : { backgroundColor: tint(color, 0.15), borderColor: tint(color, 0.28) }]}>
             <Text numberOfLines={1} style={[ui.tagText, { color }]}>{text}</Text>
@@ -106,8 +135,8 @@ export function Row({ icon, thumb, title, detail, tags, note, badge, large, entr
     <View style={[ui.row, large && { alignItems: 'flex-end' }]}>
       <Pressable accessibilityRole={checked === undefined ? 'button' : 'checkbox'} accessibilityState={{ checked }} onPress={onPress} onLongPress={action?.icon === 'more' ? action.run : undefined} style={({ pressed }) => [ui.press, large && ui.card, pressed && { opacity: 0.6 }]}>
         <View style={picture ? [ui.thumb, large && ui.big] : ui.lead}>
-          <Glyph name={icon} color={picture ? c.dim : c.accent} size={picture ? 24 : 22} />
-          {picture && !!thumb && <Image source={{ uri: thumb }} style={StyleSheet.absoluteFill} contentFit="cover" recyclingKey={thumb} cachePolicy="memory-disk" accessible={false} />}
+          <RowGlyph name={icon} color={picture ? c.dim : c.accent} size={picture ? 24 : 22} />
+          {picture && !!thumb && <Still uri={thumb} style={StyleSheet.absoluteFill} />}
           {!!badge && <Text style={ui.badge}>{badge}</Text>}
           {picture && entry && <View style={ui.track}><View style={[ui.fill, { width: percent(entry) }]} /></View>}
         </View>
@@ -126,7 +155,35 @@ export function Row({ icon, thumb, title, detail, tags, note, badge, large, entr
 }
 const percent = (e: HistoryEntry) => `${e.finished ? 100 : Math.min(100, (e.time / Math.max(1, e.duration)) * 100)}%` as const;
 
-export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+// ---- questions ----
+interface Question { title: string; message: string; action: string; icon: Icon; run: () => void; also?: { label: string; run: () => void } }
+let put: ((q: Question | null) => void) | null = null;
+/** Asks before something that cannot be undone, in the style of the app. */
+export const confirm = (title: string, message: string, action: string, run: () => void, also?: Question['also'], icon: Icon = 'trash') => put?.({ title, message, action, icon, run, also });
+/** Draws the question. Once, at the top of the app. */
+export function Questions() {
+  const [q, setQ] = useState<Question | null>(null);
+  useEffect(() => { put = setQ; return () => { put = null; }; }, []);
+  if (!q) return null;
+  const close = () => setQ(null);
+  return (
+    <Sheet title={q.title} onClose={close} lead={<Tile icon={q.icon} color={c.bad} size={46} />}>
+      <Text style={[ui.text, { paddingHorizontal: 14 }]}>{q.message}</Text>
+      {q.also && <Pressable accessibilityRole="button" onPress={() => { close(); q.also!.run(); }} style={{ paddingHorizontal: 14, paddingTop: 8 }}><Text style={{ color: c.accent, fontSize: 15, fontWeight: '600' }}>{q.also.label}</Text></Pressable>}
+      <View style={ui.askRow}>
+        <Pressable accessibilityRole="button" onPress={close} style={({ pressed }) => [ui.askButton, { backgroundColor: c.raised }, pressed && { opacity: 0.7 }]}><Text style={{ color: c.ink, fontSize: 16, fontWeight: '600' }}>Cancel</Text></Pressable>
+        <Pressable accessibilityRole="button" onPress={() => { close(); q.run(); }} style={({ pressed }) => [ui.askButton, { backgroundColor: c.bad }, pressed && { opacity: 0.7 }]}><Text style={{ color: c.light ? '#fff' : '#1a0b0b', fontSize: 16, fontWeight: '700' }}>{q.action}</Text></Pressable>
+      </View>
+    </Sheet>
+  );
+}
+
+/** A picture of the video a sheet is about. */
+export const HeadThumb = ({ uri, icon }: { uri?: string; icon: Icon }) => (
+  <View style={ui.headThumb}><Glyph name={icon} size={22} />{!!uri && <Still uri={uri} style={StyleSheet.absoluteFill} />}</View>
+);
+
+export function Sheet({ title, onClose, lead, onBack, children }: { title: string; onClose: () => void; /** Stands before the title. */ lead?: ReactNode; onBack?: () => void; children: ReactNode }) {
   const pad = useSafeAreaInsets(), up = useRef(new Animated.Value(0)).current, drag = useRef(new Animated.Value(0)).current;
   const close = useStable(onClose);
   useEffect(() => { Animated.spring(up, { toValue: 1, useNativeDriver: true, damping: 24, stiffness: 260, mass: 0.9 }).start(); }, [up]);
@@ -138,13 +195,14 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
     onPanResponderTerminate: () => { Animated.spring(drag, { toValue: 0, useNativeDriver: true }).start(); },
   }));
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
+    <Modal visible transparent animationType="fade" onRequestClose={onBack ?? onClose} statusBarTranslucent navigationBarTranslucent>
       <Pressable style={ui.dim} accessible={false} onPress={onClose} />
       <KeyboardAvoidingView behavior="padding" pointerEvents="box-none" style={{ flex: 1, justifyContent: 'flex-end', paddingHorizontal: 10 }}>
         <Animated.View style={[ui.sheet, { marginBottom: Math.max(pad.bottom, 10), transform: [{ translateY: Animated.add(drag, up.interpolate({ inputRange: [0, 1], outputRange: [260, 0] })) }] }]}>
           <View {...pan.panHandlers}>
             <View style={ui.handle} />
             <View style={ui.sheetHead}>
+              {onBack ? <View style={{ marginLeft: -12 }}><IconButton icon="chevronLeft" label="Back to the options" color={c.ink} onPress={onBack} /></View> : lead}
               <Text accessibilityRole="header" numberOfLines={3} style={ui.sheetTitle}>{title}</Text>
               <Pressable accessibilityRole="button" accessibilityLabel="Close" hitSlop={10} onPress={onClose} style={({ pressed }) => [ui.shut, pressed && { opacity: 0.6 }]}><Glyph name="close" size={14} color={c.ink} /></Pressable>
             </View>
@@ -178,12 +236,12 @@ export const Card = ({ title, children }: { title?: string; children: ReactNode 
 );
 
 /** One line of text and a button, for names. */
-export function Ask({ label, button, value = '', onSubmit }: { label: string; button: string; value?: string; onSubmit: (text: string) => void }) {
+export function Ask({ label, button, value = '', quiet, onSubmit }: { label: string; button: string; value?: string; /** Does not open the keyboard by itself. */ quiet?: boolean; onSubmit: (text: string) => void }) {
   const [text, setText] = useState(value);
   const submit = () => { if (text.trim()) onSubmit(text.trim()); };
   return (
     <View style={{ flexDirection: 'row', gap: 8, padding: 8 }}>
-      <TextInput autoFocus value={text} onChangeText={setText} onSubmitEditing={submit} placeholder={label} placeholderTextColor={c.dim} accessibilityLabel={label} maxLength={80} returnKeyType="done" style={ui.input} />
+      <TextInput autoFocus={!quiet} value={text} onChangeText={setText} onSubmitEditing={submit} placeholder={label} placeholderTextColor={c.dim} accessibilityLabel={label} maxLength={120} returnKeyType="done" style={ui.input} />
       <Pressable accessibilityRole="button" onPress={submit} style={ui.small}><Text style={ui.primaryText}>{button}</Text></Pressable>
     </View>
   );
@@ -225,7 +283,8 @@ export function TabBar({ tab, onTab }: { tab: Tab; onTab: (t: Tab) => void }) {
     <View accessibilityRole="tablist" style={[ui.tabs, { paddingBottom: pad.bottom, paddingLeft: pad.left, paddingRight: pad.right }]}>
       {tabs.map(([id, label, icon]) => (
         <Pressable key={id} accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected: tab === id }} onPress={() => onTab(id)} style={ui.tab}>
-          <View style={[ui.mark, tab === id && { backgroundColor: tint(c.accent, 0.18) }]}><Glyph name={icon} size={22} color={tab === id ? c.accent : c.dim} /></View>
+          {/* Always there and only faded in: a background that comes later loses its round corners on Android. */}
+          <View style={ui.mark}><View collapsable={false} style={[ui.markFill, { opacity: tab === id ? 1 : 0 }]} /><Glyph name={icon} size={22} color={tab === id ? c.accent : c.dim} /></View>
           <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ color: tab === id ? c.ink : c.dim, fontSize: 11.5, fontWeight: tab === id ? '600' : '400' }}>{label}</Text>
         </Pressable>
       ))}
@@ -249,7 +308,10 @@ export const ui = themed(() => StyleSheet.create({
   radio: { width: 24, height: 24, borderRadius: 12, borderWidth: 2, borderColor: c.dim, alignItems: 'center', justifyContent: 'center' },
   input: { flex: 1, color: c.ink, backgroundColor: c.raised, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 11, fontSize: 16 },
   small: { backgroundColor: c.accent, borderRadius: 12, paddingHorizontal: 18, justifyContent: 'center' },
-  bar: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 20, minHeight: 60 },
+  hidden: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: tint(c.accent, 0.16) },
+  notice: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 12, paddingRight: 16, marginBottom: 14, borderRadius: 20, backgroundColor: c.panel, borderWidth: 1, borderColor: c.line },
+  bar: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 20, minHeight: 64 },
+  top: { width: 46, height: 46, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: c.panel },
   barTitle: { flex: 1, color: c.ink, fontSize: 26, fontWeight: '700', letterSpacing: -0.6 },
   icon: { width: 44, height: 48, alignItems: 'center', justifyContent: 'center' },
   chip: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, minHeight: 46, paddingHorizontal: 10, borderRadius: 15, backgroundColor: c.raised },
@@ -282,6 +344,10 @@ export const ui = themed(() => StyleSheet.create({
   sheetTitle: { flex: 1, color: c.ink, fontSize: 20, lineHeight: 25, fontWeight: '700', letterSpacing: -0.4 },
   option: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 54, paddingVertical: 7, paddingHorizontal: 14, borderRadius: 18 },
   tabs: { flexDirection: 'row', backgroundColor: c.panel, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line },
-  mark: { width: 58, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
+  mark: { width: 60, height: 32, alignItems: 'center', justifyContent: 'center' },
+  markFill: { ...StyleSheet.absoluteFill, borderRadius: 16, overflow: 'hidden', backgroundColor: tint(c.accent, 0.2) },
+  headThumb: { width: 84, height: 50, borderRadius: 12, overflow: 'hidden', backgroundColor: c.raised, alignItems: 'center', justifyContent: 'center' },
+  askRow: { flexDirection: 'row', gap: 10, paddingHorizontal: 8, paddingTop: 14, paddingBottom: 4 },
+  askButton: { flex: 1, minHeight: 52, borderRadius: 17, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
   tab: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 3, height: 62 },
 }));

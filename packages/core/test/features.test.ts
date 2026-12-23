@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  Player, SubtitleError, getSetting, historyLabel, defaultConfig, episodesOf, getTheme, luminance, menuRows, menuTitle, offersEpisodes, openSubtitles, playerColours, publicSubtitles, themes, parseTitle, settingGroups, withSetting,
+  Player, SubtitleError, fitBox, fits, getSetting, historyLabel, defaultConfig, episodesOf, findSettings, settingParts, getTheme, luminance, menuRows, menuTitle, offersEpisodes, openSubtitles, playerColours, publicSubtitles, themes, parseTitle, settingGroups, withSetting,
   type AudioCompanion, type EngineSink, type MediaEngine, type MediaItem, type PlayerOptions, type StorageAdapter, type SubtitleProvider,
 } from '../src';
 
@@ -349,5 +349,101 @@ describe('the volume of the device', () => {
     phone1.level = 0.6; // the buttons on the phone
     t.player.syncLevels();
     expect([t.state().volume, t.state().muted]).toEqual([0.6, false]);
+  });
+});
+
+describe('phones and rooms', () => {
+  it('goes through the picture sizes', () => {
+    const { player } = setup();
+    const said: string[] = [];
+    player.on('notice', (t) => said.push(t));
+    for (let i = 0; i < fits.length; i++) player.cycleFit();
+    expect(player.getState().fit).toBe('contain');
+    expect(said).toEqual(['Crop to fill', 'Stretch', '16:9', '4:3', '21:9', 'Original size', 'Best fit']);
+    const phone = { width: 400, height: 800 }, film = { width: 1920, height: 1080 };
+    expect(fitBox('fill', phone, film)).toEqual({ mode: 'fill', size: null });
+    expect(fitBox('4:3', phone, film)).toEqual({ mode: 'fill', size: { width: 400, height: 300 } });
+    expect(fitBox('4:3', { width: 800, height: 300 }, film).size).toEqual({ width: 400, height: 300 });
+    expect(fitBox('original', phone, { width: 640, height: 480 }, 2).size).toEqual({ width: 320, height: 240 });
+    expect(fitBox('original', phone, film, 2).size).toBeNull();
+    expect(fitBox('16:9', { width: 0, height: 0 }, film).size).toBeNull();
+  });
+
+  it('writes nothing in incognito mode, and keeps what was there', async () => {
+    const storage = memory(), writes = vi.spyOn(storage, 'set'), gone = vi.spyOn(storage, 'remove');
+    const t = setup({ storage, incognito: true });
+    await t.start({ src: 'a', id: 'a' });
+    t.at(500); t.player.setVolume(0.2); t.player.setMark('introEnd');
+    t.player.addTextTrack({ label: 'x', content: '1\n00:00:01,000 --> 00:00:02,000\nhi' });
+    t.sink.ended(); t.player.save(); t.player.unload();
+    await Promise.resolve();
+    expect(await t.player.history()).toEqual([]);
+    expect(writes).not.toHaveBeenCalled();
+    expect(gone).not.toHaveBeenCalled();
+  });
+
+  it('sleeps by the clock, also when timers are held back', async () => {
+    vi.useFakeTimers();
+    try {
+      const t = setup();
+      await t.start('a');
+      t.player.setSleep(15);
+      expect(t.player.sleepLeft).toBe(15);
+      const later = Date.now() + 15 * 60_000 + 1;
+      vi.spyOn(Date, 'now').mockReturnValue(later);
+      t.at(20);
+      expect(t.engine.pause).toHaveBeenCalled();
+      expect(t.player.getState().sleep).toBeNull();
+    } finally { vi.restoreAllMocks(); vi.useRealTimers(); }
+  });
+
+  it('marks videos as watched without opening them', async () => {
+    const t = setup({ storage: memory() });
+    await t.player.setWatched({ src: 'a', id: 'a', title: 'A' }, true, 90);
+    expect(await t.player.history()).toMatchObject([{ key: 'a', title: 'A', finished: true, duration: 90 }]);
+    await t.player.setWatched({ src: 'a', id: 'a' }, false);
+    expect(await t.player.history()).toEqual([]);
+  });
+
+  it('lists TVs, and hands them the subtitles', async () => {
+    const cast = { scan: vi.fn(), connect: vi.fn(), disconnect: vi.fn(), setText: vi.fn(), mirror: vi.fn() };
+    const t = setup({}, { cast });
+    t.sink.cast({ available: true, devices: [{ id: 'tv', name: 'Living room', about: 'Samsung' }] }); // before anything plays
+    await t.start('a');
+    t.player.addTextTrack({ label: 'x', content: '1\n00:00:01,000 --> 00:00:02,500\na < b' });
+    await Promise.resolve();
+    const row = menuRows(t.player, 'cast')[0];
+    expect(row).toMatchObject({ kind: 'choice', label: 'Living room' });
+    if (row.kind === 'choice') row.select();
+    expect(cast.connect).toHaveBeenCalledWith('tv');
+    t.sink.cast({ status: 'on', device: 'Living room' });
+    expect(cast.setText).toHaveBeenLastCalledWith('WEBVTT\n\n00:00:01.000 --> 00:00:02.500\na &lt; b\n');
+    expect(menuRows(t.player, 'cast').map((r) => r.id)).toEqual(['now', 'stop', 'mirror']);
+    await t.player.load('b');
+    expect(t.player.getState().cast.status).toBe('on');
+  });
+
+  it('finds settings by name, choice and page, and keeps them under headings', () => {
+    const names = (q: string, native = true) => findSettings(q, native).flatMap((g) => g.fields.map((f) => f.path));
+    expect(names('outline')).toEqual(['subtitles.edge']);
+    expect(names('swipe VOLUME')).toEqual(['gestures.volume']);
+    expect(names('rotation')).toEqual(['rotation']);
+    expect(names('rotation', false)).toEqual([]);
+    expect(names('  ')).toEqual([]);
+    for (const g of settingGroups) {
+      const parts = settingParts(g);
+      expect(parts.flatMap((p) => p.fields)).toEqual(g.fields);
+      expect(new Set(parts.map((p) => p.title)).size).toBe(parts.length);
+    }
+  });
+  it('offers the style of the subtitles in the player', async () => {
+    const t = setup();
+    const row = (id: string) => menuRows(t.player, 'subtitleStyle').find((r) => r.id === id)!;
+    const edge = row('subtitles.edge');
+    if (edge.kind === 'stepper') edge.increase();
+    expect(t.player.config.subtitles).toMatchObject({ edge: 'shadow', color: '#ffffff' });
+    const height = row('subtitles.position');
+    if (height.kind === 'stepper') { for (let i = 0; i < 20; i++) { const r = row('subtitles.position'); if (r.kind === 'stepper') r.increase(); } }
+    expect(t.player.config.subtitles.position).toBe(0.4);
   });
 });

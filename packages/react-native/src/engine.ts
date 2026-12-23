@@ -3,7 +3,8 @@ import { requireOptionalNativeModule } from 'expo';
 import * as Brightness from 'expo-brightness';
 import { Platform } from 'react-native';
 import type { AudioTrack, SubtitleTrack, VideoTrack } from 'expo-video';
-import type { AudioCompanion, EngineSink, ErrorCode, ExternalAudioTrack, MediaEngine, MediaItem, MediaTrack, PlayerConfig, Quality, SourceType } from '@lumen-player/core';
+import { DeviceCast, media } from './media';
+import type { AudioCompanion, EngineSink, EngineState, ErrorCode, ExternalAudioTrack, MediaEngine, MediaItem, MediaTrack, PlayerConfig, Quality, SourceType } from '@lumen-player/core';
 
 /** The phone's media volume. Android only: iOS does not let apps change it. */
 const phoneVolume = Platform.OS === 'android' ? requireOptionalNativeModule<{ getVolume(): number; setVolume(v: number): void }>('LumenVolume') : null;
@@ -30,11 +31,26 @@ export class ExpoVideoEngine implements MediaEngine {
   private maxHeight: number | null = null;
   private local = false;
   private subs: { remove(): void }[] = [];
+  private incognito = false;
+  private item: { item: MediaItem & { type: SourceType }; at: number } | null = null;
+  private wanted = false;
+  private time = 0;
+  readonly cast?: DeviceCast;
 
-  constructor() { this.native = createVideoPlayer(null); }
+  constructor() {
+    this.native = createVideoPlayer(null);
+    if (media) this.cast = new DeviceCast(media, (on) => this.moved(on));
+  }
 
-  attach(sink: EngineSink, config: PlayerConfig) {
-    this.sink = sink;
+  attach(real: EngineSink, config: PlayerConfig) {
+    // While another screen plays, only what that screen says counts.
+    const sink = this.sink = {
+      ...real,
+      update: (patch: Partial<EngineState>) => { if (patch.currentTime !== undefined) this.time = patch.currentTime; if (!this.cast?.on) real.update(patch); },
+      ended: () => { if (!this.cast?.on) real.ended(); },
+      error: (e: Parameters<EngineSink['error']>[0]) => { if (!this.cast?.on) real.error(e); },
+    };
+    this.cast?.attach(real);
     const p = this.native;
     this.configure(config);
     this.setIdle(false);
@@ -82,8 +98,11 @@ export class ExpoVideoEngine implements MediaEngine {
   }
 
   configure(config: PlayerConfig) {
-    this.native.staysActiveInBackground = config.background;
-    this.native.showNowPlayingNotification = config.background;
+    this.incognito = config.incognito;
+    const stay = config.background === true;
+    // Android has a service of its own here, with next, previous and a picture. On iOS expo-video shows the controls.
+    if (media) media.attach(this.native, stay);
+    else { this.native.staysActiveInBackground = stay; this.native.showNowPlayingNotification = stay; }
     this.native.bufferOptions = { preferredForwardBufferDuration: config.power.bufferSeconds, waitsToMinimizeStalling: true };
   }
 
@@ -92,6 +111,10 @@ export class ExpoVideoEngine implements MediaEngine {
     this.loaded = false;
     this.heights = [];
     this.quality = null;
+    this.item = { item, at: startTime };
+    this.time = startTime;
+    this.wanted = false;
+    if (this.cast?.on) return this.cast.load(item, startTime);
     this.startTime = startTime;
     this.local = Platform.OS !== 'web' && item.type === 'file' && !/^https?:/i.test(item.src);
     this.applyLimit();
@@ -103,7 +126,7 @@ export class ExpoVideoEngine implements MediaEngine {
         uri: item.src,
         headers: item.headers,
         contentType: item.type === 'file' ? 'progressive' : item.type,
-        metadata: { title: item.title, artist: item.subtitle, artwork: item.poster },
+        metadata: this.incognito ? {} : { title: item.title, artist: item.subtitle, artwork: item.poster },
         drm: drm && { type: drm.type, licenseServer: drm.licenseServer, headers: drm.headers, certificateUrl: drm.certificateUrl },
       });
     } catch (e) {
@@ -119,19 +142,53 @@ export class ExpoVideoEngine implements MediaEngine {
     try { return (await this.native.generateThumbnailsAsync([time], { maxWidth: 48, maxHeight: 48 }))[0] ?? null; } catch { this.local = false; return null; }
   }
 
+  /** The picture shown while the timeline is dragged. Null for streams in pieces, such as HLS. */
+  async preview(time: number): Promise<{ uri: string } | VideoThumbnail | null> {
+    const item = this.item?.item;
+    if (!item || item.type !== 'file' || Platform.OS === 'web') return null;
+    try {
+      if (!media) return (await this.native.generateThumbnailsAsync([time], { maxWidth: 320, maxHeight: 320 }))[0] ?? null;
+      const uri = await media.frame(item.src, item.headers ?? {}, time, 320);
+      return uri ? { uri } : null;
+    } catch { return null; }
+  }
+  readonly snapshot = media ? (name: string) => media!.snapshot(this.native, name) : undefined;
+  endPreview() { media?.endFrames(); }
+
   unload() {
     this.token++;
     this.loaded = false;
+    this.item = null;
+    if (this.cast?.on) this.cast.disconnect();
     this.native.pause();
     void this.native.replaceAsync(null).catch(() => {});
   }
 
-  play() { this.native.play(); }
-  pause() { this.native.pause(); }
+  /** The picture moves to another screen, or comes back from it. */
+  private moved(on: boolean) {
+    const { item } = this;
+    if (!item) { if (on) this.native.pause(); return; }
+    if (on) {
+      const playing = this.native.playing || this.wanted;
+      this.native.pause();
+      this.cast!.load(item.item, this.time);
+      if (playing) this.cast!.play();
+    } else {
+      this.time = this.cast!.time || this.time;
+      this.wanted = false;
+      this.sink.update({ paused: true, waiting: false });
+      void this.load(item.item, this.time);
+    }
+  }
+
+  play() { this.wanted = true; if (this.cast?.on) this.cast.play(); else this.native.play(); }
+  pause() { this.wanted = false; if (this.cast?.on) this.cast.pause(); else this.native.pause(); }
   seek(time: number) {
+    this.time = time;
+    if (this.cast?.on) return this.cast.seek(time);
     if (this.startTime) this.startTime = time; else this.native.currentTime = time;
   }
-  setVolume(volume: number, muted: boolean) { this.native.volume = volume; this.native.muted = muted; }
+  setVolume(volume: number, muted: boolean) { this.native.volume = volume; this.native.muted = muted; this.cast?.volume(muted ? 0 : volume); }
   setRate(rate: number) { this.rate = rate; this.native.playbackRate = rate; }
 
   /** The platforms choose renditions themselves; a chosen quality is the highest they may use. */
@@ -142,6 +199,9 @@ export class ExpoVideoEngine implements MediaEngine {
     // Wide enough for ultra-wide films, so only the height limits.
     this.native.maxResolution = height ? { width: Math.ceil(height * 2.4), height } : null;
   }
+
+  /** Without a picture the film is only decoded as sound. */
+  readonly setPicture = media ? (on: boolean) => media!.setPicture(on) : undefined;
 
   setAudioTrack(id: string) { this.native.audioTrack = this.native.availableAudioTracks[Number(id)] ?? null; }
   /** A second native player. It is only sound, so it costs little next to the video. */
@@ -195,6 +255,8 @@ export class ExpoVideoEngine implements MediaEngine {
     this.token++;
     this.loaded = false;
     this.subs.forEach((s) => s.remove());
+    this.cast?.destroy();
+    media?.detach();
     this.native.release();
   }
 

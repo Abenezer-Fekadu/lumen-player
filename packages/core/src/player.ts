@@ -3,13 +3,14 @@ import { historyKey, readHistory, writeHistory } from './history';
 import { nameTracks } from './languages';
 import { findMarkers, type Marks } from './markers';
 import { parseTitle } from './opensubtitles';
-import { cuesAt, parseCues, type Cue } from './subtitles';
+import { fits, nextFit } from './fit';
+import { cuesAt, parseCues, toVtt, type Cue } from './subtitles';
 import type {
-  AudioCompanion, CustomControl, EngineSink, EngineState, ExternalAudioTrack, ExternalTextTrack, HistoryEntry, MediaEngine, MediaItem,
+  AudioCompanion, CastState, CustomControl, EngineSink, EngineState, ExternalAudioTrack, ExternalTextTrack, Fit, HistoryEntry, MediaEngine, MediaItem,
   MediaTrack, PlayerError, PlayerEvents, PlayerState, SkipMarker, SubtitleSearchState,
 } from './types';
 import { SubtitleError } from './types';
-import { clamp, detectType, hash, sameLanguage, shallowEqual } from './util';
+import { clamp, detectType, formatTime, hash, sameLanguage, shallowEqual } from './util';
 
 export interface PluginContext {
   player: Player;
@@ -22,7 +23,11 @@ export interface PlayerPlugin {
   setup(ctx: PluginContext): void | (() => void);
 }
 
-export interface LoadOptions { index?: number; autoplay?: boolean; startTime?: number }
+export interface LoadOptions {
+  index?: number; autoplay?: boolean; startTime?: number;
+  /** Play without a picture. */
+  audioOnly?: boolean;
+}
 
 const PREFS = 'lumen:prefs';
 const SAVE_EVERY = 5;
@@ -90,12 +95,15 @@ export class Player {
       ...perItemState, status: 'idle', item: null, playlist: [], index: -1,
       volume: c.volume, muted: c.muted, rate: c.rate, fit: c.fit, textScale: c.subtitles.scale,
       fullscreen: false, controlsVisible: true, locked: false, deviceLowPower: false,
-      powerSave: c.power.saver === 'on', customControls: [], brightness: 1, sleep: null,
+      powerSave: c.power.saver === 'on', customControls: [], brightness: 1, sleep: null, sleepAt: null, audioOnly: false,
+      cast: { available: false, status: 'off', device: null, devices: [] },
     };
     const sink: EngineSink = {
       update: (patch) => this.onEngineUpdate(patch),
       ended: () => this.onEnded(),
       error: (error) => this.fail(error),
+      cast: (patch) => this.onCast(patch),
+      castFailed: () => this.notify(this.labels.castFailed),
     };
     engine.attach(sink, c);
     this.applyVolume();
@@ -178,6 +186,7 @@ export class Player {
 
   async load(input: string | MediaItem | MediaItem[], options: LoadOptions = {}): Promise<void> {
     this.reconnects = 0;
+    if (options.audioOnly !== undefined) this.setAudioOnly(options.audioOnly);
     return this.open(input, options);
   }
 
@@ -235,6 +244,7 @@ export class Player {
     this.resetItem();
     this.engine.unload();
     this.restoreBrightness();
+    this.setAudioOnly(false);
     this.set({ ...perItemState, status: 'idle', item: null, playlist: [], index: -1, controlsVisible: true });
     this.emit('itemchange', null);
   }
@@ -372,19 +382,59 @@ export class Player {
   /** Pauses after some minutes, or at the end of this video. `null` cancels. */
   setSleep(sleep: PlayerState['sleep']) {
     clearTimeout(this.sleepTimer);
-    this.set({ sleep });
-    if (typeof sleep === 'number') this.sleepTimer = setTimeout(() => {
-      this.set({ sleep: null });
-      if (!this.state.wantsPlay) return;
-      this.pause();
-      this.notify(this.labels.sleeping);
-    }, sleep * 60_000);
+    const sleepAt = typeof sleep === 'number' ? Date.now() + sleep * 60_000 : null;
+    this.set({ sleep, sleepAt });
+    if (sleepAt) this.sleepTimer = setTimeout(() => this.checkSleep(), sleepAt - Date.now());
+  }
+  /** Minutes until the sleep timer pauses, rounded up. */
+  get sleepLeft() { const { sleepAt } = this.state; return sleepAt === null ? null : Math.max(1, Math.ceil((sleepAt - Date.now()) / 60_000)); }
+  /** Phones hold timers back while an app is in the background, so progress looks at the clock too. */
+  private checkSleep() {
+    if (this.state.sleepAt === null || Date.now() < this.state.sleepAt) return;
+    clearTimeout(this.sleepTimer);
+    this.set({ sleep: null, sleepAt: null });
+    if (!this.state.wantsPlay) return;
+    this.pause();
+    this.notify(this.labels.sleeping);
   }
 
   /** Shows a short message over the video. */
   notify(text: string) { this.emit('notice', text); }
 
-  setFit(fit: PlayerState['fit']) { this.set({ fit }); }
+  setFit(fit: Fit) { if (fits.includes(fit)) this.set({ fit }); }
+  /** The next way to put the picture on the screen, and says which one it is. */
+  cycleFit() {
+    this.setFit(nextFit(this.state.fit));
+    this.notify(this.labels.fits[this.state.fit]);
+  }
+  /** Saves the picture on the screen, named after the video and the moment. */
+  async snapshot(): Promise<boolean> {
+    const { item, currentTime, ready } = { ...this.state, ready: this.state.status === 'ready' };
+    if (!this.engine.snapshot || !item || !ready) return false;
+    const name = `${(item.title ?? 'Video').replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').trim().slice(0, 80) || 'Video'} ${formatTime(currentTime, currentTime >= 3600).replace(/:/g, '.')}`;
+    let saved = true;
+    try { await this.engine.snapshot(name); } catch { saved = false; }
+    this.notify(saved ? this.labels.snapshotSaved : this.labels.snapshotFailed);
+    return saved;
+  }
+  setAudioOnly(audioOnly: boolean) {
+    if (audioOnly === this.state.audioOnly) return;
+    this.engine.setPicture?.(!audioOnly);
+    this.set({ audioOnly });
+  }
+
+  // ---- other screens -----------------------------------------------------
+
+  private onCast(patch: Partial<CastState>) {
+    const was = this.state.cast.status, cast = { ...this.state.cast, ...patch };
+    this.set({ cast });
+    // A separate sound track cannot be kept in step with another device.
+    if (cast.status === 'on' && was !== 'on') { this.closeCompanion(); this.publishAudio(); this.castText(); }
+    this.poke();
+  }
+  private castText() {
+    if (this.state.cast.status === 'on') this.engine.cast?.setText?.(this.externalCues?.length ? toVtt(this.externalCues, this.state.textOffset) : null);
+  }
   setFullscreen(fullscreen: boolean) { this.set({ fullscreen }); }
   setPip(on: boolean) { return this.engine.setPip?.(on); }
 
@@ -430,7 +480,7 @@ export class Player {
   }
   private openCompanion(id: string) {
     const track = this.externalAudio[Number(id.slice(4))];
-    if (!track || !this.engine.openAudio) return;
+    if (!track || !this.engine.openAudio || this.state.cast.status === 'on') return;
     this.closeCompanion();
     this.companionId = id;
     this.companion = this.engine.openAudio(track, () => {
@@ -561,13 +611,14 @@ export class Player {
     clearTimeout(this.cueTimer);
     this.set({ textTrackId: id, cues: [] });
     this.engine.setTextTrack(id?.startsWith('eng:') ? id.slice(4) : null);
-    if (!id?.startsWith('ext:')) return;
+    if (!id?.startsWith('ext:')) return this.castText();
     const token = this.loadToken;
     const track = this.externalTracks[Number(id.slice(4))];
     try {
       const text = track?.content ?? (track?.src ? await fetchText(track.src) : '');
       if (token !== this.loadToken || this.state.textTrackId !== id) return;
       this.externalCues = parseCues(text);
+      this.castText();
       this.refresh(this.state.currentTime);
     } catch {
       // A missing subtitle file must not stop the film; just show that none is on.
@@ -608,7 +659,8 @@ export class Player {
       // Being asked to skip straight after marking would be a surprise.
       if (what === 'introStart' && (this.marks.introEnd ?? Infinity) <= at) delete this.marks.introEnd;
     }
-    if (what) void this.store('set', this.marksKey(item), JSON.stringify(this.marks));
+    if (this._config.incognito) { /* only for now */ }
+    else if (what) void this.store('set', this.marksKey(item), JSON.stringify(this.marks));
     else void this.store('remove', this.marksKey(item));
     this.updateMarkers();
     this.state.markers.forEach((m) => { if (what && time >= m.start && time < m.end) this.autoSkipped.add(markerKey(m)); });
@@ -623,7 +675,8 @@ export class Player {
     if (!this._config.autoSkip || this.state.paused || this.autoSkipped.has(markerKey(marker))) return;
     this.autoSkipped.add(markerKey(marker));
     const token = this.loadToken;
-    setTimeout(() => {
+    // Not a timer: those wait while a phone's app is in the background.
+    void Promise.resolve().then(() => {
       const now = this.state.marker;
       if (token !== this.loadToken || !now || markerKey(now) !== markerKey(marker)) return;
       this.notify(this.labels.skipped);
@@ -701,8 +754,10 @@ export class Player {
     if (audioTracks || audioTrackId !== undefined) this.publishAudio();
     if (audioTracks) this.pickAudio();
     if (patch.duration !== undefined && patch.duration !== prev.duration) this.updateMarkers();
+    if (patch.ready) this.castText();
     if (this.companion && (patch.currentTime !== undefined || patch.paused !== undefined || patch.waiting !== undefined)) this.syncCompanion();
     if (patch.currentTime !== undefined) {
+      this.checkSleep();
       this.refresh(patch.currentTime);
       if (this.reconnects && patch.currentTime > this.steadyFrom + 10) this.reconnects = 0;
       if (Math.abs(patch.currentTime - this.lastSaved) >= SAVE_EVERY && !this.state.paused) this.savePosition(true);
@@ -797,7 +852,7 @@ export class Player {
     this.emit('progress', { item, time, duration });
     // Opening something by mistake is not watching it.
     if (time >= 5 && (!routine || Date.now() - this.historyAt >= HISTORY_EVERY)) this.recordHistory();
-    if (!this._config.remember.position) return;
+    if (!this._config.remember.position || this._config.incognito) return;
     if (time < 10 || time > duration * 0.95) this.forgetPosition(item);
     else void this.store('set', this.positionKey(item), JSON.stringify([Math.floor(time), Math.floor(duration)]));
   }
@@ -805,6 +860,15 @@ export class Player {
   async history(): Promise<HistoryEntry[]> {
     await this.historyJob;
     return readHistory(this._config.storage);
+  }
+  /** Marks something as watched to its end, or as not watched, without opening it. */
+  async setWatched(item: MediaItem, watched: boolean, duration = 0) {
+    const key = historyKey(item);
+    await this.store('remove', `lumen:pos:${key}`);
+    await this.changeHistory((list) => {
+      const old = list.find((e) => e.key === key), length = duration || old?.duration || 0, rest = list.filter((e) => e.key !== key);
+      return watched ? [{ ...old, key, title: item.title, subtitle: item.subtitle, ref: item.ref, time: Math.floor(length), duration: Math.floor(length), at: Date.now(), finished: true }, ...rest] : rest;
+    });
   }
   /** Forgets one entry with its position, or everything. */
   async clearHistory(key?: string) {
@@ -814,7 +878,7 @@ export class Player {
   }
   private recordHistory(ended = false) {
     const { item, currentTime, duration, marker } = this.state;
-    if (!item || !this._config.remember.history || !this._config.storage) return;
+    if (!item || !this._config.remember.history || !this._config.storage || this._config.incognito) return;
     this.historyAt = Date.now();
     const key = historyKey(item);
     const entry: HistoryEntry = {
@@ -833,9 +897,10 @@ export class Player {
     }));
   }
 
-  private async keepSubtitle(track: ExternalTextTrack) {
-    const { item } = this.state;
-    if (!item || !this._config.remember.preferences || !this._config.storage) return;
+  /** Keeps a subtitle file with a video that is not playing, to be on when it is opened. */
+  addSubtitleFor(item: MediaItem, track: ExternalTextTrack) { return this.keepSubtitle(track, item, true); }
+  private async keepSubtitle(track: ExternalTextTrack, item = this.state.item, asked = false) {
+    if (!item || !this._config.remember.preferences || !this._config.storage || (this._config.incognito && !asked)) return;
     const key = historyKey(item), own = `${SUBTITLES}:${key}`;
     const had = (await this.readJson<ExternalTextTrack[]>(own)) ?? [];
     if (had.some((t) => t.content === track.content)) return;
@@ -851,7 +916,7 @@ export class Player {
     return Array.isArray(saved) ? saved.filter((t) => !item.textTracks?.some((x) => x.content === t.content)) : [];
   }
 
-  private forgetPosition(item: MediaItem) { void this.store('remove', this.positionKey(item)); }
+  private forgetPosition(item: MediaItem) { if (!this._config.incognito) void this.store('remove', this.positionKey(item)); }
   private async recallPosition(item: MediaItem): Promise<number> {
     if (!this._config.remember.position) return 0;
     const saved = Number((await this.readJson<number[]>(this.positionKey(item)))?.[0]);
@@ -861,7 +926,7 @@ export class Player {
   private savePrefs(patch: Prefs) {
     if (!this._config.remember.preferences) return;
     this.prefs = { ...this.prefs, ...patch };
-    void this.store('set', PREFS, JSON.stringify(this.prefs));
+    if (!this._config.incognito) void this.store('set', PREFS, JSON.stringify(this.prefs));
   }
   private async restorePrefs() {
     if (!this._config.remember.preferences || !this._config.storage) return;

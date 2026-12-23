@@ -1,4 +1,4 @@
-import type { ErrorCode, FileAdapter, PlayerState, StorageAdapter, SubtitleErrorCode, SubtitleProvider } from './types';
+import type { ErrorCode, FileAdapter, Fit, PlayerState, StorageAdapter, SubtitleErrorCode, SubtitleProvider } from './types';
 import type { PlayerPlugin } from './player';
 
 export interface Theme {
@@ -40,7 +40,14 @@ export interface ControlFlags {
   /** Brightness on the left and volume on the right, shown with the controls. */
   sideSliders: boolean;
   brightness: boolean;
+  /** A button with the sleep timer, which also shows how long is left. */
   sleep: boolean;
+  /** A camera button that saves the present picture. */
+  snapshot: boolean;
+  /** A picture of the moment under the finger while the timeline is dragged. */
+  preview: boolean;
+  /** Sending the video to a TV. */
+  cast: boolean;
   /** A button that opens the list of episodes, or of whatever plays next. */
   episodes: boolean;
 }
@@ -50,7 +57,7 @@ export interface Labels {
   mute: string; unmute: string; volume: string; seek: string;
   subtitles: string; off: string; settings: string; quality: string; auto: string;
   speed: string; normal: string; audio: string; pip: string; airplay: string;
-  fullscreen: string; exitFullscreen: string; fill: string; fitScreen: string;
+  fullscreen: string; exitFullscreen: string; fit: string; fits: Record<Fit, string>;
   lock: string; unlock: string; next: string; previous: string;
   skipIntro: string; skipRecap: string; skipCredits: string; nextEpisode: string;
   batterySaver: string; subtitleDelay: string; subtitleSize: string;
@@ -60,7 +67,11 @@ export interface Labels {
   subtitlesAdded: string; subtitlesSaved: string; notSaved: string; fileUnreadable: string; audioFailed: string; save: string; saveKey: string;
   markers: string; autoSkip: string; introStart: string; introEnd: string; outroStart: string; clearMarkers: string; skipped: string; markersHint: string;
   sleep: string; minutes: string; endOfVideo: string; sleeping: string; reconnecting: string;
+  snapshot: string; snapshotSaved: string; snapshotFailed: string;
   episodes: string; upNext: string; nowPlaying: string; ambient: string;
+  sleepLeft: string; moreTime: string; audioOnly: string; subtitleStyle: string; privateVideo: string;
+  rotation: string; rotations: Record<PlayerConfig['rotation'], string>; rotate: string;
+  cast: string; casting: string; castingHere: string; connecting: string; searchingDevices: string; stopCasting: string; mirror: string; castFailed: string; castHint: string;
   subtitleErrors: Record<SubtitleErrorCode, string>;
   errors: Record<ErrorCode, string>;
 }
@@ -90,8 +101,15 @@ export interface PlayerConfig {
     /** What was watched and where it stopped, for lists like "Continue watching". */
     history: boolean;
   };
-  /** Keep playing with the app in the background (native only). */
-  background: boolean;
+  /** Keep playing when the viewer leaves the app, with buttons in the notifications and on the lock screen (native only). `pip` shrinks to a small window instead. */
+  background: boolean | 'pip';
+  /** Nothing about what is watched is written down: no history, no positions, no subtitles, no choices. */
+  incognito: boolean;
+  /**
+   * How a player that fills the screen turns (native only). `auto` follows how the phone is held, also when the
+   * phone's own rotation is off. `system` leaves it to the phone.
+   */
+  rotation: 'auto' | 'system' | 'landscape' | 'portrait';
   controls: ControlFlags;
   /** Milliseconds without input before the controls hide. */
   hideDelay: number;
@@ -104,7 +122,14 @@ export interface PlayerConfig {
   layout: { seekButtons: 'bottom' | 'center' };
   keyboard: boolean;
   theme: Theme;
-  subtitles: { color: string; background: string; scale: number };
+  subtitles: {
+    color: string; background: string; scale: number;
+    font: 'standard' | 'serif' | 'mono' | 'condensed'; bold: boolean;
+    /** What keeps letters readable without a background. */
+    edge: 'none' | 'shadow' | 'outline';
+    /** How far above the lower edge, as a part of the height. */
+    position: number;
+  };
   labels: Labels;
   power: {
     /** `auto` follows the device's battery or low-power mode. */
@@ -134,7 +159,8 @@ export const defaultLabels: Labels = {
   mute: 'Mute', unmute: 'Unmute', volume: 'Volume', seek: 'Seek',
   subtitles: 'Subtitles', off: 'Off', settings: 'Settings', quality: 'Quality', auto: 'Auto',
   speed: 'Speed', normal: 'Normal', audio: 'Audio', pip: 'Picture in picture', airplay: 'AirPlay',
-  fullscreen: 'Full screen', exitFullscreen: 'Exit full screen', fill: 'Fill screen', fitScreen: 'Fit to screen',
+  fullscreen: 'Full screen', exitFullscreen: 'Exit full screen', 
+  fit: 'Picture size', fits: { contain: 'Best fit', cover: 'Crop to fill', fill: 'Stretch', original: 'Original size', '16:9': '16:9', '4:3': '4:3', '21:9': '21:9' },
   lock: 'Lock controls', unlock: 'Unlock controls', next: 'Next', previous: 'Previous',
   skipIntro: 'Skip intro', skipRecap: 'Skip recap', skipCredits: 'Skip outro', nextEpisode: 'Next episode',
   batterySaver: 'Battery saver', subtitleDelay: 'Delay', subtitleSize: 'Size',
@@ -149,6 +175,11 @@ export const defaultLabels: Labels = {
   markersHint: 'Move to the right moment, then mark it. Marks are kept for every video in the same folder or series.',
   sleep: 'Sleep timer', minutes: '{n} minutes', endOfVideo: 'End of this video', sleeping: 'Paused by the sleep timer', reconnecting: 'Connection lost. Reconnecting…',
   episodes: 'Episodes', upNext: 'Up next', nowPlaying: 'Now playing', ambient: 'Ambient light',
+  snapshot: 'Save this picture', snapshotSaved: 'Picture saved', snapshotFailed: 'This picture could not be saved',
+  sleepLeft: '{n} min left', moreTime: '10 minutes more', audioOnly: 'Sound only', subtitleStyle: 'Style', privateVideo: 'Private video',
+  rotation: 'Rotation', rotations: { auto: 'Automatic', system: 'As the phone is set', landscape: 'Landscape', portrait: 'Portrait' }, rotate: 'Turn the picture',
+  cast: 'Cast to a TV', casting: 'Playing on {n}', castingHere: 'Playing on another screen', connecting: 'Connecting to {n}…', searchingDevices: 'Looking for devices on this Wi-Fi…', stopCasting: 'Stop casting',
+  mirror: 'Mirror the whole screen', castFailed: 'The device could not play this video', castHint: 'The TV has to be on the same Wi-Fi as this phone.',
   subtitleErrors: {
     key: 'The service did not accept the key. Check it and save it again.',
     limit: 'The download limit for today has been reached.',
@@ -169,11 +200,11 @@ export const defaultConfig: PlayerConfig = {
   seekStep: 10, fit: 'contain', autoNext: true, ambient: true, autoSkip: false, reconnect: 4,
   preferredAudioLanguage: null, preferredTextLanguage: null,
   remember: { position: true, preferences: true, history: true },
-  background: false,
+  background: false, incognito: false, rotation: 'auto',
   controls: {
     title: true, seekButtons: true, volume: true, time: true, subtitles: true, settings: true, speed: true,
     quality: true, audio: true, pip: true, airplay: true, fullscreen: true, fit: true, lock: true,
-    playlist: true, skipMarkers: true, editMarkers: true, sideSliders: true, brightness: true, sleep: true, episodes: true,
+    playlist: true, skipMarkers: true, editMarkers: true, sideSliders: true, brightness: true, sleep: true, preview: true, snapshot: true, episodes: true, cast: true,
   },
   hideDelay: 3000,
   gestures: { doubleTapSeek: true, longPressRate: 2, brightness: true, volume: true },
@@ -183,7 +214,7 @@ export const defaultConfig: PlayerConfig = {
     accent: '#ffb23e', onAccent: '#1d1203', foreground: '#ffffff', surface: '#17181c', backdrop: '#000000',
     radius: 12, scale: 1, fontFamily: null,
   },
-  subtitles: { color: '#ffffff', background: 'rgba(0,0,0,0.62)', scale: 1 },
+  subtitles: { color: '#ffffff', background: 'rgba(0,0,0,0.62)', scale: 1, font: 'standard', bold: false, edge: 'none', position: 0.05 },
   labels: defaultLabels,
   power: { saver: 'auto', maxHeight: null, saverMaxHeight: 720, capToPlayerSize: true, bufferSeconds: 30 },
   storage: null,

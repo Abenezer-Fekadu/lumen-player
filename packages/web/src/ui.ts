@@ -1,5 +1,5 @@
 import {
-  clamp, fill, formatTime, icons, markerAction, menuParent, menuRows, menuState, menuTitle, offersAudio, offersEpisodes, offersSubtitles, parseThumbnails, shallowEqual,
+  clamp, detectType, fill, fitBadge, fitIcon, formatTime, icons, markerAction, menuParent, menuRows, menuState, menuTitle, offersAudio, offersCast, offersEpisodes, offersSubtitles, parseThumbnails, shallowEqual,
   type IconName, type MenuPage, type Player, type Thumbnail,
 } from '@lumen-player/core';
 
@@ -50,6 +50,9 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
       '--lp-accent': t.accent, '--lp-on-accent': t.onAccent, '--lp-fg': t.foreground, '--lp-surface': t.surface, '--lp-backdrop': t.backdrop,
       '--lp-radius': `${t.radius}px`, '--lp-scale': String(t.scale), '--lp-font': t.fontFamily ?? 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
       '--lp-cue-color': config.subtitles.color, '--lp-cue-bg': config.subtitles.background,
+      '--lp-cue-font': { standard: 'inherit', serif: 'Georgia, "Times New Roman", serif', mono: 'ui-monospace, Menlo, Consolas, monospace', condensed: '"Arial Narrow", "Roboto Condensed", sans-serif-condensed, sans-serif' }[config.subtitles.font],
+      '--lp-cue-weight': config.subtitles.bold ? '700' : '500', '--lp-cue-up': `${config.subtitles.position * 100}cqh`,
+      '--lp-cue-edge': config.subtitles.edge === 'shadow' ? '.05em .07em .16em rgba(0,0,0,.95)' : config.subtitles.edge === 'outline' ? '-.06em -.06em 0 #000,.06em -.06em 0 #000,-.06em .06em 0 #000,.06em .06em 0 #000,0 .08em 0 #000,0 -.08em 0 #000,.08em 0 0 #000,-.08em 0 0 #000' : 'none',
     };
     for (const [k, v] of Object.entries(vars)) host.style.setProperty(k, v);
 
@@ -83,7 +86,12 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
     const audio = button('btn', l.audio, icon('audio'), () => toggleMenu('audio', audio));
     const episodes = button('btn', l.episodes, icon('list'), () => toggleMenu('episodes', episodes));
     const settings = button('btn', l.settings, icon('settings'), () => toggleMenu('root', settings));
-    const fit = button('btn fit', l.fill, icon('fit'), () => player.setFit(player.getState().fit === 'cover' ? 'contain' : 'cover'));
+    const fit = button('btn fit', l.fit, icon('fitContain'), () => player.cycleFit());
+    const camera = button('btn', l.snapshot, icon('camera'), () => void player.snapshot());
+    const cast = button('btn', l.cast, icon('cast'), () => { const by = player.engine.cast; if (by?.connect) toggleMenu('cast', cast); else void by?.prompt?.(); });
+    const left = h('span', { class: 'left' });
+    const sleep = button('btn sleep', l.sleep, icon('moon'), () => toggleMenu('sleep', sleep));
+    sleep.append(left);
     const pip = button('btn pip', l.pip, icon('pip'), () => void Promise.resolve(player.setPip(!player.getState().pip)).catch(() => {}));
     const airplay = button('btn', l.airplay, icon('airplay'), () => (video as AppleVideo).webkitShowPlaybackTargetPicker?.());
     const full = button('btn', l.fullscreen, icon('fullscreen'), () => toggleFullscreen());
@@ -102,6 +110,28 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
     const seek = h('div', { class: 'seek', role: 'slider', tabindex: 0, 'aria-label': l.seek, 'aria-valuemin': 0 },
       h('div', { class: 'track' }, buffered, played), ticks, knob, tip);
     let thumbs: Thumbnail[] = [];
+    // Without a sheet of thumbnails, a second, silent copy of the file looks up the moment under the pointer.
+    let peek: HTMLVideoElement | null = null, peekWant = 0, peekTimer: ReturnType<typeof setTimeout> | undefined;
+    const closePeek = () => { clearTimeout(peekTimer); peek?.removeAttribute('src'); peek?.load(); peek?.remove(); peek = null; };
+    const lookAt = (at: number) => {
+      const { item, powerSave, videoWidth: vw, videoHeight: vh } = player.getState();
+      if (!c.preview || !item || (item.type ?? detectType(item.src)) !== 'file' || thumbs.length || item.thumbnails || powerSave || !(vw > 0 && vh > 0)) return false;
+      clearTimeout(peekTimer);
+      peekTimer = setTimeout(closePeek, 15_000);
+      peekWant = at;
+      if (!peek) {
+        const v = peek = h('video', { class: 'peek', muted: true, playsinline: true, preload: 'auto', src: item.src, 'aria-hidden': 'true' });
+        v.muted = true;
+        const go = () => { if (!v.seeking && Math.abs(v.currentTime - peekWant) > 0.4) v.currentTime = peekWant; };
+        v.addEventListener('loadedmetadata', go);
+        v.addEventListener('seeked', () => { v.classList.add('seen'); go(); });
+        v.addEventListener('error', () => { v.hidden = true; });
+      } else if (peek.readyState > 0 && !peek.seeking && Math.abs(peek.currentTime - at) > 0.4) peek.currentTime = at;
+      if (!peek.parentNode) thumb.replaceChildren(peek);
+      const tall = Math.min(176 * vh / vw, 150, root.clientHeight * 0.45);
+      thumb.style.cssText = `width:${tall * vw / vh}px;height:${tall}px`;
+      return !peek.hidden;
+    };
     let dragTo: number | null = null;
 
     const paint = (at: number, duration: number) => {
@@ -124,7 +154,7 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
       const chapter = item?.chapters?.filter((ch) => ch.start <= at).pop();
       tipText.textContent = (chapter ? `${chapter.title} · ` : '') + formatTime(at, duration >= 3600);
       const cell = thumbs.find((x) => at >= x.start && at < x.end);
-      thumb.hidden = !cell;
+      thumb.hidden = !cell && !lookAt(at);
       if (cell) {
         thumb.style.cssText = `width:${cell.w}px;height:${cell.h}px;background-position:-${cell.x}px -${cell.y}px`;
         thumb.style.backgroundImage = `url(${JSON.stringify(cell.url)})`;
@@ -217,11 +247,11 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
 
     const surface = h('div', { class: 'surface', style: 'position:absolute;inset:0' });
     const chrome = h('div', { class: 'chrome' },
-      h('div', { class: 'top' }, h('div', { class: 'titles' }, c.title && title, c.title && sub), episodes, customTop),
+      h('div', { class: 'top' }, h('div', { class: 'titles' }, c.title && title, c.title && sub), config.incognito && h('span', { class: 'private', role: 'img', 'aria-label': 'Incognito' }, icon('incognito')), cast, c.sleep && sleep, c.snapshot && !!player.engine.snapshot && camera, episodes, c.airplay && airplay, c.pip && player.engine.features.pip && pip, c.settings && settings, customTop),
       h('div', { class: 'bar' }, seek,
         h('div', { class: 'row' }, c.playlist && prev, play, c.playlist && next, c.seekButtons && stepButton('btn', -1), c.seekButtons && stepButton('btn', 1),
           c.volume && player.engine.features.volume && vol, c.time && time, h('div', { class: 'spacer' }),
-          customBottom, c.subtitles && subtitles, c.audio && audio, c.settings && settings, c.fit && fit, c.pip && player.engine.features.pip && pip, c.airplay && airplay, c.fullscreen && full)));
+          customBottom, c.subtitles && subtitles, c.audio && audio, c.fit && fit, c.fullscreen && full)));
     const center = h('div', { class: 'center' }, c.seekButtons && stepButton('', -1), big, c.seekButtons && stepButton('', 1));
     const rails = h('div', { class: 'rails' }, canDim && (c.sideSliders || config.gestures.brightness) && dimRail.el, canVolume && (c.sideSliders || config.gestures.volume) && volRail.el);
     root.classList.toggle('low', low);
@@ -269,13 +299,14 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
           case 'choice':
             return h('button', { class: r.picture !== undefined ? 'item episode' : r.detail && r.label.length > 24 ? 'item tall' : 'item', type: 'button', role: 'menuitemradio', 'aria-checked': String(r.selected), 'data-id': id, onclick: () => { r.select(); if (r.closes) closeMenu(); else if (r.page) openMenu(r.page); } },
               r.picture !== undefined && h('span', { class: 'pic' }, icon('file'), !!r.picture && h('img', { src: r.picture, alt: '', loading: 'lazy' })),
+              r.icon && h('span', { class: 'mark' }, icon(r.icon), !!r.badge && h('span', { class: 'shape' }, r.badge)),
               h('span', { class: 'grow' }, r.label, (r.picture !== undefined || r.label.length > 24) && !!r.detail && h('small', {}, r.detail)), r.picture === undefined && r.label.length <= 24 && r.detail && h('small', {}, r.detail),
               h('span', { class: 'tick2' }, r.busy ? h('span', { class: 'busy2' }) : r.selected && icon(r.picture === undefined ? 'check' : 'play')));
           case 'toggle':
             return h('button', { class: 'item', type: 'button', role: 'switch', 'aria-checked': String(r.on), 'data-id': id, onclick: () => r.toggle() },
               h('span', { class: 'grow' }, r.label), h('span', { class: 'switch' }));
           case 'action':
-            return h('button', { class: 'item', type: 'button', 'data-id': id, onclick: () => r.run() },
+            return h('button', { class: 'item', type: 'button', 'data-id': id, onclick: () => { r.run(); if (r.closes) closeMenu(); } },
               h('span', { class: 'grow' }, r.label), r.value && h('span', { class: 'val' }, r.value));
           case 'note':
             return h('p', { class: 'note', role: 'status' }, r.text);
@@ -466,9 +497,32 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
     root.classList.toggle('touch', matchMedia('(hover: none)').matches);
     select((s) => s.controlsVisible, (v) => root.classList.toggle('idle', !v));
     select((s) => s.fit, (f) => {
+      setButton(fit, fitIcon(f), `${l.fit}: ${l.fits[f]}`);
+      const badge = fitBadge(f);
+      if (badge) fit.append(h('span', { class: 'shape' }, badge));
+      fit.setAttribute('aria-pressed', String(f !== 'contain'));
+    });
+    select((s) => [s.fit, s.videoWidth, s.videoHeight], () => {
+      const { fit: f, videoWidth: vw, videoHeight: vh } = player.getState(), shape = f.includes(':'), own = f === 'original' && vw > 0;
       root.classList.toggle('cover', f === 'cover');
-      setButton(fit, 'fit', f === 'cover' ? l.fitScreen : l.fill);
-      fit.setAttribute('aria-pressed', String(f === 'cover'));
+      root.classList.toggle('stretch', f === 'fill');
+      root.classList.toggle('shaped', shape);
+      root.classList.toggle('own', own);
+      if (shape) root.style.setProperty('--shape', String(Number(f.split(':')[0]) / Number(f.split(':')[1])));
+      if (own) { root.style.setProperty('--own-w', `${vw / devicePixelRatio}px`); root.style.setProperty('--own-h', `${vh / devicePixelRatio}px`); }
+    });
+    select((s) => s.cast, (now) => {
+      cast.hidden = !offersCast(player);
+      const text = now.status === 'on' ? l.castingHere : l.cast;
+      cast.setAttribute('aria-label', text); cast.title = text;
+      cast.setAttribute('aria-pressed', String(now.status !== 'off'));
+    });
+    select((s) => (s.controlsVisible ? [s.sleep, player.sleepLeft] : null), (now) => {
+      if (!now) return;
+      const n = player.sleepLeft, text = n === null ? l.sleep : `${l.sleep}, ${fill(l.sleepLeft, n)}`;
+      left.textContent = n === null ? '' : `${n}m`;
+      sleep.setAttribute('aria-label', text); sleep.title = text;
+      sleep.setAttribute('aria-pressed', String(player.getState().sleep !== null));
     });
     select((s) => [s.wantsPlay, s.ended, s.started], ([on, ended, started]) => {
       const [name, label]: [IconName, string] = ended ? ['replay', l.replay] : on ? ['pause', l.pause] : ['play', l.play];
@@ -496,6 +550,7 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
       sub.textContent = item?.subtitle ?? '';
       if (item?.poster) poster.src = item.poster;
       ticks.replaceChildren();
+      closePeek();
       thumbs = [];
       const src = item?.thumbnails;
       if (src) fetch(src).then((r) => (r.ok ? r.text() : '')).then((text) => {

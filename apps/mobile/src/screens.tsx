@@ -1,16 +1,16 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Alert, AppState, BackHandler, FlatList, Platform, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, AppState, BackHandler, FlatList, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { formatTime, historyLabel, type HistoryEntry, type MediaItem } from '@lumen-player/react-native';
 import { access, library, open, openSettings, pickFolder, type Access } from './device';
-import { FileList, VideoRow, type Play, type Seen } from './FileList';
+import { FileList, VideoRow, type Actions, type Play, type Seen } from './FileList';
 import { fromHistory, fromLink } from './files';
 import type { Entry, Listing, Place } from './model';
 import type { Playlists } from './playlists';
 import { samples } from './samples';
 import { useLook } from './theme';
 import { useShown, useTools } from './tools';
-import { Ask, Bar, c, Chip, Fab, Heading, Option, Primary, Row, Sheet, TextButton, ui, useStable } from './ui';
+import { Ask, Bar, c, Chip, confirm, Fab, Heading, Option, Primary, Row, Sheet, TextButton, Tile, Toggle, ui, useStable } from './ui';
 
 // ---- what is on the phone, shared by the two file screens ----
 export interface Phone { access: Access | null; videos: Entry[]; albums: Place[]; load: (ask?: boolean) => Promise<void>; problem: boolean }
@@ -80,10 +80,6 @@ export function useBack(on: boolean, level: Level, run: () => void) {
     return () => { backs.delete(me); listen(); };
   }, [on, level]);
 }
-export const confirm = (title: string, message: string, action: string, run: () => void) => {
-  if (Platform.OS === 'web') run();
-  else Alert.alert(title, message, [{ text: 'Cancel', style: 'cancel' }, { text: action, style: 'destructive', onPress: run }]);
-};
 
 const Allow = ({ phone }: { phone: Phone }) => (
   <View style={[ui.list, { gap: 16, paddingVertical: 12 }]}>
@@ -94,7 +90,7 @@ const Allow = ({ phone }: { phone: Phone }) => (
 const Busy = () => <ActivityIndicator color={c.accent} style={{ margin: 40 }} />;
 const FAILED = 'The videos on this phone could not be listed. Pull down to try again.';
 
-interface FileScreen { phone: Phone; seen: Seen; play: Play; forget: (key: string) => void; addTo: (entry: Entry) => void }
+interface FileScreen { phone: Phone; seen: Seen; play: Play; forget: (key: string) => void; addTo: (entry: Entry) => void; more: Actions }
 
 export function Videos({ phone, ...rest }: FileScreen) {
   const tools = useTools();
@@ -109,7 +105,7 @@ export function Videos({ phone, ...rest }: FileScreen) {
 }
 
 const FOLDERS = 'lumen:folders';
-export function Folders({ phone, onFiles, ...rest }: FileScreen & { onFiles: () => void }) {
+export function Folders({ phone, onFiles, gone, ...rest }: FileScreen & { onFiles: () => void; /** Grows when a file was deleted. */ gone: number }) {
   const [path, setPath] = useState<Place[]>([]), [added, setAdded] = useState<Place[]>([]);
   const [listing, setListing] = useState<Listing | null>(null), [problem, setProblem] = useState('');
   const turn = useRef(0), here = path.at(-1);
@@ -132,6 +128,8 @@ export function Folders({ phone, onFiles, ...rest }: FileScreen & { onFiles: () 
     setPath(next); setProblem(''); setListing(null);
     if (place) void read(place);
   };
+
+  useEffect(() => { if (gone && here) void read(here); }, [gone]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = (list: Place[]) => { setAdded(list); void AsyncStorage.setItem(FOLDERS, JSON.stringify(list)).catch(() => {}); };
   const add = async () => {
@@ -206,7 +204,7 @@ export function PlaylistsScreen({ phone, lists, ...rest }: FileScreen & { lists:
       {ask === 'menu' && (
         <Sheet title={here.name} onClose={close}>
           <Option icon="edit" label="Rename" onPress={() => setAsk('rename')} />
-          <Option icon="close" danger label="Delete playlist" onPress={() => { close(); confirm(`Delete “${here.name}”?`, 'The videos themselves stay on your phone.', 'Delete', () => { setAt(null); lists.remove(here.id); }); }} />
+          <Option icon="trash" danger label="Delete playlist" onPress={() => { close(); confirm(`Delete “${here.name}”?`, 'The videos themselves stay on your phone.', 'Delete', () => { setAt(null); lists.remove(here.id); }); }} />
         </Sheet>
       )}
       {ask === 'rename' && <Sheet title="Rename playlist" onClose={close}><Ask label="Name" button="Save" value={here.name} onSubmit={(name) => { lists.rename(here.id, name); close(); }} /></Sheet>}
@@ -303,12 +301,22 @@ function Past({ entry, again, forget, addTo, onClose }: { entry: HistoryEntry; a
   );
 }
 
-export function History({ history, again, forget, addTo }: { history: HistoryEntry[]; again: (e: HistoryEntry) => void; forget: (key?: string) => void; addTo: (entry: Entry) => void }) {
+export function History({ history, again, forget, addTo, incognito, onIncognito }: { incognito: boolean; onIncognito: (on: boolean) => void; history: HistoryEntry[]; again: (e: HistoryEntry) => void; forget: (key?: string) => void; addTo: (entry: Entry) => void }) {
   const [about, setAbout] = useState<HistoryEntry | null>(null), tools = useTools();
   return (
     <>
       <Bar title="History" search={history.length ? tools.search : undefined}>{history.length > 0 && <TextButton label="Clear" onPress={() => confirm('Clear watch history?', 'This also forgets where every video stopped.', 'Clear', () => forget())} />}</Bar>
       <FlatList data={history.filter((e) => tools.match(e.title ?? ''))} keyExtractor={(e) => e.key} contentContainerStyle={ui.list} keyboardShouldPersistTaps="handled"
+        ListHeaderComponent={(
+          <Pressable accessibilityRole="switch" accessibilityLabel="Incognito mode" accessibilityState={{ checked: incognito }} onPress={() => onIncognito(!incognito)} style={ui.notice}>
+            <Tile icon="incognito" size={42} color={incognito ? c.accent : c.dim} />
+            <View style={{ flex: 1, gap: 1 }}>
+              <Text style={{ color: c.ink, fontSize: 16, fontWeight: '600' }}>Incognito mode</Text>
+              <Text style={ui.detail}>{incognito ? 'On. What you watch now is not remembered.' : 'Watch without leaving a trace here'}</Text>
+            </View>
+            <View pointerEvents="none"><Toggle label="" on={incognito} onChange={() => {}} /></View>
+          </Pressable>
+        )}
         ListEmptyComponent={<Text style={ui.text}>{history.length ? 'Nothing here matches.' : 'Videos you watch show up here, with the place where you stopped.'}</Text>}
         renderItem={({ item: e }) => (
           <Row icon={/^https?:/.test(e.ref ?? '') ? 'globe' : 'file'} thumb={fromHistory(e)?.thumb ?? ''} title={e.title ?? 'Video'} detail={historyLabel(e)} entry={e} onPress={() => again(e)} action={{ icon: 'more', label: `Options for ${e.title ?? 'this video'}`, run: () => setAbout(e) }} />

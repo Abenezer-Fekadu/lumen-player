@@ -1,0 +1,24 @@
+import { ScrollView, Text, View } from 'react-native';
+import { c, Glyph, Primary, Sheet, Tile, ui } from './ui';
+import { version, type Updates } from './updates';
+
+const size = (bytes: number) => `${Math.round(bytes / 1e6)} MB`;
+
+/** What is new, the progress of the download, and what went wrong. */
+export function UpdateSheet({ up, onClose }: { up: Updates; onClose: () => void }) {
+  const { release, stage } = up;
+  const text = { idle: '', checking: 'Looking for a new version…', latest: 'You have the newest version.', found: '', loading: 'Downloading…', ready: 'Android takes it from here. The app closes for a moment.', failed: up.problem }[stage];
+  const button = stage === 'checking' || stage === 'loading' ? null : release ? { found: `Update now, ${size(release.size)}`, ready: 'Install', failed: 'Try again' }[stage as 'found'] : 'Check now';
+  return (
+    <Sheet title={release ? `Version ${release.version} is here` : 'Updates'} onClose={onClose} lead={<Tile icon="up" color={c.accent} size={46} />}>
+      <View style={{ paddingHorizontal: 16, paddingBottom: 14, gap: 14 }}>
+        <Text style={ui.text}>{`You have version ${version}.`}</Text>
+        {!!release?.notes && <ScrollView style={{ maxHeight: 220 }}><Text style={[ui.text, { color: c.ink }]}>{release.notes}</Text></ScrollView>}
+        {!!text && <Text accessibilityLiveRegion="polite" style={[ui.text, stage === 'failed' && { color: c.bad }]}>{text}</Text>}
+        {stage === 'loading' && <View accessible accessibilityRole="progressbar" accessibilityLabel="Download" accessibilityValue={{ min: 0, max: 100, now: Math.round(up.part * 100) }} style={{ height: 8, borderRadius: 4, backgroundColor: c.line, overflow: 'hidden' }}><View style={{ height: 8, borderRadius: 4, backgroundColor: c.accent, width: `${up.part * 100}%` }} /></View>}
+        {stage === 'latest' && <Glyph name="check" size={28} color={c.accent} />}
+        {button && <Primary label={button} onPress={release ? up.get : up.check} />}
+      </View>
+    </Sheet>
+  );
+}

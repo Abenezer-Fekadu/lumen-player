@@ -81,3 +81,4 @@ pre { margin: 6px 0 0; padding: 12px; background: var(--panel); border-radius: 1
   #panel { width: 100%; height: 52dvh; border-left: 0; border-top: 1px solid var(--line) }
 }
 @media (max-width: 440px) { #open { flex-direction: column } }
+#custom .part { display: contents } #custom h3 { margin: 16px 0 6px; font-size: .8rem; font-weight: 600; color: var(--accent) }

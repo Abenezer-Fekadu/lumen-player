@@ -250,6 +250,11 @@ class _WatchPageState extends State<WatchPage> {
     pickAudio: () async => [
       for (final f in (await openFiles()).where(isAudio)) audioFile(f),
     ],
+    saveSnapshot: (name, png) async {
+      final folder = await getTemporaryDirectory();
+      final file = await File('${folder.path}/$name').writeAsBytes(png);
+      await SharePlus.instance.share(ShareParams(files: [XFile(file.path)]));
+    },
     saveSubtitles: (name, text) async {
       final folder = await getTemporaryDirectory(),
           safe = name.replaceAll(RegExp(r'[/\\:*?"<>|]'), ' ');

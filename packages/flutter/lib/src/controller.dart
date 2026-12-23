@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:ui' show ImageByteFormat;
 
 import 'package:battery_plus/battery_plus.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/painting.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show GlobalKey;
 import 'package:screen_brightness/screen_brightness.dart';
 import 'package:video_player/video_player.dart';
 
@@ -40,6 +42,7 @@ class LumenController extends ChangeNotifier {
     this.pickSubtitles,
     this.pickAudio,
     this.saveSubtitles,
+    this.saveSnapshot,
   }) : _config = config,
        _fit = config.fit,
        _muted = config.muted {
@@ -65,6 +68,12 @@ class LumenController extends ChangeNotifier {
   final Future<List<TextTrack>> Function()? pickSubtitles;
   final Future<List<AudioFile>> Function()? pickAudio;
   final Future<void> Function(String name, String text)? saveSubtitles;
+
+  /// Gets the picture on the screen as a PNG file when the viewer presses the camera button.
+  final Future<void> Function(String name, Uint8List png)? saveSnapshot;
+
+  /// Marks the picture in the player, so that it can be read back.
+  final GlobalKey pictureKey = GlobalKey();
 
   /// Moves only while the controls are visible.
   final ValueNotifier<Duration> position = ValueNotifier(Duration.zero);
@@ -123,8 +132,8 @@ class LumenController extends ChangeNotifier {
   bool get muted => _muted;
   double _rate = 1;
   double get rate => _rate;
-  BoxFit _fit;
-  BoxFit get fit => _fit;
+  LumenFit _fit;
+  LumenFit get fit => _fit;
   bool _locked = false;
   bool get locked => _locked;
 
@@ -281,6 +290,21 @@ class LumenController extends ChangeNotifier {
       if (_wantsPlay) await play();
     } catch (e) {
       if (token == _token) _fail(e);
+    }
+  }
+
+  /// A second, silent player of the same file, to look up moments in. Null for streams in pieces, such as HLS.
+  Future<VideoPlayerController?> openPreview() async {
+    final item = _item;
+    if (item == null || item.resolvedType != SourceType.file || powerSave) return null;
+    final v = _open(item, mix: true);
+    try {
+      await v.initialize();
+      await v.setVolume(0);
+      return v;
+    } catch (_) {
+      unawaited(v.dispose());
+      return null;
     }
   }
 
@@ -582,6 +606,7 @@ class LumenController extends ChangeNotifier {
     _markers = findMarkers(item, duration, marks);
     double? s(Duration? d) => d == null ? null : d.inMilliseconds / 1000;
     final json = jsonEncode({'introStart': ?s(marks.introStart), 'introEnd': ?s(marks.introEnd), 'outro': ?s(marks.outro)});
+    if (_config.incognito) return;
     unawaited(_store((x) => marks.isEmpty ? x.remove(_marksKey(item)) : x.set(_marksKey(item), json)));
     // Do not jump away from the moment that was just marked.
     _skipped = _markers.where((m) => _now >= m.start && _now <= m.end).firstOrNull;
@@ -694,7 +719,7 @@ class LumenController extends ChangeNotifier {
           if (e['item'] != _id(item) || e['label'] != track.label) e,
       ];
       all.insert(0, {'item': _id(item), 'label': track.label, 'language': track.language, 'content': track.content});
-      await _store((s) => s.set('lumen:subs', jsonEncode(all.take(20).toList())));
+      if (!_config.incognito) await _store((s) => s.set('lumen:subs', jsonEncode(all.take(20).toList())));
     } catch (e) {
       problem = e is SubtitleException ? e.problem : SubtitleProblem.network;
     }
@@ -716,6 +741,25 @@ class LumenController extends ChangeNotifier {
       if (e['item'] == _id(item))
         TextTrack(label: '${e['label']}', language: e['language'] as String?, content: '${e['content']}', isDefault: true),
   ];
+
+  /// Hands the picture on the screen to [saveSnapshot], in the video's own size.
+  Future<bool> snapshot() async {
+    final v = _video, item = _item, box = pictureKey.currentContext?.findRenderObject();
+    if (saveSnapshot == null || v == null || item == null || box is! RenderRepaintBoundary) return false;
+    var saved = true;
+    try {
+      final picture = await box.toImage(pixelRatio: v.value.size.width / box.size.width);
+      final png = await picture.toByteData(format: ImageByteFormat.png);
+      picture.dispose();
+      final name = (item.title ?? 'Video').replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]+'), ' ').trim();
+      await saveSnapshot!('$name ${formatTime(position.value).replaceAll(':', '.')}.png', png!.buffer.asUint8List());
+    } catch (e) {
+      debugPrint('lumen_player: no picture: $e');
+      saved = false;
+    }
+    if (!_disposed) notice.value = _config.label(saved ? 'snapshotSaved' : 'snapshotFailed');
+    return saved;
+  }
 
   /// Hands the shown subtitles to [saveSubtitles].
   Future<void> exportSubtitle() async {
@@ -761,7 +805,7 @@ class LumenController extends ChangeNotifier {
 
   void _note(MediaItem item, Duration at, Duration total, {bool finished = false}) {
     // Opening something by mistake is not watching it.
-    if (!_config.rememberHistory || storage == null || (!finished && at.inSeconds < 5)) return;
+    if (!_config.rememberHistory || _config.incognito || storage == null || (!finished && at.inSeconds < 5)) return;
     final e = HistoryEntry(
       key: _id(item),
       time: at,
@@ -776,9 +820,15 @@ class LumenController extends ChangeNotifier {
     unawaited(_change((list) => [e, ...list.where((x) => x.key != e.key)]));
   }
 
-  void setFit(BoxFit fit) {
+  void setFit(LumenFit fit) {
     _fit = fit;
     notifyListeners();
+  }
+
+  /// The next picture size, and says which.
+  void cycleFit() {
+    setFit(_fit.next);
+    notice.value = _config.label('fit.${_fit.id}');
   }
 
   void setLocked(bool locked) {
@@ -951,7 +1001,7 @@ class LumenController extends ChangeNotifier {
   void _onEnded() {
     final item = _item!;
     _endHandled = true;
-    unawaited(_store((s) => s.remove(_key(item))));
+    if (!_config.incognito) unawaited(_store((s) => s.remove(_key(item))));
     _note(item, duration, duration, finished: true);
     _syncSound();
     onEnded?.call(item);
@@ -1052,7 +1102,7 @@ class LumenController extends ChangeNotifier {
     _lastSaved = v.position;
     onProgress?.call(item, v.position, v.duration);
     if (v.position.inSeconds >= 5) _note(item, v.position, v.duration, finished: v.position >= v.duration * 0.95);
-    if (!_config.rememberPosition) return;
+    if (!_config.rememberPosition || _config.incognito) return;
     final worth = v.position.inSeconds >= 10 && v.position < v.duration * 0.95;
     unawaited(_store((s) => worth ? s.set(_key(item), '${v.position.inSeconds}') : s.remove(_key(item))));
   }
