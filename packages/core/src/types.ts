@@ -142,6 +142,8 @@ export interface MediaEngine {
   pause(): void;
   seek(time: number): void;
   setVolume(volume: number, muted: boolean): void;
+  /** When present, the volume slider moves the device's own media volume (0 to 1) instead of the player's. */
+  readonly deviceVolume?: { get(): number; set(volume: number): void };
   setRate(rate: number): void;
   /** `null` means automatic. */
   setQuality(id: string | null): void;

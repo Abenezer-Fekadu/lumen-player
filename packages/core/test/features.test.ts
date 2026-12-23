@@ -7,7 +7,7 @@ import {
 const memory = (data: Record<string, string> = {}): StorageAdapter & { data: Record<string, string> } => ({
   data, get: (k) => data[k] ?? null, set: (k, v) => { data[k] = v; }, remove: (k) => { delete data[k]; },
 });
-function setup(options?: PlayerOptions) {
+function setup(options?: PlayerOptions, extra?: Partial<MediaEngine>) {
   let sink!: EngineSink;
   const audio = { at: 0, playing: false, time: () => audio.at, play: vi.fn(() => { audio.playing = true; }), pause: vi.fn(() => { audio.playing = false; }),
     seek: vi.fn((t: number) => { audio.at = t; }), setRate: vi.fn(), setVolume: vi.fn(), destroy: vi.fn() } satisfies AudioCompanion & Record<string, unknown>;
@@ -16,7 +16,7 @@ function setup(options?: PlayerOptions) {
     name: 'fake', features: { pip: false, volume: true, brightness: true }, attach: (s: EngineSink) => { sink = s; },
     load: vi.fn(), unload: vi.fn(), play: vi.fn(), pause: vi.fn(), seek: vi.fn(), setVolume: vi.fn(), setRate: vi.fn(), setQuality: vi.fn(),
     setMaxHeight: vi.fn(), setAudioTrack: vi.fn(), setTextTrack: vi.fn(), destroy: vi.fn(), setBrightness: vi.fn(),
-    openAudio: vi.fn((_t, onError: () => void) => { audioError = onError; return audio; }),
+    openAudio: vi.fn((_t, onError: () => void) => { audioError = onError; return audio; }), ...extra,
   } satisfies MediaEngine;
   const player = new Player(engine, options);
   const start = async (item: string | MediaItem | MediaItem[], duration = 1000) => {
@@ -258,5 +258,23 @@ describe('settings', () => {
     expect(menuRows(t.player, 'root').map((r) => r.id)).toEqual(expect.arrayContaining(['audio', 'subtitles']));
     await t.player.pickTracks('audio');
     expect(t.state().audioTracks.at(-1)).toMatchObject({ label: 'dub.fr', language: 'fr' });
+  });
+});
+
+describe('the volume of the device', () => {
+  const phone = (level: number) => ({ level, get: () => phone1.level, set: (v: number) => { phone1.level = v; } });
+  let phone1: { level: number };
+  it('is what the slider shows and moves, and is never changed by itself', async () => {
+    const deviceVolume = phone(0.4); phone1 = deviceVolume;
+    const t = setup({ storage: memory({ 'lumen:prefs': JSON.stringify({ volume: 0.9, muted: true }) }) }, { deviceVolume });
+    await t.start('a'); await settle();
+    expect([t.state().volume, t.state().muted, phone1.level]).toEqual([0.4, false, 0.4]);
+    expect(t.engine.setVolume).toHaveBeenLastCalledWith(1, false);
+    t.player.setVolume(0);
+    expect([phone1.level, t.state().muted]).toEqual([0, true]);
+    expect(t.engine.setVolume).toHaveBeenLastCalledWith(1, false);
+    phone1.level = 0.6; // the buttons on the phone
+    t.player.syncLevels();
+    expect([t.state().volume, t.state().muted]).toEqual([0.6, false]);
   });
 });

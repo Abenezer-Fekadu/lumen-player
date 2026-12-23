@@ -7,3 +7,5 @@ tests/media
 tests/shots
 *.log
 .kotlin/
+packages/react-native/android/build
+apps/mobile/modules/*/android/build

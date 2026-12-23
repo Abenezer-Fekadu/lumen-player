@@ -1,26 +1,34 @@
 // The web build is only for working on the interface without a phone, so it shows made-up files.
-import type { Details, Entry, Listing, Near, Place } from './model';
+import { toLibrary, type Details, type Entry, type Found, type Library, type Listing, type Near, type Place } from './model';
 
 const day = 86_400_000, now = Date.now();
-const video = (n: number, name: string, duration: number, height = 1080): Entry =>
-  ({ id: `media:${n}`, ref: `media:${n}`, name, duration, modified: now - n * day, width: Math.round((height * 16) / 9), height, thumb: `/media/thumb${n % 5}.jpg`, uri: '/media/clip.mp4' });
-const list = [video(1, 'Lake at sunrise.mp4', 40), video(2, 'Birthday.mov', 754, 2160), { ...video(3, 'Screen recording 14.mp4', 95), width: 1080, height: 2400 }, video(10, 'Trip to Bahir Dar.mp4', 5130), video(12, 'Trip to Axum.mp4', 3120, 720)];
-const places: Record<string, Entry[]> = { cam: list.slice(0, 2), rec: [list[2]], trips: list.slice(3) };
+// The same shape as Android gives, including two folders with one name and a video in no folder.
+const found = (n: number, folder: string, name: string, duration: number, height = 1080): Found => ({
+  uri: String(n), name, duration, modified: now - n * day, width: Math.round((height * 16) / 9), height, size: Math.round(duration * 640_000), folder, path: `/storage/emulated/0/${folder}${folder && '/'}${name}`,
+});
+const list = [
+  found(1, 'DCIM/Camera', 'Lake at sunrise.mp4', 40), found(2, 'DCIM/Camera', 'Birthday.mov', 754, 2160), { ...found(3, 'Movies/Screen recordings', 'Screen recording 14.mp4', 95), width: 1080, height: 2400 },
+  found(10, 'Movies/Trips', 'Trip to Bahir Dar.mp4', 5130), found(12, 'Movies/Trips', 'Trip to Axum.mp4', 3120, 720),
+];
+// `?many=2000` makes a big library, to see that it stays quick.
+const many = Number(new URLSearchParams(location.search).get('many') ?? 0);
+for (let i = 0; i < many; i++) list.push(found(100 + i, i % 2 ? 'Download/Camera' : 'DCIM/Camera', `Clip ${i}.mp4`, 30 + i));
+const { videos, albums, inside } = toLibrary(list);
+for (const v of videos) { v.uri = '/media/clip.mp4'; v.thumb = `/media/thumb${Number(v.id.slice(6)) % 5}.jpg`; }
 
 export type Access = 'granted' | 'ask' | 'settings';
 export const access = async (_ask: boolean): Promise<Access> => 'granted';
 export const openSettings = () => {};
-export const allVideos = async () => list;
-export const albums = async (): Promise<Place[]> => [{ id: 'cam', name: 'Camera', kind: 'album', count: 2 }, { id: 'rec', name: 'Screen recordings', kind: 'album', count: 1 }, { id: 'trips', name: 'Trips', kind: 'album', count: 2 }];
+export const library = async (): Promise<Library> => ({ videos, albums, inside });
 export async function open(place: Place): Promise<Listing> {
-  if (place.kind === 'album') return { places: [], entries: places[place.id], near: [] };
+  if (place.kind === 'album') return { places: [], entries: inside.get(place.id) ?? [], near: [] };
   if (place.id === 'extras') return { places: [], entries: [], near: [] };
   const entry = (n: number): Entry => ({ id: `file:${n}`, ref: `folder:${JSON.stringify([place, `Episode ${n}.mp4`])}`, name: `Episode ${n}.mp4`, uri: '/media/clip.mp4', thumb: '' });
   return { places: [{ id: 'extras', name: 'Extras', kind: 'folder' }], entries: [entry(1), entry(2)], near: [{ name: 'Episode 2.en.srt', uri: '/media/clip.en.srt' }] };
 }
 export const pickFolder = async (): Promise<Place | null> => ({ id: 'show', name: 'My show', kind: 'folder' });
 export const addressOf = async (e: Entry) => e.uri!;
-export const nameOf = async (id: string) => list.find((e) => e.id === `media:${id}`)!.name;
+export const nameOf = async (id: string) => videos.find((e) => e.id === `media:${id}`)!.name;
 export const readText = async (uri: string) => (await fetch(uri)).text();
 export const details = async (e: Entry): Promise<Details> => ({ size: Math.round((e.duration ?? 40) * 640_000), modified: e.modified ?? now, path: `/storage/emulated/0/Movies/${e.name}` });
 export const pickFiles = async (_what: 'video' | 'audio' | 'subtitles'): Promise<(Near & { size: number })[] | null> => null;

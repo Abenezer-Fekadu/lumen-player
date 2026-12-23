@@ -98,7 +98,8 @@ export class Player {
       error: (error) => this.fail(error),
     };
     engine.attach(sink, c);
-    engine.setVolume(c.volume, c.muted);
+    this.applyVolume();
+    this.syncLevels();
     engine.setRate(c.rate);
     this.rateNow = c.rate;
     this.applyPower();
@@ -319,13 +320,24 @@ export class Player {
   setVolume(volume: number, muted = volume === 0) {
     volume = clamp(volume, 0, 1);
     this.set({ volume, muted });
+    this.engine.deviceVolume?.set(volume);
     this.applyVolume();
-    this.savePrefs({ volume, muted });
+    if (!this.engine.deviceVolume) this.savePrefs({ volume, muted });
   }
   private applyVolume() {
-    const { volume, muted } = this.state;
+    const { deviceVolume } = this.engine, { volume: level, muted: off } = this.state;
+    // A device at zero is silent by itself. Not muting too lets the phone's own buttons bring the sound back.
+    const volume = deviceVolume ? 1 : level, muted = deviceVolume ? off && level > 0 : off;
     this.engine.setVolume(volume, muted || !!this.companion);
     this.companion?.setVolume(volume, muted);
+  }
+  /** The device's volume can change outside the player. Call this before showing it. */
+  syncLevels() {
+    const now = this.engine.deviceVolume?.get(), { volume, muted } = this.state;
+    // Devices have few steps, so a small difference is only rounding.
+    if (now === undefined || Math.abs(now - volume) < 0.04) return;
+    this.set({ volume: now, muted: now === 0 || (muted && volume > 0) });
+    this.applyVolume();
   }
   toggleMute() {
     const { volume, muted } = this.state;
@@ -858,9 +870,9 @@ export class Player {
     this.prefs = { ...saved, ...this.prefs };
     const { volume, muted, rate, textScale } = this.prefs;
     const patch: Partial<PlayerState> = {};
-    if (typeof volume === 'number') patch.volume = clamp(volume, 0, 1);
+    if (typeof volume === 'number' && !this.engine.deviceVolume) patch.volume = clamp(volume, 0, 1);
     // An app that asks for muted playback keeps it.
-    if (typeof muted === 'boolean') patch.muted = muted || this._config.muted;
+    if (typeof muted === 'boolean' && !this.engine.deviceVolume) patch.muted = muted || this._config.muted;
     if (typeof rate === 'number' && this._config.rates.includes(rate)) patch.rate = rate;
     if (typeof textScale === 'number') patch.textScale = clamp(textScale, 0.5, 2.5);
     this.set(patch);

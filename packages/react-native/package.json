@@ -6,7 +6,10 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "files": [
-    "src"
+    "src",
+    "android/build.gradle",
+    "android/src",
+    "expo-module.config.json"
   ],
   "dependencies": {
     "@lumen-player/core": "0.1.0"

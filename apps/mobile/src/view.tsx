@@ -24,20 +24,21 @@ export function ViewProvider({ children }: { children: ReactNode }) {
 
 // ---- size and place, which the phone only tells file by file ----
 const known = new Map<string, Details>();
+const told = (e: Entry): Details | null => (e.path !== undefined ? { size: e.size ?? 0, modified: e.modified ?? 0, path: e.path } : null);
 export async function infoOf(entry: Entry): Promise<Details> {
-  let info = known.get(entry.id);
+  let info = told(entry) ?? known.get(entry.id);
   if (!info) known.set(entry.id, (info = await details(entry)));
   return info;
 }
 /** Asks when a row is drawn, so only files on the screen are looked at. */
 export function useInfo(entry: Entry, wanted: boolean): Details | null {
-  const [, redraw] = useState(0), now = known.get(entry.id) ?? null;
+  const [, redraw] = useState(0), now = told(entry) ?? known.get(entry.id) ?? null;
   useEffect(() => {
-    if (!wanted || now || /^https?:/.test(entry.ref)) return;
+    if (!wanted || known.has(entry.id) || entry.path !== undefined || /^https?:/.test(entry.ref)) return;
     let on = true;
     infoOf(entry).then(() => { if (on) redraw((n) => n + 1); }, () => {});
     return () => { on = false; };
-  }, [entry, wanted, now]);
+  }, [entry, wanted]);
   return now;
 }
 /** All sizes, for sorting. A few at a time, to keep the app responsive. */

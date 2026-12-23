@@ -136,7 +136,7 @@ H.264, HEVC and AV1 differ by device: a format without hardware support uses muc
 - **MKV and AVI** play on Android where the device has the codecs. Browsers and iOS mostly cannot play them. That would need a libVLC engine.
 - **Web pages are not videos.** YouTube or Netflix links do not work; use direct `.mp4`, `.m3u8` or `.mpd` links. Browsers also require the video's server to allow cross-origin requests for HLS and DASH.
 - **iPhone browsers** can only go full screen with Apple's own controls.
-- **Brightness** on web dims the picture only. A browser cannot change the screen. The volume swipe changes the player's own volume, up to the level set on the device.
+- **Brightness** on web dims the picture only. A browser cannot change the screen. The volume slider sets the phone's media volume on Android with React Native. Elsewhere it changes the player's own volume, up to the level set on the device.
 - **Separate audio files** are played by a second player and kept in step with the picture, which uses more battery than a track inside the video.
 - **The Network tab** plays links. It does not browse shared folders (SMB, DLNA).
 - **Quality choice on React Native** is an upper limit, not an exact pick.

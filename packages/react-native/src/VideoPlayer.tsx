@@ -217,7 +217,7 @@ function Controls({ player, edge, pad, busy, onMenu, onClose }: { player: Player
 }
 
 const Scrim = memo(() => (
-  <Svg style={StyleSheet.absoluteFill} width="100%" height="100%" pointerEvents="none">
+  <View style={StyleSheet.absoluteFill} pointerEvents="none"><Svg width="100%" height="100%">
     <Defs>
       <LinearGradient id="lumenScrim" x1="0" y1="0" x2="0" y2="1">
         <Stop offset="0" stopColor="#000" stopOpacity="0.6" /><Stop offset="0.3" stopColor="#000" stopOpacity="0.2" />
@@ -225,24 +225,57 @@ const Scrim = memo(() => (
       </LinearGradient>
     </Defs>
     <Rect width="100%" height="100%" fill="url(#lumenScrim)" />
-  </Svg>
+  </Svg></View>
 ));
 
-/** Shows the level; the swipe that changes it is handled by `Gestures` underneath. */
+/** Room above and below the groove inside a rail, for the number and the icon. */
+const RAIL = { top: 34, bottom: 44 };
+/** A slider for brightness or volume, centred on the picture. Tap it or drag it; `Gestures` handles swipes elsewhere. */
 function Rail({ player, side, pad }: { player: Player; side: 'left' | 'right'; pad: Pad }) {
   const value = usePlayerState(player, (s) => (side === 'left' ? s.brightness : s.muted ? 0 : s.volume));
   const { theme, controls, labels } = player.config, { features } = player.engine;
+  const height = useRef(1), origin = useRef(0), latest = useRef(value);
+  latest.current = value;
+  const pan = useMemo(() => {
+    const move = (y: number) => setLevel(player, side, 1 - (y - RAIL.top) / Math.max(1, height.current - RAIL.top - RAIL.bottom));
+    const end = () => player.hold(side, false);
+    return PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: (e) => {
+        player.hold(side, true);
+        origin.current = e.nativeEvent.locationY;
+        // Below the groove is the icon: dragging from there starts at the present level.
+        if (origin.current > height.current - RAIL.bottom + 8) origin.current = RAIL.top + (1 - latest.current) * (height.current - RAIL.top - RAIL.bottom);
+        else move(origin.current);
+      },
+      onPanResponderMove: (_e, g) => move(origin.current + g.dy),
+      onPanResponderRelease: end, onPanResponderTerminate: end,
+    });
+  }, [player, side]);
+  useEffect(() => { player.syncLevels(); return () => player.hold(side, false); }, [player, side]);
   if (side === 'left' ? !features.brightness || !controls.brightness : !features.volume) return null;
-  const set = (v: number) => (side === 'left' ? player.setBrightness(v) : player.setVolume(v));
+  const now = Math.round(value * 100);
   return (
-    <View pointerEvents="none" style={[styles.rail, side === 'left' ? { left: pad.left + 14 } : { right: pad.right + 14 }]}
-      accessible accessibilityRole="adjustable" accessibilityLabel={side === 'left' ? labels.brightness : labels.volume} accessibilityValue={{ min: 0, max: 100, now: Math.round(value * 100) }}
-      accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]} onAccessibilityAction={(e) => set(value + (e.nativeEvent.actionName === 'increment' ? 0.1 : -0.1))}>
-      <View style={styles.groove}><View style={{ height: `${value * 100}%`, backgroundColor: theme.foreground }} /></View>
-      <Icon path={side === 'left' ? icons.sun : value === 0 ? icons.volumeOff : icons.volume} size={22 * theme.scale} color={theme.foreground} />
+    <View pointerEvents="box-none" style={[styles.rails, side === 'left' ? { left: pad.left + 14 } : { right: pad.right + 14 }]}>
+      <View {...pan.panHandlers} style={styles.rail} onLayout={(e) => { height.current = e.nativeEvent.layout.height; }} hitSlop={{ left: 10, right: 10 }}
+        accessible accessibilityRole="adjustable" accessibilityLabel={side === 'left' ? labels.brightness : labels.volume} accessibilityValue={{ min: 0, max: 100, now }}
+        accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]} onAccessibilityAction={(e) => setLevel(player, side, value + (e.nativeEvent.actionName === 'increment' ? 0.1 : -0.1))}>
+        <Text style={[styles.level, { color: theme.foreground, fontFamily: theme.fontFamily ?? undefined }]}>{now}</Text>
+        <View pointerEvents="none" style={styles.groove}>
+          <View style={[styles.filled, { height: `${now}%`, backgroundColor: theme.foreground }]} />
+          <View style={[styles.grip, { bottom: `${now}%`, backgroundColor: theme.foreground }]} />
+        </View>
+        <View pointerEvents="none" style={styles.railIcon}><Icon path={side === 'left' ? icons.sun : value === 0 ? icons.volumeOff : icons.volume} size={20} color={theme.foreground} /></View>
+      </View>
     </View>
   );
 }
+const setLevel = (player: Player, side: 'left' | 'right', value: number) => {
+  const v = clamp(value, 0, 1);
+  if (side === 'left') player.setBrightness(v); else player.setVolume(v);
+};
 
 function Notice({ player }: { player: Player }) {
   const [text, setText] = useState('');
@@ -317,23 +350,23 @@ function Timeline({ player, start, children }: { player: Player; start: ReactNod
 function Gestures({ player, edge, pad }: { player: Player; edge: boolean; pad: Pad }) {
   const [hint, setHint] = useState<{ text: string; side: 'left' | 'right' | 'mid' } | null>(null);
   const width = useRef(1), height = useRef(1), last = useRef(0), taps = useRef(0);
-  const [side, setSide] = useState<'left' | 'right' | null>(null);
+  const [side, setSide] = useState<'left' | 'right' | null>(null), shown = usePlayerState(player, (s) => s.controlsVisible && player.config.controls.sideSliders);
   const swipe = useMemo(() => {
     let from = 0, at: 'left' | 'right' = 'left';
     const end = () => setSide(null);
     return PanResponder.create({
       onMoveShouldSetPanResponder: (e, g) => {
-        const { gestures, controls } = player.config, s = player.getState(), y = g.y0 / height.current;
-        at = g.x0 < width.current / 2 ? 'left' : 'right';
+        const { gestures, controls } = player.config, s = player.getState();
+        // `x0` and `y0` are only known once the gesture is accepted.
+        const y = (g.moveY - g.dy) / height.current;
+        at = g.moveX - g.dx < width.current / 2 ? 'left' : 'right';
         const on = at === 'left' ? gestures.brightness && controls.brightness && !!player.engine.features.brightness : gestures.volume && player.engine.features.volume;
         // Only when the player fills the screen: inside a page, swipes scroll. The edges belong to the system.
         return edge && on && !s.locked && e.nativeEvent.touches.length === 1 && y > 0.08 && y < 0.94 && Math.abs(g.dy) > 12 && Math.abs(g.dy) > Math.abs(g.dx) * 1.5;
       },
-      onPanResponderGrant: () => { const s = player.getState(); from = at === 'left' ? s.brightness : s.muted ? 0 : s.volume; setSide(at); },
-      onPanResponderMove: (_e, g) => {
-        const v = clamp(from - g.dy / (height.current * 0.7), 0, 1);
-        if (at === 'left') player.setBrightness(v); else player.setVolume(v);
-      },
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: () => { player.syncLevels(); const s = player.getState(); from = at === 'left' ? s.brightness : s.muted ? 0 : s.volume; setSide(at); },
+      onPanResponderMove: (_e, g) => setLevel(player, at, from - g.dy / Math.min(height.current * 0.7, 320)),
       onPanResponderRelease: end, onPanResponderTerminate: end,
     });
   }, [player, edge]);
@@ -369,7 +402,7 @@ function Gestures({ player, edge, pad }: { player: Player; edge: boolean; pad: P
         onPress={press} onLongPress={boost} delayLongPress={450}
         onPressOut={() => { if (hint?.side === 'mid') { player.boost(null); setHint(null); } }} />
       </View>
-      {side && <Rail player={player} side={side} pad={pad} />}
+      {side && !shown && <Rail player={player} side={side} pad={pad} />}
       {hint && (
         <View pointerEvents="none" style={[styles.hint, hint.side === 'left' ? { left: '12%', top: '44%' } : hint.side === 'right' ? { right: '12%', top: '44%' } : { alignSelf: 'center', top: '14%' }]}>
           <Text style={styles.hintText}>{hint.text}</Text>
@@ -567,8 +600,13 @@ const styles = StyleSheet.create({
   grow: { flex: 1 },
   note: { opacity: 0.72, fontSize: 14, lineHeight: 20, paddingHorizontal: 14, paddingVertical: 8 },
   input: { flex: 1, backgroundColor: 'rgba(255,255,255,0.1)', paddingHorizontal: 12, paddingVertical: 10, fontSize: 15 },
-  rail: { position: 'absolute', top: '22%', bottom: '32%', maxHeight: 220, width: 30, alignItems: 'center', gap: 10 },
-  groove: { flex: 1, width: 4, borderRadius: 4, overflow: 'hidden', justifyContent: 'flex-end', backgroundColor: 'rgba(255,255,255,0.28)' },
+  rails: { position: 'absolute', top: 0, bottom: 0, justifyContent: 'center' },
+  rail: { width: 44, height: '46%', minHeight: 130, maxHeight: 200, borderRadius: 22, alignItems: 'center', backgroundColor: 'rgba(16,17,20,0.55)' },
+  level: { height: 34, paddingTop: 10, fontSize: 12, lineHeight: 16, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  groove: { flex: 1, width: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.28)' },
+  filled: { position: 'absolute', left: 0, right: 0, bottom: 0, borderRadius: 2 },
+  grip: { position: 'absolute', left: -5, width: 14, height: 14, borderRadius: 7, marginBottom: -7 },
+  railIcon: { height: 44, justifyContent: 'center' },
   clock: { paddingLeft: 10 },
   value: { opacity: 0.62, maxWidth: '55%' },
   switch: { width: 40, height: 24, borderRadius: 12, padding: 3 },

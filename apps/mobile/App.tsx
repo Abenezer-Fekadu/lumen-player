@@ -13,7 +13,7 @@ import { deviceFiles, libraryPlugin, pickVideos, reopen, toItems } from './src/f
 import { base, type Entry } from './src/model';
 import { usePlaylists } from './src/playlists';
 import { samples } from './src/samples';
-import { Folders, History, AddTo, Network, PlaylistsScreen, useBack, usePhone, Videos } from './src/screens';
+import { Folders, History, Kept, AddTo, Network, PlaylistsScreen, useBack, usePhone, Videos } from './src/screens';
 import { Settings } from './src/Settings';
 import { ViewProvider } from './src/view';
 import { c, OpenSettings, Option, Sheet, TabBar, type Tab } from './src/ui';
@@ -61,6 +61,8 @@ function App({ saved }: { saved: PlayerOptions }) {
   }, [player, playing]);
 
   const show = (next: Tab) => { setTab(next); setVisited((v) => (v.includes(next) ? v : [...v, next])); };
+  const close = () => { player.setFullscreen(false); player.unload(); };
+  useBack(playing, close);
   useBack(!playing && tab !== 'videos', () => setTab('videos'));
 
   const keep = useCallback((next: PlayerOptions) => { setCustom(next); void AsyncStorage.setItem(CUSTOM, JSON.stringify(next)).catch(() => {}); }, []);
@@ -116,9 +118,9 @@ function App({ saved }: { saved: PlayerOptions }) {
   const files = { phone, seen, play, forget, addTo: setAdding };
   const screens: Record<Tab, ReactNode> = {
     videos: <Videos {...files} />,
-    folders: <Folders {...files} active={!playing && !settings && tab === 'folders'} onFiles={() => void openFiles()} />,
+    folders: <Folders {...files} onFiles={() => void openFiles()} />,
     network: <Network history={history} again={(e) => void again(e)} forget={forget} addTo={setAdding} onLink={openLink} problem={linkProblem} onSample={(item) => { setLinkProblem(''); void player.load({ ...item, ref: item.src }); }} />,
-    playlists: <PlaylistsScreen {...files} lists={lists} active={!playing && !settings && tab === 'playlists'} />,
+    playlists: <PlaylistsScreen {...files} lists={lists} />,
     history: <History history={history} again={(e) => void again(e)} forget={forget} addTo={setAdding} />,
   };
   return (
@@ -128,14 +130,14 @@ function App({ saved }: { saved: PlayerOptions }) {
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
           <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1 }}>
             <OpenSettings.Provider value={openSettings}>
-              {visited.map((id) => <View key={id} style={[{ flex: 1 }, (settings || tab !== id) && { display: 'none' }]}>{screens[id]}</View>)}
+              {visited.map((id) => <View key={id} style={[{ flex: 1 }, (settings || tab !== id) && { display: 'none' }]}><Kept on={!playing && !settings && tab === id}>{screens[id]}</Kept></View>)}
             </OpenSettings.Provider>
             {settings && <Settings player={player} subtitles={subtitles} onChange={change} onReset={reset} active={!playing} onClose={() => setSettings(false)} />}
           </SafeAreaView>
         </KeyboardAvoidingView>
         {!settings && <TabBar tab={tab} onTab={show} />}
       </View>
-      {playing && <View style={StyleSheet.absoluteFill}><VideoPlayer player={player} presentation="screen" onClose={() => { player.setFullscreen(false); player.unload(); }} /></View>}
+      {playing && <View style={StyleSheet.absoluteFill}><VideoPlayer player={player} presentation="screen" onClose={close} /></View>}
       {adding && !playing && <AddTo entry={adding} lists={lists} onClose={() => setAdding(null)} />}
       {problem && !playing && (
         <Sheet title={problem.text} onClose={() => setProblem(null)}>

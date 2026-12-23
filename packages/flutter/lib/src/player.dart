@@ -437,20 +437,20 @@ class _Rail extends StatelessWidget {
     final t = c.config.theme, value = left ? c.brightness : c.volume;
     void set(double v) => left ? c.setBrightness(v) : c.setVolume(v);
     return Align(
-      alignment: Alignment(left ? -1 : 1, -.12),
+      alignment: Alignment(left ? -1 : 1, 0), // level with the picture, also on an upright phone
       child: Padding(
         padding: EdgeInsets.only(left: pad.left + 6, right: pad.right + 6),
         child: FractionallySizedBox(
           heightFactor: .46,
           child: LayoutBuilder(
             builder: (context, box) {
-              final height = box.maxHeight.clamp(0.0, 210.0), groove = height - 34;
+              final height = box.maxHeight.clamp(0.0, 200.0), groove = height - 78;
               if (groove < 40) return const SizedBox();
               return ValueListenableBuilder(
                 valueListenable: value,
                 builder: (context, raw, _) {
                   final v = !left && c.muted ? 0.0 : raw;
-                  void to(double y) => set((1 - y / groove).clamp(0, 1).toDouble());
+                  void to(double y) => set((1 - (y - 34) / groove).clamp(0, 1).toDouble());
                   return Semantics(
                     slider: true,
                     label: c.config.label(left ? 'brightness' : 'volume'),
@@ -469,11 +469,23 @@ class _Rail extends StatelessWidget {
                       onVerticalDragUpdate: (d) => to(d.localPosition.dy),
                       onVerticalDragEnd: (_) => c.hold('rail', false),
                       onVerticalDragCancel: () => c.hold('rail', false),
-                      child: SizedBox(
+                      child: Container(
                         width: 44,
                         height: height,
+                        decoration: BoxDecoration(color: const Color(0x8c101114), borderRadius: BorderRadius.circular(22)),
                         child: Column(
                           children: [
+                            SizedBox(
+                              height: 34,
+                              child: ExcludeSemantics(
+                                child: Center(
+                                  child: Text(
+                                    '${(v * 100).round()}',
+                                    style: TextStyle(color: t.foreground, fontSize: 12, fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                              ),
+                            ),
                             Container(
                               width: 4,
                               height: groove,
@@ -486,14 +498,14 @@ class _Rail extends StatelessWidget {
                                 child: ColoredBox(color: t.foreground),
                               ),
                             ),
-                            const SizedBox(height: 10),
+                            const SizedBox(height: 12),
                             Icon(
                               left
                                   ? Icons.light_mode_rounded
                                   : v == 0
                                   ? Icons.volume_off_rounded
                                   : Icons.volume_up_rounded,
-                              size: 22,
+                              size: 20,
                               color: t.foreground,
                             ),
                           ],

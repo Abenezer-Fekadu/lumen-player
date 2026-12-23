@@ -1,9 +1,12 @@
 import { createVideoPlayer, isPictureInPictureSupported, type VideoPlayer as NativePlayer, type VideoView } from 'expo-video';
+import { requireOptionalNativeModule } from 'expo';
 import * as Brightness from 'expo-brightness';
 import { Platform } from 'react-native';
 import type { AudioTrack, SubtitleTrack, VideoTrack } from 'expo-video';
 import type { AudioCompanion, EngineSink, ErrorCode, ExternalAudioTrack, MediaEngine, MediaItem, MediaTrack, PlayerConfig, Quality, SourceType } from '@lumen-player/core';
 
+/** The phone's media volume. Android only: iOS does not let apps change it. */
+const phoneVolume = Platform.OS === 'android' ? requireOptionalNativeModule<{ getVolume(): number; setVolume(v: number): void }>('LumenVolume') : null;
 const canPip = () => { try { return isPictureInPictureSupported(); } catch { return false; } };
 const name = (t: AudioTrack | SubtitleTrack, i: number): MediaTrack =>
   ({ id: String(i), label: t.label || t.name || t.language || `${i + 1}`, language: t.language });
@@ -12,6 +15,7 @@ const name = (t: AudioTrack | SubtitleTrack, i: number): MediaTrack =>
 export class ExpoVideoEngine implements MediaEngine {
   readonly name = 'expo-video';
   readonly features = { pip: canPip(), volume: true, brightness: Platform.OS !== 'web' };
+  readonly deviceVolume = phoneVolume ? { get: () => phoneVolume.getVolume(), set: (v: number) => phoneVolume.setVolume(v) } : undefined;
   readonly native: NativePlayer;
   /** Set by the component that is showing the picture. */
   view: VideoView | null = null;
@@ -159,7 +163,7 @@ export class ExpoVideoEngine implements MediaEngine {
   private deviceBrightness = 1;
   async getBrightness() {
     if (!this.features.brightness) return 1;
-    return (this.deviceBrightness = await Brightness.getBrightnessAsync());
+    return (this.deviceBrightness = Math.min(1, Math.max(0, await Brightness.getBrightnessAsync())));
   }
   setBrightness(value: number | null) {
     if (!this.features.brightness) return;

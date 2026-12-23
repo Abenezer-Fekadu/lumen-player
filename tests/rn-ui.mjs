@@ -19,7 +19,7 @@ try {
   await shot('videos');
   await page.getByLabel('Details of Birthday.mov').click();
   await page.getByText('3840 × 2160, 4K').waitFor();
-  await page.getByText('/storage/emulated/0/Movies/Birthday.mov').waitFor();
+  await page.getByText('DCIM/Camera/Birthday.mov').waitFor();
   await page.waitForTimeout(400);
   await shot('details');
   await page.getByLabel('Close').click();
@@ -31,7 +31,7 @@ try {
   await shot('filter');
   await page.getByLabel('Close').click();
   if ((await visible()).join() !== 'Trip to Bahir Dar.mp4') throw new Error(`filter: ${await visible()}`);
-  await page.getByText(/^1080p\s· 3\.3 GB\s· .*\s· Movies$/).first().waitFor();
+  await page.getByText(/^1080p\s· 3\.3 GB\s· .*\s· Trips$/).first().waitFor();
   await page.getByText('Show all').click();
   await page.getByLabel('View and filter').click();
   await page.getByRole('radio', { name: 'Large pictures' }).click();
@@ -74,8 +74,15 @@ try {
   await page.getByText('3 videos, 1:05:14').waitFor();
   await shot('playlists');
   await tab('Folders');
-  await page.getByText('Camera').waitFor();
-  await page.getByLabel('Add folder').click();
+  // Every folder once, with where it is, however many videos it has.
+  await page.getByText('Camera', { exact: true }).waitFor();
+  const folders = async () => (await page.getByRole('button').filter({ hasText: /\d videos? in/, visible: true }).allInnerTexts()).map((x) => x.replace(/\n+/g, ': '));
+  if ((await folders()).join('; ') !== 'Camera: 2 videos in DCIM; Screen recordings: 1 video in Movies; Trips: 2 videos in Movies') throw new Error(`folders: ${await folders()}`);
+  await page.getByText('Trips', { exact: true }).click();
+  await page.getByText('Trip to Axum.mp4').filter({ visible: true }).waitFor();
+  if ((await visible()).length !== 2) throw new Error(`inside a folder: ${await visible()}`);
+  await page.getByLabel('Back', { exact: true }).click();
+  await page.getByText('Add folder').click();
   await page.getByText('Episode 2.mp4').waitFor();
   await page.getByText('Extras').click();
   await page.getByText('No videos in this folder.').waitFor();
@@ -84,9 +91,22 @@ try {
   await page.waitForFunction(() => document.querySelector('video')?.readyState >= 3);
   await page.evaluate(() => { const v = document.querySelector('video'); v.currentTime = 12; return v.play(); });
   await page.getByText('0:13').first().waitFor();
-  await page.touchscreen.tap(195, 420);
+  await page.touchscreen.tap(195, 230);
+  const rail = page.getByLabel('Volume'), level = () => page.evaluate(() => document.querySelector('video').volume);
+  const show = async () => { if (!(await rail.isVisible())) await page.touchscreen.tap(195, 230); await rail.waitFor(); await page.waitForTimeout(250); };
+  await show();
+  const box = await rail.boundingBox(), x = box.x + box.width / 2;
+  await page.touchscreen.tap(x, box.y + box.height / 2);
+  if (Math.abs(await level() - 0.5) > 0.1) throw new Error(`touching the slider gave ${await level()}`);
   await shot('player-tall');
-  if (!(await page.getByLabel('Close').isVisible())) await page.touchscreen.tap(195, 420);
+  const drag = async (x, from, to) => { await page.mouse.move(x, from); await page.mouse.down(); for (let i = 1; i <= 8; i++) await page.mouse.move(x, from + ((to - from) * i) / 8); await page.mouse.up(); };
+  await show();
+  await drag(x, box.y + box.height / 2, box.y + 5);
+  if (await level() !== 1) throw new Error(`dragging the slider gave ${await level()}`);
+  await page.getByLabel('Lock controls').waitFor({ state: 'hidden', timeout: 5000 });
+  await drag(300, 300, 460); // a swipe away from the slider, with the controls hidden
+  if (Math.abs(await level() - 0.5) > 0.1) throw new Error(`swiping gave ${await level()}`);
+  if (!(await page.getByLabel('Close').isVisible())) await page.touchscreen.tap(195, 230);
   await page.getByLabel('Close').click();
   await page.getByText(/Stopped at 0:1\d of 0:40, just now/).first().waitFor(); // back in the same folder
   await page.getByLabel('Back', { exact: true }).click();
@@ -114,6 +134,9 @@ try {
   await page.waitForFunction(() => document.querySelector('video')?.readyState >= 3);
   await page.evaluate(() => document.querySelector('video').play());
   await page.getByText(/0:0[1-9]/).first().waitFor();
+  await page.touchscreen.tap(400, 150);
+  if (!(await rail.isVisible())) await page.touchscreen.tap(400, 150);
+  await page.waitForTimeout(250);
   await shot('player');
   await page.getByLabel('Forward 15 seconds').first().click(); // the setting reached the player
   await page.getByLabel('Settings').last().click();
@@ -134,6 +157,24 @@ try {
   if (!(await page.getByLabel('Close').isVisible())) await page.touchscreen.tap(300, 150);
   await page.getByLabel('Close').click();
   await page.getByText('Recent links').waitFor();
+  // A big library: how long the interface is blocked while showing it, opening a video and coming back.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${web.url}/?many=3000`);
+  await page.getByText('3005 videos').waitFor();
+  await page.evaluate(() => { window.longest = 0; new PerformanceObserver((l) => { for (const e of l.getEntries()) window.longest = Math.max(window.longest, e.duration); }).observe({ entryTypes: ['longtask'] }); });
+  const blocked = async (what, run) => { await page.evaluate(() => { window.longest = 0; }); await run(); await page.waitForTimeout(700); const ms = Math.round(await page.evaluate(() => window.longest)); console.log(`      ${what}: blocked for ${ms} ms`); if (ms > 700) throw new Error(`${what} is slow`); };
+  // Slowed down to about the speed of a cheap phone. First make sure that a freeze would be noticed.
+  await (await page.context().newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: 6 });
+  await page.evaluate(() => { window.longest = 0; setTimeout(() => { const end = performance.now() + 300; while (performance.now() < end); }, 0); });
+  await page.waitForTimeout(700);
+  if (await page.evaluate(() => window.longest) < 250) throw new Error('the freeze detector does not work');
+  await blocked('sorting 3000 by name', async () => { await page.getByLabel('View and filter').click(); await page.getByRole('radio', { name: 'Name', exact: true }).click(); await page.getByLabel('Close').click(); });
+  await blocked('scrolling', async () => { await page.mouse.move(195, 500); for (let i = 0; i < 10; i++) { await page.mouse.wheel(0, 900); await page.waitForTimeout(50); } });
+  await blocked('opening the folders', async () => { await tab('Folders'); await page.getByText('in Download').waitFor(); });
+  await tab('Videos');
+  await blocked('opening a video', async () => { await page.getByRole('button').filter({ hasText: /Clip \d+\.mp4/, visible: true }).first().click(); await page.waitForFunction(() => document.querySelector('video')?.readyState >= 3); });
+  if (!(await page.getByLabel('Close').isVisible())) await page.touchscreen.tap(195, 230);
+  await blocked('coming back', async () => { await page.getByLabel('Close').click(); await page.getByText('3005 videos').waitFor(); });
   console.log('ok    React Native interface');
 } catch (e) { ok = false; console.log('FAIL ', e.message); await shot('fail'); }
 await browser.close();

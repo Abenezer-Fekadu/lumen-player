@@ -75,11 +75,11 @@ svg { width:1.7em; height:1.7em; fill:currentColor; display:block; flex:none }
 .idle .center { opacity:0; visibility:hidden }
 
 .shade { position:absolute; inset:0; background:#000; pointer-events:none }
-.rail { position:absolute; top:50%; width:44px; height:clamp(110px,42cqh,210px); transform:translateY(-54%); display:flex; flex-direction:column; align-items:center; gap:10px; cursor:pointer; touch-action:none; transition:opacity .2s }
+.rail { position:absolute; top:50%; width:44px; height:clamp(120px,44cqh,200px); transform:translateY(-50%); padding:18px 0 12px; border-radius:22px; background:rgba(16,17,20,.55); display:flex; flex-direction:column; align-items:center; gap:10px; cursor:pointer; touch-action:none; transition:opacity .2s }
 .rail.left { left:max(12px,env(safe-area-inset-left)) } .rail.right { right:max(12px,env(safe-area-inset-right)) }
 .groove { flex:1; width:4px; border-radius:4px; background:rgba(255,255,255,.28); overflow:hidden; pointer-events:none }
 .level { height:100%; background:currentColor; transform-origin:bottom } .rail span { pointer-events:none }
-.rail:hover .groove, .rail:active .groove { width:6px } .rail:focus-visible { outline:2px solid var(--lp-accent); border-radius:12px }
+.rail:hover .groove, .rail:active .groove { width:6px } .rail:focus-visible { outline:2px solid var(--lp-accent) }
 .idle .rail, .no-sliders .rail, .root:not(.started) .rail { opacity:0; visibility:hidden }
 .swipe-left .rail.left, .swipe-right .rail.right { opacity:1; visibility:visible; transition:none }
 .fills .surface { touch-action:none }

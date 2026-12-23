@@ -1,15 +1,15 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Alert, AppState, BackHandler, FlatList, Platform, ScrollView, Text, TextInput, View } from 'react-native';
 import { formatTime, historyLabel, type HistoryEntry, type MediaItem } from '@lumen-player/react-native';
-import { access, albums, allVideos, open, openSettings, pickFolder, type Access } from './device';
+import { access, library, open, openSettings, pickFolder, type Access } from './device';
 import { FileList, VideoRow, type Play, type Seen } from './FileList';
 import { fromHistory, fromLink } from './files';
 import type { Entry, Listing, Place } from './model';
 import type { Playlists } from './playlists';
 import { samples } from './samples';
 import { useShown, useTools } from './tools';
-import { Ask, Bar, c, Chip, Heading, IconButton, Option, Primary, Row, Sheet, TextButton, ui } from './ui';
+import { Ask, Bar, c, Chip, Fab, Heading, Option, Primary, Row, Sheet, TextButton, ui, useStable } from './ui';
 
 // ---- what is on the phone, shared by the two file screens ----
 export interface Phone { access: Access | null; videos: Entry[]; albums: Place[]; load: (ask?: boolean) => Promise<void>; problem: boolean }
@@ -19,8 +19,8 @@ export function usePhone(quiet: boolean): Phone {
     try {
       const now = await access(ask);
       if (now !== 'granted') return setState((s) => ({ ...s, access: now }));
-      const [videos, places] = await Promise.all([allVideos(), albums()]);
-      setState({ access: now, videos, albums: places, problem: false });
+      const { videos, albums } = await library();
+      setState((s) => (s.videos === videos && s.access === now && !s.problem ? s : { access: now, videos, albums, problem: false }));
     } catch { setState((s) => ({ ...s, access: s.access ?? 'ask', problem: true })); }
   }, []);
   useEffect(() => { void load(true); }, [load]);
@@ -32,6 +32,17 @@ export function usePhone(quiet: boolean): Phone {
     return () => sub.remove();
   }, [load]);
   return { ...state, load };
+}
+
+/** Whether a screen is the one in view. */
+const Showing = createContext(true);
+/** Keeps a screen as it is while it is out of view: opening a video must not draw every list again. */
+export const Kept = ({ on, children }: { on: boolean; children: ReactNode }) => <Showing.Provider value={on}><Still on={on}>{children}</Still></Showing.Provider>;
+const Still = memo(({ children }: { on: boolean; children: ReactNode }) => <>{children}</>, (_was, next) => !next.on);
+/** The back gesture for a screen inside `Kept`. */
+function Back({ when, run }: { when: boolean; run: () => void }) {
+  useBack(useContext(Showing) && when, run);
+  return null;
 }
 
 /** The back gesture, while `on`. */
@@ -73,7 +84,7 @@ export function Videos({ phone, ...rest }: FileScreen) {
 }
 
 const FOLDERS = 'lumen:folders';
-export function Folders({ phone, active, onFiles, ...rest }: FileScreen & { active: boolean; onFiles: () => void }) {
+export function Folders({ phone, onFiles, ...rest }: FileScreen & { onFiles: () => void }) {
   const [path, setPath] = useState<Place[]>([]), [added, setAdded] = useState<Place[]>([]);
   const [listing, setListing] = useState<Listing | null>(null), [problem, setProblem] = useState('');
   const turn = useRef(0), here = path.at(-1);
@@ -96,7 +107,6 @@ export function Folders({ phone, active, onFiles, ...rest }: FileScreen & { acti
     setPath(next); setProblem(''); setListing(null);
     if (place) void read(place);
   };
-  useBack(active && path.length > 0, () => go(path.slice(0, -1)));
 
   const save = (list: Place[]) => { setAdded(list); void AsyncStorage.setItem(FOLDERS, JSON.stringify(list)).catch(() => {}); };
   const add = async () => {
@@ -107,20 +117,21 @@ export function Folders({ phone, active, onFiles, ...rest }: FileScreen & { acti
   };
 
   const find = useTools();
-  if (here) return <Inside key={here.id} path={path} listing={listing} go={go} refresh={() => read(here)} {...rest} />;
+  if (here) return <><Back when run={() => go(path.slice(0, -1))} /><Inside key={here.id} path={path} listing={listing} go={go} refresh={async () => { await phone.load(); await read(here); }} {...rest} /></>;
   return (
     <>
-      <Bar title="Folders" search={find.search}><View style={{ marginRight: -6 }}><IconButton icon="plus" label="Add folder" color={c.ink} onPress={() => void add()} /></View></Bar>
+      <Bar title="Folders" search={find.search} />
       {!!problem && <Text accessibilityRole="alert" style={ui.problem}>{problem}</Text>}
       <ScrollView contentContainerStyle={ui.list}>
-        {phone.access === 'granted' && phone.albums.filter((p) => find.match(p.name)).map((p) => <Row key={p.id} icon="folder" title={p.name} detail={`${p.count} video${p.count === 1 ? '' : 's'}`} onPress={() => go([p])} />)}
+        {phone.access === 'granted' && phone.albums.filter((p) => find.match(p.name)).map((p) => <Row key={p.id} icon="folder" title={p.name} detail={`${p.count} video${p.count === 1 ? '' : 's'}${p.where ? ` in ${p.where}` : ''}`} onPress={() => go([p])} />)}
         {(phone.access === 'ask' || phone.access === 'settings') && <Allow phone={phone} />}
         {added.length > 0 && <Heading title="Added by you" />}
         {added.filter((p) => find.match(p.name)).map((p) => <Row key={p.id} icon="folder" title={p.name} onPress={() => go([p])} action={{ icon: 'close', label: `Remove ${p.name} from this list`, run: () => save(added.filter((f) => f !== p)) }} />)}
         <Heading title="Other places" />
-        <Row icon="plus" title="Add a folder" detail="Its subtitle and audio files are used too" onPress={() => void add()} />
         <Row icon="file" title="Open single files" detail="Pick a video, with subtitles or audio if you like" onPress={onFiles} />
+        <Text style={[ui.text, { paddingTop: 8 }]}>Add a folder to see everything in it, folder by folder. Subtitle and audio files next to a video are then used too.</Text>
       </ScrollView>
+      <Fab icon="plus" label="Add folder" onPress={() => void add()} />
     </>
   );
 }
@@ -139,22 +150,23 @@ function Inside({ path, listing, go, refresh, ...rest }: Omit<FileScreen, 'phone
 }
 
 // ---- playlists ----
-export function PlaylistsScreen({ phone, lists, active, ...rest }: FileScreen & { lists: Playlists; active: boolean }) {
+export function PlaylistsScreen({ phone, lists, ...rest }: FileScreen & { lists: Playlists }) {
   const [at, setAt] = useState<string | null>(null), [ask, setAsk] = useState<'new' | 'rename' | 'menu' | 'pick' | null>(null);
   const find = useTools(), tools = useTools('added');
   const here = lists.all.find((p) => p.id === at);
   const close = () => setAsk(null);
-  useBack(active && (!!here || ask === 'pick'), () => { if (ask === 'pick') close(); else setAt(null); });
+  const back = <Back when={!!here} run={() => { if (ask === 'pick') close(); else setAt(null); }} />;
 
-  if (here && ask === 'pick') return <Picker phone={phone} have={here.entries} seen={rest.seen} onClose={close} onAdd={(entries) => { lists.add(here.id, entries); close(); }} />;
+  if (here && ask === 'pick') return <>{back}<Picker phone={phone} have={here.entries} seen={rest.seen} onClose={close} onAdd={(entries) => { lists.add(here.id, entries); close(); }} /></>;
   if (here) return (
     <>
+      {back}
       <Bar title={here.name} onBack={() => { setAt(null); tools.clear(); }} search={tools.search} filter={{ on: tools.filtered, open: tools.open }} />
       <FileList entries={here.entries} tools={tools} {...rest} empty="This playlist is empty. Add videos from this phone, or use “Add to playlist” in a file's details."
         header={(
           <View style={{ flexDirection: 'row', gap: 10, paddingBottom: 14 }}>
             {here.entries.length > 0 && <Chip icon="play" label="Play all" main onPress={() => rest.play(here.entries, here.entries[0])} />}
-            <Chip icon="plus" label="Add videos" onPress={() => setAsk('pick')} />
+            {here.entries.length > 1 && <Chip icon="shuffle" label="Shuffle" onPress={() => { const mixed = shuffle(here.entries); rest.play(mixed, mixed[0]); }} />}
             <Chip icon="more" label="More" onPress={() => setAsk('menu')} />
           </View>
         )}
@@ -165,9 +177,9 @@ export function PlaylistsScreen({ phone, lists, active, ...rest }: FileScreen & 
             <Option icon="minus" label="Remove from this playlist" onPress={() => { lists.drop(here.id, entry.id); done(); }} />
           </>
         )} />
+      <Fab icon="plus" label="Add videos" onPress={() => setAsk('pick')} />
       {ask === 'menu' && (
         <Sheet title={here.name} onClose={close}>
-          {here.entries.length > 1 && <Option icon="shuffle" label="Play in random order" onPress={() => { close(); const mixed = shuffle(here.entries); rest.play(mixed, mixed[0]); }} />}
           <Option icon="edit" label="Rename" onPress={() => setAsk('rename')} />
           <Option icon="close" label="Delete playlist" onPress={() => { close(); confirm(`Delete “${here.name}”?`, 'The videos themselves stay on your phone.', 'Delete', () => { setAt(null); lists.remove(here.id); }); }} />
         </Sheet>
@@ -180,13 +192,13 @@ export function PlaylistsScreen({ phone, lists, active, ...rest }: FileScreen & 
     <>
       <Bar title="Playlists" search={lists.all.length ? find.search : undefined} />
       <ScrollView contentContainerStyle={ui.list} keyboardShouldPersistTaps="handled">
-        <Row icon="plus" title="New playlist" onPress={() => setAsk('new')} />
         {shown.map((p) => {
           const total = p.entries.reduce((n, e) => n + (e.duration ?? 0), 0);
           return <Row key={p.id} icon="list" thumb={p.entries[0]?.thumb ?? ''} title={p.name} detail={`${p.entries.length} video${p.entries.length === 1 ? '' : 's'}${total ? `, ${formatTime(total)}` : ''}`} onPress={() => setAt(p.id)} />;
         })}
         {!shown.length && <Text style={[ui.text, { paddingTop: 8 }]}>{lists.all.length ? 'Nothing here matches.' : 'Put videos and links together to play them one after another.'}</Text>}
       </ScrollView>
+      <Fab icon="plus" label="New playlist" onPress={() => setAsk('new')} />
       {ask === 'new' && <Sheet title="New playlist" onClose={close}><Ask label="Name" button="Create" onSubmit={(name) => { setAt(lists.create(name)); close(); }} /></Sheet>}
     </>
   );
@@ -200,16 +212,14 @@ const shuffle = <T,>(list: T[]) => {
 /** Choosing several videos at once. */
 function Picker({ phone, have, seen, onAdd, onClose }: { phone: Phone; have: Entry[]; seen: Seen; onAdd: (list: Entry[]) => void; onClose: () => void }) {
   const [picked, setPicked] = useState<Entry[]>([]), tools = useTools();
-  const shown = useShown(phone.videos, tools, seen);
+  const shown = useShown(phone.videos, tools, seen), there = useMemo(() => new Set(have.map((e) => e.id)), [have]);
+  const toggle = useStable((e: Entry) => { if (!there.has(e.id)) setPicked((list) => (list.includes(e) ? list.filter((x) => x !== e) : [...list, e])); });
   if (phone.access !== 'granted') return <><Bar title="Add videos" onBack={onClose} /><Allow phone={phone} /></>;
   return (
     <>
       <Bar title="Add videos" onBack={onClose} search={tools.search} filter={{ on: tools.filtered, open: tools.open }} />
       <FlatList data={shown} keyExtractor={(e) => e.id} contentContainerStyle={ui.list} keyboardShouldPersistTaps="handled" initialNumToRender={10} windowSize={7} ListEmptyComponent={<Text style={ui.text}>Nothing here matches.</Text>}
-        renderItem={({ item }) => {
-          const there = have.some((e) => e.id === item.id), on = picked.includes(item);
-          return <VideoRow entry={item} checked={there || on} onPress={() => { if (!there) setPicked(on ? picked.filter((e) => e !== item) : [...picked, item]); }} />;
-        }} />
+        renderItem={({ item }) => <VideoRow entry={item} checked={there.has(item.id) || picked.includes(item)} onPress={toggle} />} />
       <View style={{ padding: 14 }}><Primary label={picked.length ? `Add ${picked.length} video${picked.length === 1 ? '' : 's'}` : 'Choose videos to add'} onPress={() => { if (picked.length) onAdd(picked); }} /></View>
       {tools.sheet}
     </>

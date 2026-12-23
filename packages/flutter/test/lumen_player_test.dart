@@ -370,6 +370,14 @@ void main() {
   testWidgets('swipes the left side for brightness and the right for volume', (t) async {
     final c = await start(t);
     expect(find.bySemanticsLabel('Brightness'), findsOneWidget);
+    final rail = t.getRect(find.bySemanticsLabel('Volume'));
+    await t.tapAt(rail.center);
+    await wait(t, 2);
+    expect(c.volume.value, closeTo(.5, .1), reason: 'touching the slider sets it');
+    await t.dragFrom(rail.center, const Offset(0, -150));
+    await wait(t, 2);
+    expect(c.volume.value, 1);
+    expect(c.controlsVisible.value, isTrue);
     await t.pump(const Duration(seconds: 4));
     await wait(t, 3);
     expect(c.brightness.value, .6);

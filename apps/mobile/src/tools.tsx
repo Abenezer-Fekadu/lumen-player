@@ -46,11 +46,11 @@ export type Tools = ReturnType<typeof useTools>;
 
 export function useShown(entries: Entry[], tools: Tools, seen: Seen): Entry[] {
   const { sort, state, length, quality, search: { value: query } } = tools;
-  const sizes = useSizes(entries, sort === 'size');
+  const sizes = useSizes(entries, sort === 'size' && entries.some((e) => e.size === undefined));
   return useMemo(() => {
     const at = (e: Entry) => seen.get(e.id)?.at ?? 0;
     const by: Record<Sort, (a: Entry, b: Entry) => number> = {
-      added: () => 0, size: (a, b) => (sizes?.get(b.id) ?? 0) - (sizes?.get(a.id) ?? 0), name: byName, modified: (a, b) => (b.modified ?? 0) - (a.modified ?? 0), duration: (a, b) => (b.duration ?? 0) - (a.duration ?? 0), watched: (a, b) => at(b) - at(a),
+      added: () => 0, size: (a, b) => (b.size ?? sizes?.get(b.id) ?? 0) - (a.size ?? sizes?.get(a.id) ?? 0), name: byName, modified: (a, b) => (b.modified ?? 0) - (a.modified ?? 0), duration: (a, b) => (b.duration ?? 0) - (a.duration ?? 0), watched: (a, b) => at(b) - at(a),
     };
     return entries.filter((e) => {
       const h = seen.get(e.id), min = (e.duration || h?.duration || 0) / 60, q = qualityOf(e);

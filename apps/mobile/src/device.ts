@@ -2,8 +2,9 @@ import * as DocumentPicker from 'expo-document-picker';
 import { Directory, File, Paths } from 'expo-file-system';
 import { Album, Asset, AssetField, getPermissionsAsync, MediaType, Query, requestPermissionsAsync, type AssetMetadata } from 'expo-media-library';
 import { isAvailableAsync, shareAsync } from 'expo-sharing';
+import { requireNativeModule } from 'expo';
 import { Linking, Platform } from 'react-native';
-import { byName, isAudio, isVideo, type Details, type Entry, type Listing, type Near, type Place } from './model';
+import { byName, isAudio, isVideo, toLibrary, type Details, type Entry, type Found, type Library, type Listing, type Near, type Place } from './model';
 
 // Everything that asks the phone. `device.web.ts` stands in for it when the interface is opened in a browser.
 
@@ -20,31 +21,44 @@ const entry = (a: AssetMetadata): Entry => ({
   duration: (a.duration ?? 0) / 1000, modified: a.modificationTime ?? 0, width: a.width ?? 0, height: a.height ?? 0,
 });
 const videos = () => new Query().eq(AssetField.MEDIA_TYPE, MediaType.VIDEO).orderBy({ key: AssetField.MODIFICATION_TIME, ascending: false });
-export const allVideos = async (): Promise<Entry[]> => (await videos().exeForMetadata()).map(entry);
 
-/** Folders on the device that have videos in them. */
-export async function albums(): Promise<Place[]> {
-  const list = (await Album.getAlbumsMetadata()).filter((a) => a.title);
-  const found = await Promise.all(list.map(async (a): Promise<Place> => ({ id: a.id, name: a.title, kind: 'album', count: (await videos().album(new Album(a.id)).exeForMetadata()).length })));
-  return found.filter((p) => p.count).sort(byName);
+const android = Platform.OS === 'android' ? requireNativeModule<{ videos(): Promise<string>; list(folder: string): Promise<string> }>('LumenLibrary') : null;
+let last: { text: string; library: Library } | null = null;
+/** Every video on the phone and the folders they are in. Gives the same object again when nothing changed. */
+export async function library(): Promise<Library> {
+  if (android) {
+    const text = await android.videos();
+    if (text !== last?.text) last = { text, library: toLibrary(JSON.parse(text) as Found[]) };
+    return last.library;
+  }
+  const all = (await videos().exeForMetadata()).map(entry), inside = new Map<string, Entry[]>(), albums: Place[] = [];
+  for (const a of await Album.getAlbumsMetadata()) {
+    if (!a.title || inside.has(a.id)) continue;
+    const list = (await videos().album(new Album(a.id)).exeForMetadata()).map(entry);
+    inside.set(a.id, list);
+    if (list.length) albums.push({ id: a.id, name: a.title, kind: 'album', count: list.length });
+  }
+  return { videos: all, albums: albums.sort(byName), inside };
 }
 
 export async function open(place: Place): Promise<Listing> {
-  if (place.kind === 'album') return { places: [], near: [], entries: (await videos().album(new Album(place.id)).exeForMetadata()).map(entry) };
-  const all = new Directory(place.id).list().filter((f) => !f.name.startsWith('.')), files = all.filter((f): f is File => f instanceof File);
-  const video = files.filter((f) => isVideo(f.name)), playable = video.length ? video : files.filter((f) => isAudio(f.name));
+  if (place.kind === 'album') return { places: [], near: [], entries: (await library()).inside.get(place.id) ?? [] };
+  const found = android ? JSON.parse(await android.list(place.id)) as Item[] : new Directory(place.id).list().map((f): Item => ({ uri: f.uri, name: f.name, folder: f instanceof Directory }));
+  const all = found.filter((f) => !f.name.startsWith('.')), files = all.filter((f) => !f.folder);
+  const video = files.filter((f) => isVideo(f.name)), playable = video.length ? video : files.filter((f) => isAudio(f.name)), chosen = new Set(playable);
   return {
-    places: all.filter((f) => f instanceof Directory).map((d): Place => ({ id: d.uri, name: d.name, kind: 'folder' })).sort(byName),
-    entries: playable.map((f): Entry => ({ id: `file:${f.uri}`, ref: `folder:${JSON.stringify([place, f.name])}`, name: f.name, uri: f.uri, thumb: isVideo(f.name) ? f.uri : '' })).sort(byName),
-    near: files.filter((f) => !playable.includes(f)).map((f) => ({ name: f.name, uri: f.uri })),
+    places: all.filter((f) => f.folder).map((d): Place => ({ id: d.uri, name: d.name, kind: 'folder' })).sort(byName),
+    entries: playable.map((f): Entry => ({ id: `file:${f.uri}`, ref: `folder:${JSON.stringify([place, f.name])}`, name: f.name, uri: f.uri, thumb: isVideo(f.name) ? f.uri : '', size: f.size, modified: f.modified, path: f.path })).sort(byName),
+    near: files.filter((f) => !chosen.has(f)).map((f) => ({ name: f.name, uri: f.uri })),
   };
 }
+interface Item { uri: string; name: string; folder: boolean; size?: number; modified?: number; path?: string }
 /** Null when cancelled. */
 export async function pickFolder(): Promise<Place | null> {
   try { const d = await Directory.pickDirectoryAsync(); return { id: d.uri, name: d.name || 'Folder', kind: 'folder' }; } catch { return null; }
 }
 
-export const addressOf = async (e: Entry): Promise<string> => e.uri ?? new Asset(e.id.slice(6)).getUri();
+export const addressOf = async (e: Entry): Promise<string> => e.uri ?? (android ? e.id.slice(6) : new Asset(e.id.slice(6)).getUri());
 export const nameOf = (id: string) => new Asset(id).getFilename();
 export const readText = (uri: string) => new File(uri).text();
 

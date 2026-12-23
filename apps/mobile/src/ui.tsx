@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from 'react';
 import { KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
@@ -83,7 +83,7 @@ export function Row({ icon, thumb, title, detail, note, badge, large, entry, onP
       <Pressable accessibilityRole={checked === undefined ? 'button' : 'checkbox'} accessibilityState={{ checked }} onPress={onPress} onLongPress={action?.icon === 'more' ? action.run : undefined} style={({ pressed }) => [ui.press, large && ui.card, pressed && { opacity: 0.6 }]}>
         <View style={picture ? [ui.thumb, large && ui.big] : ui.lead}>
           <Glyph name={icon} color={icon === 'folder' ? c.accent : c.dim} size={icon === 'folder' ? 28 : 24} />
-          {picture && !!thumb && <Image source={{ uri: thumb }} style={StyleSheet.absoluteFill} contentFit="cover" recyclingKey={thumb} cachePolicy="disk" accessible={false} />}
+          {picture && !!thumb && <Image source={{ uri: thumb }} style={StyleSheet.absoluteFill} contentFit="cover" recyclingKey={thumb} cachePolicy="memory-disk" accessible={false} />}
           {!!badge && <Text style={ui.badge}>{badge}</Text>}
           {picture && entry && <View style={ui.track}><View style={[ui.fill, { width: percent(entry) }]} /></View>}
         </View>
@@ -144,6 +144,20 @@ export const Pills = <K extends string>({ options, keys = Object.keys(options) a
   <View style={ui.pills}>{keys.map((k) => <Pill key={k} label={options[k]} on={on(k)} many={many} onPress={() => press(k)} />)}</View>
 );
 
+/** The main thing to do on a screen, always in reach of the thumb. */
+export const Fab = ({ icon, label, onPress }: { icon: Icon; label: string; onPress: () => void }) => (
+  <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [ui.fab, pressed && { transform: [{ scale: 0.96 }] }]}>
+    <Glyph name={icon} size={22} color={c.onAccent} /><Text style={ui.primaryText}>{label}</Text>
+  </Pressable>
+);
+
+/** The same function every time, running the latest version, so that rows do not have to be drawn again. */
+export function useStable<A extends unknown[], R>(run: (...a: A) => R): (...a: A) => R {
+  const latest = useRef(run);
+  latest.current = run;
+  return useCallback((...a: A) => latest.current(...a), []);
+}
+
 export type Tab = 'videos' | 'folders' | 'network' | 'playlists' | 'history';
 const tabs: [Tab, string, Icon][] = [['videos', 'Videos', 'file'], ['folders', 'Folders', 'folder'], ['network', 'Network', 'globe'], ['playlists', 'Playlists', 'list'], ['history', 'History', 'clock']];
 export function TabBar({ tab, onTab }: { tab: Tab; onTab: (t: Tab) => void }) {
@@ -169,7 +183,8 @@ export const ui = StyleSheet.create({
   icon: { width: 44, height: 48, alignItems: 'center', justifyContent: 'center' },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 42, paddingHorizontal: 14, borderRadius: 12, backgroundColor: c.raised },
   box: { width: 24, height: 24, borderRadius: 7, borderWidth: 2, borderColor: c.dim, alignItems: 'center', justifyContent: 'center' },
-  list: { paddingHorizontal: 20, paddingBottom: 28, width: '100%', maxWidth: 760, alignSelf: 'center' },
+  fab: { position: 'absolute', right: 18, bottom: 18, height: 56, paddingLeft: 18, paddingRight: 22, borderRadius: 18, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: c.accent, elevation: 6, boxShadow: '0 4px 14px rgba(0,0,0,0.45)' },
+  list: { paddingHorizontal: 20, paddingBottom: 96, width: '100%', maxWidth: 760, alignSelf: 'center' },
   heading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingBottom: 8, marginTop: 28 },
   headingText: { color: c.ink, fontWeight: '700', fontSize: 16 },
   text: { color: c.dim, fontSize: 15, lineHeight: 22 },
