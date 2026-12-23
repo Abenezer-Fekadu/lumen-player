@@ -16,6 +16,7 @@ A video player for links and local files. Use it as a finished app, or put it in
 ```sh
 npm install
 npm run dev                                  # web app
+npm run build -w lumen-web-app               # also writes apps/web/dist/lumen-player.html, which opens without a server
 npm run build && npm run android -w lumen-mobile-app   # or: ios (needs a Mac with Xcode)
 cd packages/flutter/example && flutter run   # Flutter example
 ```
