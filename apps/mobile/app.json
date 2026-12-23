@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Lumen Player", "slug": "lumen-player", "version": "0.3.2", "scheme": "lumen",
+    "name": "Lumen Player", "slug": "lumen-player", "version": "0.4.0", "scheme": "lumen",
     "orientation": "default", "backgroundColor": "#0c0d10", "icon": "./assets/icon.png",
     "ios": {
       "bundleIdentifier": "app.lumen.player", "supportsTablet": true,
@@ -15,7 +15,9 @@
       "adaptiveIcon": { "foregroundImage": "./assets/icon-foreground.png", "monochromeImage": "./assets/icon-foreground.png", "backgroundColor": "#000000" },
       "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW", "android.permission.WRITE_SETTINGS"],
       "intentFilters": [
-        { "action": "VIEW", "category": ["DEFAULT", "BROWSABLE"], "data": [{ "scheme": "content", "mimeType": "video/*" }, { "scheme": "file", "mimeType": "video/*" }] },
+        { "action": "VIEW", "category": ["DEFAULT", "BROWSABLE"], "data": [{ "scheme": "content", "mimeType": "video/*" }, { "scheme": "file", "mimeType": "video/*" }, { "scheme": "content", "mimeType": "audio/*" }, { "scheme": "file", "mimeType": "audio/*" }, { "scheme": "content", "mimeType": "application/ogg" }] },
+        { "action": "SEND", "category": ["DEFAULT"], "data": [{ "mimeType": "video/*" }, { "mimeType": "audio/*" }, { "mimeType": "application/ogg" }, { "mimeType": "text/plain" }] },
+        { "action": "SEND_MULTIPLE", "category": ["DEFAULT"], "data": [{ "mimeType": "video/*" }, { "mimeType": "audio/*" }] },
         { "action": "VIEW", "category": ["DEFAULT", "BROWSABLE"], "data": [
           { "scheme": "https", "mimeType": "video/*" }, { "scheme": "http", "mimeType": "video/*" },
           { "scheme": "https", "mimeType": "application/x-mpegURL" }, { "scheme": "https", "mimeType": "application/vnd.apple.mpegurl" }] }
@@ -27,6 +29,7 @@
       ["expo-build-properties", { "android": { "usesCleartextTraffic": true } }],
       "expo-screen-orientation",
       "./plugins/storage.js",
+      "./plugins/launch.js",
       "./plugins/updates.js",
       ["expo-media-library", {
         "granularPermissions": ["video"], "preventAutomaticLimitedAccessAlert": true, "savePhotosPermission": false,

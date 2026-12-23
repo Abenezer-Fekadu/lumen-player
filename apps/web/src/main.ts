@@ -1,5 +1,5 @@
 import {
-  browserFiles, createPlayer, defaultConfig, getSetting, getTheme, historyLabel, icons, openFiles, playerColours, publicSubtitles, settingGroups, themes, upgradeOptions, withSetting,
+  browserFiles, createPlayer, defaultConfig, getSetting, getTheme, historyLabel, icons, offered, openFiles, playerColours, publicSubtitles, settingGroups, themes, upgradeOptions, withSetting,
   readSubtitle, type HistoryEntry, type MediaItem, type PlayerOptions, type PlayerPlugin,
 } from '@lumen-player/web';
 import { createLibrary, el, glyph, progress } from './library';
@@ -160,7 +160,7 @@ function change(path: string, value: unknown) {
 }
 
 function drawSettings() {
-  $('custom').replaceChildren(...settingGroups.map(({ title, about, icon, fields }) => el('details', { name: 'settings' }, el('summary', {}, glyph(icon), el('span', {}, el('b', {}, title), el('small', {}, about))), title === 'Appearance' && themeCards(), ...fields.filter((f) => f.on !== 'native').map((f) => {
+  $('custom').replaceChildren(...settingGroups.filter((g) => g.fields.some((f) => offered(f, 'web'))).map(({ title, about, icon, fields }) => el('details', { name: 'settings' }, el('summary', {}, glyph(icon), el('span', {}, el('b', {}, title), el('small', {}, about))), title === 'Appearance' && themeCards(), ...fields.filter((f) => offered(f, 'web')).map((f) => {
     const now = f.path === 'theme.accent' ? getTheme(look.id, look.accent).accent : getSetting(player.config, f.path);
     let input: HTMLElement;
     if (f.type === 'select') {

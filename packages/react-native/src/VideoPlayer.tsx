@@ -15,6 +15,7 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import Svg, { Defs, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { ExpoVideoEngine } from './engine';
 import { media } from './media';
+import { Music } from './Music';
 import { Still, useStill } from './Still';
 
 /** Re-renders only when the selected value changes. */
@@ -108,7 +109,7 @@ const release = () => { void Orientation.unlockAsync().catch(() => {}); };
 function Surface({ player, edge, onClose, children }: { player: Player; edge: boolean; onClose?: () => void; children?: ReactNode }) {
   const engine = player.engine as ExpoVideoEngine;
   const s = usePlayerState(player, (x) => ({
-    fit: x.fit, w: x.videoWidth, h: x.videoHeight, audioOnly: x.audioOnly, cast: x.cast.status, visible: x.controlsVisible, status: x.status, error: x.error, locked: x.locked, pip: x.pip,
+    fit: x.fit, w: x.videoWidth, h: x.videoHeight, audioOnly: x.audioOnly || isMusic(player), cast: x.cast.status, visible: x.controlsVisible, status: x.status, error: x.error, locked: x.locked, pip: x.pip,
     poster: !x.started ? x.item?.poster : undefined, busy: x.status === 'loading' ? x.wantsPlay : x.status === 'ready' && x.waiting,
   }));
   const [menu, setMenu] = useState<MenuPage | null>(null);
@@ -117,6 +118,8 @@ function Surface({ player, edge, onClose, children }: { player: Player; edge: bo
   const pad = edge ? insets : { top: 0, bottom: 0, left: 0, right: 0 };
   const { theme } = player.config;
   const [area, setArea] = useState({ width: 0, height: 0 }), away = s.audioOnly || s.cast !== 'off';
+  // On another screen, or in a small box in a page, the usual controls do.
+  const music = edge && s.audioOnly && s.cast === 'off';
   const { mode, size } = fitBox(s.fit, area, { width: s.w, height: s.h }, PixelRatio.get());
 
   const open = (page: MenuPage) => { opener.current = page; setMenu(page); };
@@ -143,16 +146,16 @@ function Surface({ player, edge, onClose, children }: { player: Player; edge: bo
         surfaceType="surfaceView"
       />
       {s.poster && <Image source={{ uri: s.poster }} style={StyleSheet.absoluteFill} resizeMode={mode === 'fill' ? 'stretch' : mode} />}
-      {away && !s.pip && <Elsewhere player={player} />}
+      {away && !music && !s.pip && <Elsewhere player={player} />}
       {!s.pip && (
         <>
-          <Cues player={player} raised={s.visible && !s.locked} pad={pad} />
-          <Gestures player={player} edge={edge} pad={pad} />
+          {!music && <Cues player={player} raised={s.visible && !s.locked} pad={pad} />}
+          {!music && <Gestures player={player} edge={edge} pad={pad} />}
           {children}
-          {s.busy && <Spinner color={theme.accent} />}
+          {s.busy && !music && <Spinner color={theme.accent} />}
           {s.status === 'error' && s.error
             ? <ErrorCard player={player} message={player.labels.errors[s.error.code]} pad={pad} onClose={onClose} />
-            : s.status !== 'idle' && (s.locked
+            : s.status !== 'idle' && (music ? <Music player={player} pad={pad} busy={s.busy} showsPicture={!isMusic(player) && !!player.engine.setPicture} onMenu={open} onClose={onClose} /> : s.locked
               ? s.visible && <Unlock player={player} bottom={pad.bottom} />
               // Unmounted while hidden, so playing a film costs no rendering at all.
               : s.visible && <Controls player={player} edge={edge} pad={pad} busy={s.busy} onMenu={open} onClose={onClose} />)}
@@ -165,9 +168,12 @@ function Surface({ player, edge, onClose, children }: { player: Player; edge: bo
   );
 }
 
+/** A file that has only sound. */
+const isMusic = (player: Player) => !!(player.engine as Partial<ExpoVideoEngine>).music;
+
 /** Stands in for the picture while only the sound plays, or another screen shows it. */
 function Elsewhere({ player }: { player: Player }) {
-  const s = usePlayerState(player, (x) => ({ item: x.item, cast: x.cast }));
+  const s = usePlayerState(player, (x) => ({ item: x.item, cast: x.cast, music: isMusic(player) }));
   const { theme, incognito } = player.config, { labels: l } = player, casting = s.cast.status !== 'off';
   const [uri] = useStill(incognito ? undefined : s.item?.picture || s.item?.poster);
   return (
@@ -176,7 +182,7 @@ function Elsewhere({ player }: { player: Player }) {
       <View style={[styles.center, { gap: 12, paddingHorizontal: 40, marginTop: -190 }]}>
         <Icon path={casting ? icons.cast : icons.audio} size={38} color={theme.accent} />
         <Text accessibilityLiveRegion="polite" style={{ color: theme.foreground, fontSize: 16, fontWeight: '600', textAlign: 'center' }}>
-          {casting ? fill(s.cast.status === 'on' ? l.casting : l.connecting, s.cast.device ?? '') : l.audioOnly}
+          {casting ? fill(s.cast.status === 'on' ? l.casting : l.connecting, s.cast.device ?? '') : s.music ? s.item?.title : l.audioOnly}
         </Text>
       </View>
     </View>
@@ -217,7 +223,7 @@ function Ambient({ player }: { player: Player }) {
   );
 }
 
-const Icon = memo(({ path, size, color }: { path: string; size: number; color: string }) => (
+export const Icon = memo(({ path, size, color }: { path: string; size: number; color: string }) => (
   <Svg width={size} height={size} viewBox="0 0 24 24"><Path d={path} fill={color} /></Svg>
 ));
 
@@ -245,7 +251,7 @@ const Badge = ({ text, size, color }: { text: string; size: number; color: strin
   <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.center]}><Text allowFontScaling={false} style={{ fontSize: size * 0.27, lineHeight: size * 0.36, letterSpacing: -0.3, fontWeight: '800', color }}>{text}</Text></View>
 );
 
-interface Pad { top: number; bottom: number; left: number; right: number }
+export interface Pad { top: number; bottom: number; left: number; right: number }
 
 function Controls({ player, edge, pad, busy, onMenu, onClose }: { player: Player; edge: boolean; pad: Pad; busy: boolean; onMenu(p: MenuPage): void; onClose?: () => void }) {
   const s = usePlayerState(player, (x) => ({
@@ -271,7 +277,7 @@ function Controls({ player, edge, pad, busy, onMenu, onClose }: { player: Player
   const room = Math.floor(((edge ? width : 360) - pad.left - pad.right - 16) / (44 * theme.scale) - (low && (c.seekButtons || c.playButton) ? (c.seekButtons ? 2.1 : 0) + (c.playButton ? 1 : 0) : c.time ? 2.6 : 0));
   const wanted = Object.values(have).filter(Boolean).length + Number(c.lock) + Number(c.fullscreen) + s.custom.filter((x) => (x.slot ?? 'bottom') === 'bottom').length;
   if (wanted > room) have.audio = false;
-  const sleeping = s.sleep !== null, beside = [!!onClose, offersCast(player), offersSnapshot(player), pip, offersEpisodes(player), c.settings].filter(Boolean).length + s.custom.length;
+  const sleeping = s.sleep !== null, beside = [!!onClose, offersCast(player), offersSnapshot(player), pip || s.audioOnly, offersEpisodes(player), c.settings].filter(Boolean).length + s.custom.length;
   // The title keeps some room for itself.
   const roomy = width - pad.left - pad.right - 16 - (beside + 1) * 44 * theme.scale > 120;
   // Upright there is no room beside that many buttons, but plenty under them.
@@ -298,6 +304,7 @@ function Controls({ player, edge, pad, busy, onMenu, onClose }: { player: Player
           </Pressable>
         )}
         {offersSnapshot(player) && <Button player={player} icon={icons.camera} label={l.snapshot} onPress={() => void player.snapshot()} />}
+        {s.audioOnly && !isMusic(player) && player.engine.setPicture && <Button player={player} icon={icons.file} label={l.showPicture} onPress={() => player.setAudioOnly(false)} />}
         {pip && <Button player={player} icon={icons.pip} label={l.pip} onPress={() => void Promise.resolve(player.setPip(true)).catch(() => {})} />}
         {offersEpisodes(player) && <Button player={player} icon={icons.list} label={l.episodes} onPress={() => onMenu('episodes')} />}
         {c.airplay && Platform.OS === 'ios' && <VideoAirPlayButton tint={theme.foreground} activeTint={theme.accent} prioritizeVideoDevices style={styles.airplay} />}

@@ -69,6 +69,9 @@ const section = (id: string, text: string, rows: MenuRow[]): MenuRow[] => (rows.
 /** What viewers want to change without leaving the video. */
 const handy = ['seekStep', 'seekBackStep', 'gestures.longPressRate', 'gestures.doubleTapSeek', 'layout.seekButtons', 'layout.sliderShade', 'hideDelay'];
 
+/** For the ears, in the menu for audio. */
+const sounds = ['audio.equaliser', 'audio.boost', 'audio.level', 'audio.skipSilence'];
+
 const signed = (n: number) => `${n > 0 ? '+' : ''}${n.toFixed(2)} s`;
 
 const speedLabel = (player: Player, rate: number) => (rate === 1 ? player.labels.normal : `${rate}×`);
@@ -153,6 +156,7 @@ export function menuRows(player: Player, page: MenuPage): MenuRow[] {
       return [
         ...section('#choose', l.choose, s.audioTracks.map((t) => ({ kind: 'choice', id: t.id, label: t.label, selected: t.id === s.audioTrackId, select: () => player.setAudioTrack(t.id) }))),
         ...section('#adjust', l.adjust, adjust),
+        ...section('#sound', l.sound, player.engine.tunes ? settingGroups.flatMap((g) => g.fields).filter((f) => sounds.includes(f.path)).map((f) => settingRow(player, f)) : []),
         ...section('#get', l.getAudio, player.canAddAudio ? [{ kind: 'action', id: 'addAudio', icon: 'folder', label: l.addAudio, run: () => void player.pickTracks('audio') }] : []),
       ];
     }
@@ -224,7 +228,10 @@ export function menuRows(player: Player, page: MenuPage): MenuRow[] {
       );
       if (search.error) rows.push({ kind: 'note', id: 'error', text: l.subtitleErrors[search.error] });
       if (search.status === 'loading') rows.push({ kind: 'note', id: 'busy', text: l.searching });
-      if (search.status === 'ready' && !search.results.length) rows.push({ kind: 'note', id: 'none', text: l.noSubtitles });
+      if (search.status === 'ready' && !search.results.length) {
+        rows.push({ kind: 'note', id: 'none', text: l.noSubtitles });
+        if (search.language !== 'en') rows.push({ kind: 'action', id: 'english', label: fill(l.searchIn, languageName('en')), run: () => void player.searchSubtitles({ language: 'en' }) });
+      }
       return [...rows, ...search.results.map((r): MenuRow => ({
         kind: 'choice', id: r.id, label: r.label, detail: r.detail, selected: false, busy: search.busyId === r.id, select: () => void player.downloadSubtitle(r.id),
       }))];

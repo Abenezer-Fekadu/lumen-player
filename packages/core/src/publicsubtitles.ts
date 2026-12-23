@@ -6,6 +6,8 @@ export interface PublicSubtitlesOptions {
   catalogue?: string;
   /** Lists the subtitles of a title. Any subtitle add-on of the Stremio protocol works. */
   subtitles?: string;
+  /** Milliseconds to wait for an answer, before asking once more. */
+  patience?: number;
 }
 
 interface Meta { id: string; imdb_id?: string; name: string; releaseInfo?: string }
@@ -30,11 +32,17 @@ const words = (s: string) => plain(s).split(' ').filter(Boolean);
 const shared = (a: string, b: string) => { const have = new Set(words(b)), all = words(a); return all.length ? all.filter((w) => have.has(w)).length / all.length : 0; };
 
 /** Subtitles without an account or a key, from the public add-on services that also serve Stremio. */
-export function publicSubtitles({ catalogue = 'https://v3-cinemeta.strem.io', subtitles = 'https://opensubtitles-v3.strem.io' }: PublicSubtitlesOptions = {}): SubtitleProvider {
+export function publicSubtitles({ catalogue = 'https://v3-cinemeta.strem.io', subtitles = 'https://opensubtitles-v3.strem.io', patience = 10_000 }: PublicSubtitlesOptions = {}): SubtitleProvider {
   const links = new Map<string, string>();
   const get = async (url: string) => {
+    // A phone between two networks can leave a request open for good, so ask twice and wait only so long.
+    const ask = () => {
+      let timer: ReturnType<typeof setTimeout>;
+      const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error('timeout')), patience); });
+      return Promise.race([fetch(url), late]).finally(() => clearTimeout(timer));
+    };
     let res: Response;
-    try { res = await fetch(url); } catch { throw new SubtitleError('network'); }
+    try { res = await ask().catch(ask); } catch { throw new SubtitleError('network'); }
     if (res.status === 429) throw new SubtitleError('limit');
     if (!res.ok) throw new SubtitleError('network');
     return res;
@@ -56,7 +64,10 @@ export function publicSubtitles({ catalogue = 'https://v3-cinemeta.strem.io', su
     name: 'OpenSubtitles',
     async search(query: SubtitleQuery) {
       const { season, episode, language } = query, series = episode !== undefined, at = `${season ?? 1}:${episode}`;
-      const found = await titles(query, series ? 'series' : 'movie');
+      const kind = series ? 'series' : 'movie';
+      let found = await titles(query, kind);
+      // File names often say more than the title. What is too much stands at the end.
+      for (let left = words(query.title), n = 0; !found.length && left.length > 1 && n < 3; n++) found = await titles({ ...query, title: (left = left.slice(0, -1)).join(' ') }, kind);
       const lists = await Promise.allSettled(found.map((m) => json<{ subtitles?: Sub[] }>(`${subtitles}/subtitles/${series ? 'series' : 'movie'}/${m.imdb_id ?? m.id}${series ? `:${at}` : ''}.json`)));
       const failed = lists.find((x) => x.status === 'rejected');
       if (failed && lists.every((x) => x.status === 'rejected')) throw failed.reason;

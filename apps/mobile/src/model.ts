@@ -52,3 +52,13 @@ export function toLibrary(found: Found[]): Library {
   for (const a of albums) a.count = inside.get(a.id)!.length;
   return { videos, albums: albums.sort((a, b) => byName(a, b) || byName({ name: a.where! }, { name: b.where! })), inside };
 }
+
+/** The videos and folders to list, without the folders that the viewer left out. */
+export function shownOf({ videos, albums, inside }: Library, hidden: string[]): Pick<Library, 'videos' | 'albums'> {
+  const out = albums.filter((a) => hidden.includes(a.id));
+  if (!out.length) return { videos, albums };
+  const shown = albums.filter((a) => !out.includes(a)), gone = new Set(out.flatMap((a) => inside.get(a.id) ?? []).map((e) => e.id));
+  // On iPhones a video can be in several albums. One that is shown is enough.
+  for (const a of shown) for (const e of inside.get(a.id) ?? []) gone.delete(e.id);
+  return { videos: videos.filter((e) => !gone.has(e.id)), albums: shown };
+}

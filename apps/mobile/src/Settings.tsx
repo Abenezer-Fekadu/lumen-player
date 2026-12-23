@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { findSettings, getSetting, getTheme, matters, settingGroups, settingParts, SubtitleText, themes, type AppTheme, type Player, type SettingField, type SettingGroup } from '@lumen-player/react-native';
+import { findSettings, getSetting, getTheme, matters, offered, settingGroups, settingParts, SubtitleText, themes, type AppTheme, type Player, type SettingField, type SettingGroup, type Where } from '@lumen-player/react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { About } from './About';
 import { News } from './News';
 import { VideoRow } from './FileList';
 import type { Entry } from './model';
-import { useBack } from './screens';
+import { FolderChoice } from './folders';
+import { useBack, type Phone } from './screens';
 import { themed, useLook } from './theme';
 import { c, Card, confirm, Glyph, IconButton, Option, Pills, Sheet, Tile, Toggle, ui } from './ui';
 import { version, type Updates } from './updates';
@@ -30,12 +31,13 @@ const ThemeCard = ({ t, on, onPress }: { t: AppTheme; on: boolean; onPress: () =
 );
 
 /** The pages, by what they are about. */
-const shelves: [title: string, pages: string[]][] = [['Player', ['Playback', 'Gestures', 'Buttons']], ['Look', ['Appearance', 'Subtitles']], ['Battery and privacy', ['Battery', 'Privacy']]];
-const aboutLine = `Version ${version}, updates, libraries`, ABOUT = 'About', NEWS = 'What is new';
+const shelves: [title: string, pages: string[]][] = [['Player', ['Playback', 'Audio', 'Gestures', 'Buttons']], ['Look', ['Appearance', 'Subtitles']], ['Battery and privacy', ['Battery', 'Privacy']]];
+const aboutLine = `Version ${version}, updates, libraries`, ABOUT = 'About', NEWS = 'What is new', FOLDERS = 'Folders';
+const where: Where = Platform.OS === 'ios' || Platform.OS === 'android' ? Platform.OS : 'web';
 
 /** Draws the settings that the player describes as data, so new ones show up here by themselves. */
-export function Settings({ player, onTheme, onChange, onReset, updates, onUpdates, onClose, active }: {
-  player: Player; onTheme: (id: string) => void; onChange: (path: string, value: unknown) => void; onReset: () => void; updates: Updates; onUpdates: () => void; onClose: () => void; active: boolean;
+export function Settings({ player, phone, onTheme, onChange, onReset, updates, onUpdates, onClose, active }: {
+  player: Player; phone: Phone; onTheme: (id: string) => void; onChange: (path: string, value: unknown) => void; onReset: () => void; updates: Updates; onUpdates: () => void; onClose: () => void; active: boolean;
 }) {
   const [, redraw] = useState(0), { look } = useLook();
   const [choosing, setChoosing] = useState<Extract<SettingField, { type: 'select' }> | null>(null);
@@ -85,9 +87,11 @@ export function Settings({ player, onTheme, onChange, onReset, updates, onUpdate
 
   const page = settingGroups.find((g) => g.title === section), theme = themes.find((t) => t.id === look.id) ?? themes[0];
   const back = () => { if (section) setSection(section === NEWS ? ABOUT : null); else if (query) setQuery(''); else onClose(); };
-  const found = findSettings(query, Platform.OS !== 'web'), native = (f: SettingField) => Platform.OS !== 'web' || f.on !== 'native';
+  const found = findSettings(query, where), native = (f: SettingField) => offered(f, where);
+  const works = (title: string) => settingGroups.some((g) => g.title === title && g.fields.some(native));
   const wanted = query.trim().toLowerCase();
-  const pages = wanted ? settingGroups.filter((g) => `${g.title} ${g.about}`.toLowerCase().includes(wanted)) : [];
+  const pages = wanted ? settingGroups.filter((g) => works(g.title) && `${g.title} ${g.about}`.toLowerCase().includes(wanted)) : [];
+  const foldersFit = !!wanted && 'folders hide hidden exclude show library whatsapp'.includes(wanted);
   const aboutFits = !!wanted && `${ABOUT} updates version libraries licences device github what is new release notes`.toLowerCase().includes(wanted);
   useBack(active, 'settings', back);
   const link = (g: SettingGroup, i: number) => (
@@ -95,6 +99,14 @@ export function Settings({ player, onTheme, onChange, onReset, updates, onUpdate
       <Tile icon={g.title === 'Appearance' ? 'palette' : g.icon} color={i % 2 ? c.second : c.accent} size={42} />
       <View style={{ flex: 1, gap: 1 }}><Text style={s.name}>{g.title}</Text><Text style={ui.detail}>{g.about}</Text></View>
       {g.title === 'Appearance' && <View style={{ flexDirection: 'row' }}>{[theme.bg, c.accent, c.second].map((x, n) => <View key={n} style={[s.bead, { backgroundColor: x, marginLeft: n ? -7 : 0 }]} />)}</View>}
+      <Glyph name="chevron" size={18} />
+    </Pressable>
+  );
+  const left = phone.folders.length - phone.albums.length;
+  const foldersRow = (
+    <Pressable key={FOLDERS} accessibilityRole="button" onPress={() => setSection(FOLDERS)} style={({ pressed }) => [s.section, pressed && { backgroundColor: c.raised }]}>
+      <Tile icon="folder" size={42} />
+      <View style={{ flex: 1, gap: 1 }}><Text style={s.name}>{FOLDERS}</Text><Text style={ui.detail}>{left ? `${left} hidden` : 'Choose which ones are listed'}</Text></View>
       <Glyph name="chevron" size={18} />
     </Pressable>
   );
@@ -130,7 +142,8 @@ export function Settings({ player, onTheme, onChange, onReset, updates, onUpdate
               <TextInput value={query} onChangeText={setQuery} placeholder="Search settings" placeholderTextColor={c.dim} accessibilityLabel="Search settings" autoCorrect={false} returnKeyType="search" style={ui.searchInput} />
               {!!query && <IconButton icon="close" label="Clear search" size={16} onPress={() => setQuery('')} />}
             </View>
-            {!wanted && shelves.map(([title, names]) => <Card key={title} title={title}>{names.map((name, i) => link(settingGroups.find((g) => g.title === name)!, i))}</Card>)}
+            {!wanted && shelves.map(([title, names]) => <Card key={title} title={title}>{names.filter(works).map((name, i) => link(settingGroups.find((g) => g.title === name)!, i))}</Card>)}
+            {!wanted ? <Card title="Library">{foldersRow}</Card> : foldersFit && <Card title="Library">{foldersRow}</Card>}
             {(pages.length > 0 || aboutFits) && <Card title="Pages">{pages.map(link)}{aboutFits && aboutRow(pages.length)}</Card>}
             {found.map((g) => <Card key={g.title} title={g.title}>{g.fields.map(field)}</Card>)}
             {!!wanted && !found.length && !pages.length && !aboutFits && <Text style={s.none}>{`No setting is called “${query.trim()}”.`}</Text>}
@@ -147,6 +160,12 @@ export function Settings({ player, onTheme, onChange, onReset, updates, onUpdate
             <View accessibilityRole="radiogroup" style={s.themes}>{themes.map((t) => <ThemeCard key={t.id} t={t} on={t.id === look.id} onPress={() => { onTheme(t.id); redraw((n) => n + 1); }} />)}</View>
           </View>
         )}
+        {section === FOLDERS && (
+          <>
+            <Card title="Folders to show"><FolderChoice phone={phone} /></Card>
+            <Text style={s.note}>Videos in a folder that is switched off leave every list. The files stay on your phone.</Text>
+          </>
+        )}
         {section === ABOUT && <About updates={updates} onUpdates={onUpdates} onNews={() => setSection(NEWS)} />}
         {section === NEWS && <News updates={updates} onUpdates={onUpdates} />}
         {page && settingParts(page).map((part) => <Card key={part.title} title={part.title}>{part.fields.filter((f) => native(f) && matters(player.config, f)).map(field)}</Card>)}
@@ -160,6 +179,8 @@ export function Settings({ player, onTheme, onChange, onReset, updates, onUpdate
             </View>
           </Card>
         )}
+        {page?.title === 'Audio' && <Text style={s.note}>With sound only the picture is not decoded, which saves battery. The button with a film frame at the top of the player brings it back. Silent parts are only left out while there is no picture.</Text>}
+        {page?.title === 'Audio' && <Text style={s.note}>Lyrics come from LRCLIB, a free public service. The name of the song and its artist are sent there when you open the lyrics, which are then kept on this device.</Text>}
         {page?.title === 'Subtitles' && <Text style={s.note}>Subtitles are searched on OpenSubtitles through its public service. No account or key is needed. The title of the video is sent there when you search.</Text>}
         {page?.title === 'Privacy' && (
           <>

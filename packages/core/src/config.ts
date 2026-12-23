@@ -1,4 +1,4 @@
-import type { ErrorCode, FileAdapter, Fit, PlayerState, StorageAdapter, SubtitleErrorCode, SubtitleProvider } from './types';
+import type { ErrorCode, FileAdapter, Fit, LyricsProvider, PlayerState, StorageAdapter, SubtitleErrorCode, SubtitleProvider } from './types';
 import type { PlayerPlugin } from './player';
 
 export interface Theme {
@@ -65,7 +65,7 @@ export interface Labels {
   batterySaver: string; subtitleDelay: string; subtitleSize: string;
   live: string; retry: string; close: string; backToMenu: string; upTo: string;
   brightness: string; audioDelay: string; originalAudio: string; addAudio: string; addSubtitles: string;
-  saveSubtitles: string; findSubtitles: string; search: string; title: string; language: string; searching: string; noSubtitles: string;
+  saveSubtitles: string; findSubtitles: string; search: string; title: string; language: string; searching: string; noSubtitles: string; searchIn: string; showPicture: string; sound: string; lyrics: string; findLyrics: string; noLyrics: string; changeLyrics: string; synced: string; repeat: string; cover: string; more: string;
   subtitlesAdded: string; subtitlesSaved: string; notSaved: string; fileUnreadable: string; audioFailed: string; save: string; saveKey: string;
   markers: string; autoSkip: string; introStart: string; introEnd: string; outroStart: string; clearMarkers: string; skipped: string; markersHint: string;
   sleep: string; minutes: string; endOfVideo: string; sleeping: string; reconnecting: string;
@@ -141,6 +141,26 @@ export interface PlayerConfig {
     position: number;
   };
   labels: Labels;
+  /** Playing sound, with or without a picture (native only; the effects need Android). */
+  audio: {
+    /** How the cover of a song looks. */
+    cover: 'square' | 'disc';
+    /** Open videos as sound only. The picture is a tap away. */
+    only: boolean;
+    /** Keep playing sound without a picture when the viewer leaves the app, whatever `background` says. */
+    background: boolean;
+    /** Leave out silent parts while there is no picture. */
+    skipSilence: boolean;
+    equaliser: 'off' | 'bass' | 'treble' | 'voice' | 'soft';
+    /** Decibels louder than the file. */
+    boost: number;
+    /** Quiet parts louder and loud parts quieter. */
+    level: boolean;
+    /** Pause when headphones are taken out or lose their connection. */
+    unplug: boolean;
+    /** What happens to the sound of other apps. */
+    others: 'pause' | 'lower' | 'mix';
+  };
   power: {
     /** `auto` follows the device's battery or low-power mode. */
     saver: 'auto' | 'on' | 'off';
@@ -154,11 +174,13 @@ export interface PlayerConfig {
   storage: StorageAdapter | null;
   files: FileAdapter | null;
   subtitleProvider: SubtitleProvider | null;
+  /** Words to music. They are looked for when the viewer opens them. */
+  lyricsProvider: LyricsProvider | null;
   plugins: PlayerPlugin[];
 }
 
 export type DeepPartial<T> = {
-  [K in keyof T]?: T[K] extends unknown[] | StorageAdapter | FileAdapter | SubtitleProvider | null | ((...a: never[]) => unknown)
+  [K in keyof T]?: T[K] extends unknown[] | StorageAdapter | FileAdapter | SubtitleProvider | LyricsProvider | null | ((...a: never[]) => unknown)
     ? T[K]
     : T[K] extends object ? DeepPartial<T[K]> : T[K];
 };
@@ -178,6 +200,7 @@ export const defaultLabels: Labels = {
   brightness: 'Brightness', audioDelay: 'Delay', originalAudio: 'Original audio', addAudio: 'Add audio file', addSubtitles: 'Add subtitle file',
   saveSubtitles: 'Save subtitle file', findSubtitles: 'Find subtitles online', search: 'Search', title: 'Title', language: 'Language',
   searching: 'Searching…', noSubtitles: 'No subtitles found. Try a shorter title or another language.',
+  searchIn: 'Search in {n}', showPicture: 'Show the picture', sound: 'Sound', lyrics: 'Lyrics', findLyrics: 'Song and artist', noLyrics: 'No lyrics found. Try the name of the song and the artist.', changeLyrics: 'Find other lyrics', synced: 'In time', repeat: 'Repeat', cover: 'Change the look of the cover', more: 'More',
   subtitlesAdded: 'Subtitles added', subtitlesSaved: 'Subtitle file saved', notSaved: 'The file could not be saved',
   fileUnreadable: 'That file could not be read', audioFailed: 'That audio file could not be played', save: 'Save', saveKey: 'Save key',
   markers: 'Intro and outro', autoSkip: 'Skip automatically', introStart: 'Intro starts here', introEnd: 'Intro ends here',
@@ -226,17 +249,19 @@ export const defaultConfig: PlayerConfig = {
   },
   subtitles: { color: '#ffffff', background: '#000000', backgroundOpacity: 0.6, scale: 1, font: 'standard', bold: false, edge: 'none', edgeColor: '#000000', position: 0.05 },
   labels: defaultLabels,
+  audio: { cover: 'square', only: false, background: true, skipSilence: false, equaliser: 'off', boost: 0, level: false, unplug: true, others: 'pause' },
   power: { saver: 'auto', maxHeight: null, saverMaxHeight: 720, capToPlayerSize: true, bufferSeconds: 30 },
   storage: null,
   files: null,
   subtitleProvider: null,
+  lyricsProvider: null,
   plugins: [],
 };
 
 const isPlain = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && Object.getPrototypeOf(v) === Object.prototype;
 
-const ADAPTERS = ['storage', 'files', 'subtitleProvider'];
+const ADAPTERS = ['storage', 'files', 'subtitleProvider', 'lyricsProvider'];
 
 /** Merges plain objects deeply. Arrays, class instances and functions are replaced. */
 export function mergeConfig<T extends object>(base: T, patch: DeepPartial<T> | undefined): T {

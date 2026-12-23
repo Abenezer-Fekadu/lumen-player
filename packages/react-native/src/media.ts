@@ -4,8 +4,11 @@ import type { VideoPlayer as NativePlayer } from 'expo-video';
 import type { CastAdapter, CastDevice, CastState, EngineSink, MediaItem, SourceType } from '@lumen-player/core';
 
 interface Shown { title: string; artist: string; artwork: string; uri: string; next: boolean; previous: boolean; step: number; stepBack: number }
+interface Sound { skipSilence: boolean; equaliser: string; boost: number; level: boolean; unplug: boolean }
 interface Remote { time: number; duration: number; paused: boolean; waiting: boolean; ended: boolean; failed: boolean }
 interface Events {
+  /** Another app shared something while this one runs. Ask with `takeShared`. */
+  shared: Record<string, never>;
   command: { name: 'next' | 'previous' };
   devices: { devices: CastDevice[] };
   cast: { status: CastState['status']; device: string | null; failed: boolean };
@@ -17,6 +20,10 @@ export interface MediaModule {
   detach(): void;
   show(what: Shown | null): void;
   setPicture(on: boolean): void;
+  /** How a player sounds. */
+  tune(player: NativePlayer, sound: Sound): void;
+  /** Call this before a player other than the attached one is released. */
+  untune(player: NativePlayer): void;
   /** Answers once the phone is held this way. False when another question replaced it. */
   waitForTurn(wide: boolean): Promise<boolean>;
   /** Saves the picture on the screen among the phone's pictures. */
@@ -25,6 +32,10 @@ export interface MediaModule {
   thumb(uri: string): Promise<string | null>;
   /** The name of a file that another app handed over. */
   nameOf(uri: string): Promise<string | null>;
+  /** What another app shared with this one, once: files, or a text with a link in it. */
+  takeShared(): { files: string[]; text: string | null } | null;
+  /** What a music file says about itself. `cover` is the address of a small file, or ''. */
+  tags(uri: string): Promise<{ title: string; artist: string; album: string; cover: string }>;
   dropThumb(uri: string): void;
   /** A small picture of a moment in a video file, as an address. */
   frame(uri: string, headers: Record<string, string>, time: number, size: number): Promise<string | null>;

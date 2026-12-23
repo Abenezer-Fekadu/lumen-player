@@ -2,26 +2,32 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, AppState, BackHandler, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { formatTime, historyLabel, type HistoryEntry, type MediaItem } from '@lumen-player/react-native';
+import { FolderChoice, readHidden, writeHidden } from './folders';
 import { access, library, open, openSettings, pickFolder, type Access } from './device';
 import { FileList, VideoRow, type Actions, type Play, type Seen } from './FileList';
 import { fromHistory, fromLink } from './files';
-import type { Entry, Listing, Place } from './model';
+import { shownOf, type Entry, type Library, type Listing, type Place } from './model';
 import type { Playlists } from './playlists';
 import { samples } from './samples';
 import { useLook } from './theme';
 import { useShown, useTools } from './tools';
-import { Ask, Bar, c, Chip, confirm, Fab, Heading, LongList, Option, Primary, Row, Sheet, TextButton, Tile, Toggle, ui, useStable } from './ui';
+import { Ask, Bar, c, Chip, confirm, Fab, Glyph, Heading, LongList, Option, Primary, Row, Sheet, Tile, Toggle, ui, useStable } from './ui';
 
 // ---- what is on the phone, shared by the two file screens ----
-export interface Phone { access: Access | null; videos: Entry[]; albums: Place[]; load: (ask?: boolean) => Promise<void>; problem: boolean }
+export interface Phone { access: Access | null; videos: Entry[]; albums: Place[];
+  /** Every folder with videos, also those left out of the lists. */
+  folders: Place[]; hidden: string[]; hide: (ids: string[]) => void; load: (ask?: boolean) => Promise<void>; problem: boolean }
 export function usePhone(quiet: boolean): Phone {
-  const [state, setState] = useState<Omit<Phone, 'load'>>({ access: null, videos: [], albums: [], problem: false });
+  const [state, setState] = useState<Pick<Phone, 'access' | 'videos' | 'albums' | 'problem'> & { inside: Library['inside'] }>({ access: null, videos: [], albums: [], inside: new Map(), problem: false });
+  const [hidden, setHidden] = useState<string[] | null>(null);
+  useEffect(() => { void readHidden().then(setHidden); }, []);
+  const hide = useCallback((ids: string[]) => { setHidden(ids); writeHidden(ids); }, []);
   const load = useCallback(async (ask = false) => {
     try {
       const now = await access(ask);
       if (now !== 'granted') return setState((s) => ({ ...s, access: now }));
-      const { videos, albums } = await library();
-      setState((s) => (s.videos === videos && s.access === now && !s.problem ? s : { access: now, videos, albums, problem: false }));
+      const { videos, albums, inside } = await library();
+      setState((s) => (s.videos === videos && s.access === now && !s.problem ? s : { access: now, videos, albums, inside, problem: false }));
     } catch { setState((s) => ({ ...s, access: s.access ?? 'ask', problem: true })); }
   }, []);
   useEffect(() => { void load(true); }, [load]);
@@ -32,7 +38,9 @@ export function usePhone(quiet: boolean): Phone {
     const sub = AppState.addEventListener('change', (s) => { if (s === 'active' && !still.current) void load(); });
     return () => sub.remove();
   }, [load]);
-  return { ...state, load };
+  const shown = useMemo(() => shownOf(state, hidden ?? []), [state.videos, state.albums, state.inside, hidden]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Nothing is listed before it is known what to leave out.
+  return { access: hidden && state.access, problem: state.problem, ...shown, folders: state.albums, hidden: hidden ?? [], hide, load };
 }
 
 /** Whether a screen is the one in view. */
@@ -99,7 +107,7 @@ export function Videos({ phone, ...rest }: FileScreen) {
     <>
       <Bar title="Videos" search={tools.search} filter={{ on: tools.filtered, open: tools.open }} />
       {phone.access === null ? <Busy /> : phone.access !== 'granted' ? <Allow phone={phone} /> : (
-        <FileList entries={phone.videos} tools={tools} {...rest} refresh={phone.load} empty={phone.problem ? FAILED : 'There are no videos on this phone yet. Add a folder, or play a link under Network.'} />
+        <FileList entries={phone.videos} tools={tools} {...rest} refresh={phone.load} empty={phone.problem ? FAILED : phone.folders.length ? 'All folders are hidden. Choose what to show in the settings, under Folders.' : 'There are no videos on this phone yet. Add a folder, or play a link under Network.'} />
       )}
     </>
   );
@@ -140,14 +148,16 @@ export function Folders({ phone, onFiles, gone, ...rest }: FileScreen & { onFile
     go([place]);
   };
 
-  const find = useTools();
+  const find = useTools(), [about, setAbout] = useState<Place | null>(null), [choosing, setChoosing] = useState(false);
+  const away = phone.folders.length - phone.albums.length;
   if (here) return <><Back when run={() => go(path.slice(0, -1))} /><Inside key={here.id} path={path} listing={listing} go={go} refresh={async () => { await phone.load(); await read(here); }} {...rest} /></>;
   return (
     <>
       <Bar title="Folders" search={find.search} />
       {!!problem && <Text accessibilityRole="alert" style={ui.problem}>{problem}</Text>}
       <ScrollView contentContainerStyle={ui.list}>
-        {phone.access === 'granted' && phone.albums.filter((p) => find.match(p.name)).map((p) => <Row key={p.id} icon="folder" title={p.name} detail={`${p.count} video${p.count === 1 ? '' : 's'}${p.where ? ` in ${p.where}` : ''}`} onPress={() => go([p])} />)}
+        {phone.access === 'granted' && phone.albums.filter((p) => find.match(p.name)).map((p) => <Row key={p.id} icon="folder" title={p.name} detail={`${p.count} video${p.count === 1 ? '' : 's'}${p.where ? ` in ${p.where}` : ''}`} onPress={() => go([p])} action={{ icon: 'more', label: `Options for ${p.name}`, run: () => setAbout(p) }} />)}
+        {phone.access === 'granted' && away > 0 && !find.search.value && <Row icon="hide" title="Hidden folders" detail={`${away} left out of the lists`} onPress={() => setChoosing(true)} />}
         {(phone.access === 'ask' || phone.access === 'settings') && <Allow phone={phone} />}
         {added.length > 0 && <Heading title="Added by you" />}
         {added.filter((p) => find.match(p.name)).map((p) => <Row key={p.id} icon="folder" title={p.name} onPress={() => go([p])} action={{ icon: 'close', label: `Remove ${p.name} from this list`, run: () => save(added.filter((f) => f !== p)) }} />)}
@@ -156,6 +166,14 @@ export function Folders({ phone, onFiles, gone, ...rest }: FileScreen & { onFile
         <Text style={[ui.text, { paddingTop: 8 }]}>Add a folder to see everything in it, folder by folder. Subtitle and audio files next to a video are then used too.</Text>
       </ScrollView>
       <Fab icon="plus" label="Add folder" onPress={() => void add()} />
+      {about && (
+        <Sheet title={about.name} onClose={() => setAbout(null)}>
+          <Option icon="folder" label="Open" onPress={() => { setAbout(null); go([about]); }} />
+          <Option icon="hide" label="Hide this folder" onPress={() => { setAbout(null); phone.hide([...phone.hidden, about.id]); }} />
+          <Text style={[ui.text, { paddingHorizontal: 14, paddingVertical: 8 }]}>Its videos leave every list, and stay on your phone. Show them again under “Hidden folders”.</Text>
+        </Sheet>
+      )}
+      {choosing && <Sheet title="Folders to show" onClose={() => setChoosing(false)}><FolderChoice phone={phone} /></Sheet>}
     </>
   );
 }
@@ -306,9 +324,9 @@ export function History({ history, again, forget, addTo, incognito, onIncognito 
   const [about, setAbout] = useState<HistoryEntry | null>(null), tools = useTools();
   return (
     <>
-      <Bar title="History" search={history.length ? tools.search : undefined}>{history.length > 0 && <TextButton label="Clear" onPress={() => confirm('Clear watch history?', 'This also forgets where every video stopped.', 'Clear', () => forget())} />}</Bar>
+      <Bar title="History" search={history.length ? tools.search : undefined} />
       <LongList data={history.filter((e) => tools.match(e.title ?? ''))} keyExtractor={(e) => e.key}
-        ListHeaderComponent={(
+        ListHeaderComponent={(<>
           <Pressable accessibilityRole="switch" accessibilityLabel="Incognito mode" accessibilityState={{ checked: incognito }} onPress={() => onIncognito(!incognito)} style={ui.notice}>
             <Tile icon="incognito" size={42} color={incognito ? c.accent : c.dim} />
             <View style={{ flex: 1, gap: 1 }}>
@@ -317,7 +335,15 @@ export function History({ history, again, forget, addTo, incognito, onIncognito 
             </View>
             <View pointerEvents="none"><Toggle label="" on={incognito} onChange={() => {}} /></View>
           </Pressable>
-        )}
+          {history.length > 0 && !tools.search.value && (
+            <View style={ui.listHead}>
+              <Text accessibilityRole="header" style={ui.headingText}>{`${history.length} watched`}</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="Clear watch history" hitSlop={8} onPress={() => confirm('Clear watch history?', 'This also forgets where every video stopped.', 'Clear', () => forget())} style={({ pressed }) => [ui.clear, pressed && { opacity: 0.6 }]}>
+                <Glyph name="trash" size={15} color={c.dim} /><Text style={{ color: c.dim, fontSize: 14, fontWeight: '600' }}>Clear all</Text>
+              </Pressable>
+            </View>
+          )}
+        </>)}
         ListEmptyComponent={<Text style={ui.text}>{history.length ? 'Nothing here matches.' : 'Videos you watch show up here, with the place where you stopped.'}</Text>}
         renderItem={({ item: e }) => (
           <Row icon={/^https?:/.test(e.ref ?? '') ? 'globe' : 'file'} thumb={fromHistory(e)?.thumb ?? ''} title={e.title ?? 'Video'} detail={historyLabel(e)} entry={e} onPress={() => again(e)} action={{ icon: 'more', label: `Options for ${e.title ?? 'this video'}`, run: () => setAbout(e) }} />

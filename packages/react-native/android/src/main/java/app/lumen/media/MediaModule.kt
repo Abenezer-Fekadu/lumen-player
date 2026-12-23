@@ -39,6 +39,8 @@ import expo.modules.kotlin.records.Field
 import expo.modules.kotlin.records.Record
 import expo.modules.video.player.VideoPlayer
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.security.MessageDigest
 import java.util.concurrent.Executors
 
 class ShownRecord : Record {
@@ -51,6 +53,13 @@ class ShownRecord : Record {
   @Field val step: Int = 10
   @Field val stepBack: Int = 10
 }
+class SoundRecord : Record {
+  @Field val skipSilence: Boolean = false
+  @Field val equaliser: String = "off"
+  @Field val boost: Double = 0.0
+  @Field val level: Boolean = false
+  @Field val unplug: Boolean = true
+}
 class CastRecord : Record {
   @Field val uri: String = ""
   @Field val type: String = "file"
@@ -59,6 +68,8 @@ class CastRecord : Record {
   @Field val start: Double = 0.0
   @Field val text: String? = null
 }
+
+private const val TAKEN = "app.lumen.taken"
 
 /** Playing on while the app is away, and sending videos to TVs. */
 @OptIn(UnstableApi::class)
@@ -83,6 +94,7 @@ class MediaModule : Module() {
   private var drawn = ""
   private var artwork: ByteArray? = null
 
+  private val tuners = HashMap<VideoPlayer, Tuner>()
   private var caster: Caster? = null
   private var onTv: RemotePlayer? = null
   private var tilt: OrientationEventListener? = null
@@ -90,19 +102,27 @@ class MediaModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("LumenMedia")
-    Events("command", "devices", "cast", "remote")
+    Events("shared", "command", "devices", "cast", "remote")
+
+    OnNewIntent { intent -> if (sharing(intent)) { given = intent; sendEvent("shared", Bundle()) } }
+    Function("takeShared") { takeShared() }
 
     OnCreate { (context.applicationContext as? Application)?.registerActivityLifecycleCallbacks(activities) }
     OnDestroy {
       (appContext.reactContext?.applicationContext as? Application)?.unregisterActivityLifecycleCallbacks(activities)
-      main.post { close(); caster?.release(); caster = null }
+      main.post { close(); untuneAll(); caster?.release(); caster = null }
       frames.execute { closeFrames() }
       frames.shutdown()
       if (lazyThumbs.isInitialized()) thumbs.close()
     }
 
     Function("attach") { player: VideoPlayer, stay: Boolean -> main.post { attach(player, stay) }; Unit }
-    Function("detach") { main.post { close(); local = null }; Unit }
+    Function("detach") { main.post { close(); untuneAll(); local = null }; Unit }
+    Function("tune") { player: VideoPlayer, s: SoundRecord ->
+      main.post { tuners.getOrPut(player) { Tuner(player.player) }.apply(Sound(s.skipSilence, s.equaliser, s.boost, s.level, s.unplug)) }
+      Unit
+    }
+    Function("untune") { player: VideoPlayer -> main.post { tuners.remove(player)?.close() }; Unit }
     Function("show") { what: ShownRecord? -> main.post { show(what?.let { Shown(it.title, it.artist, it.artwork, it.uri, it.next, it.previous, it.step, it.stepBack) }) }; Unit }
     Function("setPicture") { on: Boolean -> main.post { picture = on; applyPicture() }; Unit }
     AsyncFunction("waitForTurn") { wide: Boolean, promise: Promise -> main.post { waitForTurn(wide, promise) }; Unit }
@@ -115,6 +135,7 @@ class MediaModule : Module() {
         context.contentResolver.query(Uri.parse(uri), arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
       }.getOrNull()
     }
+    AsyncFunction("tags") { uri: String, promise: Promise -> pictures.execute { promise.resolve(runCatching { tags(Uri.parse(uri)) }.getOrDefault(emptyMap())) } }
     Function("dropThumb") { uri: String -> thumbs.drop(uri) }
     AsyncFunction("frame") { uri: String, headers: Map<String, String>, time: Double, size: Int, promise: Promise ->
       frames.execute { promise.resolve(runCatching { frame(uri, headers, time, size) }.getOrNull()) }
@@ -131,6 +152,27 @@ class MediaModule : Module() {
     Function("castPause") { main.post { caster?.pause() }; Unit }
     Function("castSeek") { time: Double -> main.post { caster?.seek(time) }; Unit }
     Function("castVolume") { level: Double -> main.post { caster?.volume(level) }; Unit }
+  }
+
+  // ---- sharing ----
+
+  private var given: Intent? = null
+  // What is inside was packed by another app, and may not even be readable.
+  private fun sharing(intent: Intent?) = runCatching { intent != null && (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE) &&
+    // Coming back through the list of recent apps gives the old intent again.
+    intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0 && !intent.getBooleanExtra(TAKEN, false) }.getOrDefault(false)
+
+  @Suppress("DEPRECATION")
+  private fun takeShared(): Map<String, Any?>? {
+    val intent = given ?: appContext.currentActivity?.intent
+    given = null
+    if (!sharing(intent)) return null
+    intent!!.putExtra(TAKEN, true)
+    val files = runCatching {
+      if (intent.action == Intent.ACTION_SEND) listOfNotNull(intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)) else intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.filterNotNull()
+    }.getOrNull() ?: emptyList()
+    // Only what other apps may hand over: a file address could point into this app's own storage.
+    return mapOf("files" to files.filter { it.scheme == "content" && it.authority?.startsWith(context.packageName) != true }.map { it.toString() }, "text" to intent.getStringExtra(Intent.EXTRA_TEXT))
   }
 
   private val command: (String) -> Unit = { sendEvent("command", Bundle().apply { putString("name", it) }) }
@@ -155,6 +197,8 @@ class MediaModule : Module() {
     if (stay) video.mediaSession.release()
     applyPicture()
   }
+
+  private fun untuneAll() { tuners.values.forEach { it.close() }; tuners.clear() }
 
   private fun show(what: Shown?) {
     shown = what
@@ -232,6 +276,30 @@ class MediaModule : Module() {
     // Music has no scenes, but often a cover.
     val file = MediaMetadataRetriever()
     try { file.setDataSource(context, uri); return file.embeddedPicture } finally { file.release() }
+  }
+
+  /** Reads the title and the cover out of a music file. Covers stay as files, the latest few dozen of them. */
+  private fun tags(uri: Uri): Map<String, String> {
+    val file = MediaMetadataRetriever()
+    try {
+      file.setDataSource(context, uri)
+      val say = { key: Int -> file.extractMetadata(key)?.trim().orEmpty() }
+      val cover = file.embeddedPicture?.let { bytes ->
+        val folder = File(context.cacheDir, "lumen-covers").apply { mkdirs() }
+        val name = MessageDigest.getInstance("SHA-1").digest(bytes).joinToString("") { "%02x".format(it) }
+        val kept = File(folder, "$name.jpg")
+        if (kept.exists()) kept.setLastModified(System.currentTimeMillis()) else {
+          // Written whole or not at all.
+          File(folder, "$name.part").apply { writeBytes(bytes); renameTo(kept) }
+          folder.listFiles()?.sortedByDescending { it.lastModified() }?.drop(60)?.forEach { it.delete() }
+        }
+        Uri.fromFile(kept).toString()
+      }
+      return mapOf(
+        "title" to say(MediaMetadataRetriever.METADATA_KEY_TITLE), "album" to say(MediaMetadataRetriever.METADATA_KEY_ALBUM), "cover" to cover.orEmpty(),
+        "artist" to say(MediaMetadataRetriever.METADATA_KEY_ARTIST).ifEmpty { say(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST) }
+      )
+    } finally { file.release() }
   }
 
   // ---- saving the picture on the screen ----

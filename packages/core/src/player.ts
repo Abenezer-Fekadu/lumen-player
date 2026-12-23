@@ -186,7 +186,8 @@ export class Player {
 
   async load(input: string | MediaItem | MediaItem[], options: LoadOptions = {}): Promise<void> {
     this.reconnects = 0;
-    if (options.audioOnly !== undefined) this.setAudioOnly(options.audioOnly);
+    // Within a playlist it stays as the viewer has it now.
+    if (options.audioOnly !== undefined || this.state.status === 'idle') this.setAudioOnly(options.audioOnly ?? (this._config.audio.only && !!this.engine.setPicture));
     return this.open(input, options);
   }
 

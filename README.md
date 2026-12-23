@@ -112,6 +112,7 @@ All are optional and can be changed while playing with `player.configure({ … }
 | `autoSkip` | Skip intros, recaps and outros without asking |
 | `ambient` | Soft light in the colours of the video in the empty bars. Off while saving battery. On phones the colours come from a still of a local file every 10 seconds, or from the poster or accent colour for streams and in Flutter |
 | `reconnect` | How often to try again when the connection drops |
+| `audio` | Music and sound only: `cover` (`square` or `disc`), `only`, `background`, and on Android `equaliser`, `boost`, `level`, `skipSilence`, `unplug`, `others` |
 | `subtitleProvider`, `files` | Online subtitle search, and picking or saving files. See below |
 | `seekStep`, `seekBackStep`, `rates`, `hideDelay`, `keyboard` | Behaviour |
 | `fit` | `'contain'`, `'cover'`, `'fill'`, `'16:9'`, `'4:3'`, `'21:9'` or `'original'`. The button goes through them, and `player.cycleFit()` does the same |
@@ -134,6 +135,7 @@ All are optional and can be changed while playing with `player.configure({ … }
 - **History**: `await player.history()` lists what was watched and where it stopped, `historyLabel(entry)` puts that in words, and `player.clearHistory(key?)` forgets one or all. Listen to `historychange` to refresh a list.
 - **Skip intro and outro**: buttons come from `markers`, from chapter names, or from what viewers mark themselves under Settings > Intro and outro.
 - **Online subtitles**: `subtitleProvider: publicSubtitles()` finds subtitles from [OpenSubtitles](https://www.opensubtitles.com) by the title of the video, without an account or key. It uses two public services of Stremio, which sees the titles that are searched; pass your own `catalogue` and `subtitles` addresses for other add-ons of the same protocol. `openSubtitles({ apiKey })` uses the official API instead, which needs a key. Downloaded subtitles are kept for the video and can be saved as a file. Any other service works if it implements `SubtitleProvider`.
+- **Lyrics** (React Native): `lyricsProvider: lrclib()` finds the words of a song on [LRCLIB](https://lrclib.net), without an account or key, once the viewer opens them. Timed lyrics follow the song. The name of the song and the artist are sent there. Any object with `search(song)` can take its place, and `parseLyrics` reads LRC files.
 - **Settings screens**: `settingGroups` describes every option a viewer may change, in sections, so an app can draw its own settings with `getSetting` and `withSetting`.
 
 ## Notification, casting and previews

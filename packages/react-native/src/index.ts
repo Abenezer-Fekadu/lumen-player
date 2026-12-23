@@ -11,6 +11,13 @@ export { ExpoVideoEngine } from './engine';
 export { SubtitleText, VideoPlayer, usePlayerState, type VideoPlayerProps } from './VideoPlayer';
 
 /** The name of a file behind a `content:` address, or null when it is not known. */
+/** Tells of files and texts that other apps share with this one, also of what it was started with. Android only; the app needs intent filters for SEND. */
+export function onShared(run: (what: { files: string[]; text: string | null }) => void): () => void {
+  const take = () => { const what = media?.takeShared(); if (what) run(what); };
+  take();
+  const sub = media?.addListener('shared', take);
+  return () => sub?.remove();
+}
 export const fileName = async (uri: string): Promise<string | null> => (await media?.nameOf(uri).catch(() => null)) ?? null;
 
 /** Creates a player outside React, for example one shared by several screens. Call `destroy()` when done. */
@@ -33,9 +40,9 @@ export function createPlayer(options?: PlayerOptions): Player {
 function nowPlaying(player: Player) {
   let last = '';
   const tell = () => {
-    const { item, status } = player.getState(), { background, incognito } = player.config;
+    const { item, status } = player.getState(), { incognito } = player.config, { stays } = player.engine as ExpoVideoEngine;
     const casting = player.getState().cast.status === 'on';
-    const shown = !item || status === 'idle' || status === 'error' || (background !== true && !casting) ? null : {
+    const shown = !item || status === 'idle' || status === 'error' || (!stays && !casting) ? null : {
       title: incognito ? player.labels.privateVideo : item.title ?? '', artist: incognito ? '' : item.subtitle ?? '',
       // A file has no poster, so a picture is taken out of it.
       artwork: incognito ? '' : item.poster ?? (/^https?:/.test(item.picture ?? '') ? item.picture! : ''), uri: incognito ? '' : item.picture || item.src,
@@ -48,7 +55,7 @@ function nowPlaying(player: Player) {
   const offs = [
     player.subscribe(() => {
       const s = player.getState();
-      if (s.item !== was.item || s.status !== was.status || s.index !== was.index || s.playlist !== was.playlist || s.cast !== was.cast) tell();
+      if (s.item !== was.item || s.status !== was.status || s.index !== was.index || s.playlist !== was.playlist || s.audioOnly !== was.audioOnly || s.duration !== was.duration || s.cast !== was.cast) tell();
       was = s;
     }),
     player.on('configchange', tell),

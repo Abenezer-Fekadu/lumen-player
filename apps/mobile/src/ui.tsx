@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Animated, KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Animated, Keyboard, KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { FlashList, type FlashListProps } from '@shopify/flash-list';
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -252,13 +252,17 @@ export const Card = ({ title, children }: { title?: string; children: ReactNode 
 );
 
 /** One line of text and a button, for names. */
-export function Ask({ label, button, value = '', quiet, onSubmit }: { label: string; button: string; value?: string; /** Does not open the keyboard by itself. */ quiet?: boolean; onSubmit: (text: string) => void }) {
+export function Ask({ label, button, value = '', quiet, busy, onSubmit }: { label: string; button: string; value?: string; /** Does not open the keyboard by itself. */ quiet?: boolean; /** It is being done. */ busy?: boolean; onSubmit: (text: string) => void }) {
   const [text, setText] = useState(value);
-  const submit = () => { if (text.trim()) onSubmit(text.trim()); };
+  const submit = () => { if (!text.trim()) return; if (quiet) Keyboard.dismiss(); onSubmit(text.trim()); };
   return (
     <View style={{ flexDirection: 'row', gap: 8, padding: 8 }}>
-      <TextInput autoFocus={!quiet} value={text} onChangeText={setText} onSubmitEditing={submit} placeholder={label} placeholderTextColor={c.dim} accessibilityLabel={label} maxLength={120} returnKeyType="done" style={ui.input} />
-      <Pressable accessibilityRole="button" onPress={submit} style={ui.small}><Text style={ui.primaryText}>{button}</Text></Pressable>
+      <TextInput autoFocus={!quiet} selectTextOnFocus={quiet} value={text} onChangeText={setText} onSubmitEditing={submit} placeholder={label} placeholderTextColor={c.dim} accessibilityLabel={label} maxLength={120} returnKeyType={quiet ? 'search' : 'done'} style={ui.input} />
+      <Pressable accessibilityRole="button" accessibilityLabel={button} accessibilityState={{ busy: !!busy }} onPress={submit} style={({ pressed }) => [ui.small, pressed && { opacity: 0.7 }]}>
+        {/* The word keeps its room, so the button keeps its size. */}
+        <Text style={[ui.primaryText, busy && { opacity: 0 }]}>{button}</Text>
+        {busy && <ActivityIndicator size="small" color={c.onAccent} style={StyleSheet.absoluteFill} />}
+      </Pressable>
     </View>
   );
 }
@@ -322,7 +326,7 @@ export const ui = themed(() => StyleSheet.create({
   sheetHead: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingLeft: 24, paddingRight: 16, paddingTop: 14, paddingBottom: 12 },
   shut: { width: 34, height: 34, borderRadius: 17, backgroundColor: c.raised, alignItems: 'center', justifyContent: 'center' },
   radio: { width: 24, height: 24, borderRadius: 12, borderWidth: 2, borderColor: c.dim, alignItems: 'center', justifyContent: 'center' },
-  input: { flex: 1, color: c.ink, backgroundColor: c.raised, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 11, fontSize: 16 },
+  input: { flex: 1, minWidth: 0, color: c.ink, backgroundColor: c.raised, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 11, fontSize: 16 },
   small: { backgroundColor: c.accent, borderRadius: 12, paddingHorizontal: 18, justifyContent: 'center' },
   hidden: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: tint(c.accent, 0.16) },
   notice: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 12, paddingRight: 16, marginBottom: 14, borderRadius: 20, backgroundColor: c.panel, borderWidth: 1, borderColor: c.line },
@@ -337,6 +341,8 @@ export const ui = themed(() => StyleSheet.create({
   flow: { paddingHorizontal: 20, paddingBottom: 96 },
   list: { paddingHorizontal: 20, paddingBottom: 96, width: '100%', maxWidth: 760, alignSelf: 'center' },
   heading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingBottom: 8, marginTop: 28 },
+  listHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingTop: 4, paddingBottom: 10 },
+  clear: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 34, paddingHorizontal: 13, borderRadius: 17, backgroundColor: c.panel },
   headingText: { color: c.ink, fontWeight: '700', fontSize: 16 },
   text: { color: c.dim, fontSize: 15, lineHeight: 22 },
   problem: { color: c.bad, paddingHorizontal: 20, paddingVertical: 10, fontSize: 15, lineHeight: 21 },

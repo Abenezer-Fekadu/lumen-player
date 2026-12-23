@@ -190,6 +190,8 @@ export interface MediaEngine {
   snapshot?(name: string): Promise<void>;
   /** Without a picture nothing is decoded for it, which saves battery. */
   setPicture?(on: boolean): void;
+  /** The `audio` options about how it sounds do something here. */
+  readonly tunes?: boolean;
   getBrightness?(): Promise<number>;
   /** `null` gives control back to the device. */
   setBrightness?(value: number | null): void;
@@ -242,6 +244,12 @@ export interface SubtitleQuery {
 }
 
 /** Where "Find subtitles online" looks. `openSubtitles()` is built in; write your own for another service. */
+/** What is known about a piece of music. */
+export interface Song { title: string; artist?: string; album?: string; /** Seconds. */ duration?: number }
+export interface LyricsResult { id: string; title: string; artist: string; album?: string; duration?: number; /** The lines have times. */ synced: boolean; /** LRC or plain text. */ text: string }
+/** Finds the words of songs. The likeliest go first. Fails with a `SubtitleError`. */
+export interface LyricsProvider { name: string; search(song: Song): Promise<LyricsResult[]> }
+
 export interface SubtitleProvider {
   name: string;
   search(query: SubtitleQuery): Promise<SubtitleResult[]>;

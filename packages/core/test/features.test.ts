@@ -257,9 +257,38 @@ describe('subtitle search', () => {
     vi.stubGlobal('fetch', async () => new Response('', { status: 500 }));
     await expect(p.search(ask)).rejects.toMatchObject({ code: 'network' });
   });
+  it('does not wait for good, asks again, and tries a shorter title', async () => {
+    vi.useRealTimers();
+    const calls: string[] = [];
+    let hangs = 1;
+    vi.stubGlobal('fetch', async (url: string) => {
+      calls.push(url);
+      if (hangs-- > 0) return new Promise(() => {});
+      return Response.json(url.includes('/catalog/') ? { metas: url.endsWith('search=long%20way.json') ? [{ id: 'tt1', name: 'Long Way' }] : [] } : { subtitles: [{ id: '1', url: 'u', lang: 'eng' }] });
+    });
+    const p = publicSubtitles({ catalogue: 'https://c', subtitles: 'https://s', patience: 20 }), ask = { title: 'Long Way extended cut', language: 'en', item: { src: 'x' } };
+    expect((await p.search(ask)).map((x) => x.id)).toEqual(['1']);
+    expect(calls.filter((u) => u.includes('/catalog/')).length).toBe(4);
+    hangs = 9;
+    await expect(p.search(ask)).rejects.toMatchObject({ code: 'network' });
+  });
+  it('opens as sound only when that is set, until the viewer wants the picture', async () => {
+    const setPicture = vi.fn(), t = setup({ audio: { only: true } }, { setPicture });
+    await t.start('a');
+    expect(t.player.getState().audioOnly).toBe(true);
+    t.player.setAudioOnly(false);
+    await t.player.load(['a', 'b'], { index: 1 });
+    expect(t.player.getState().audioOnly).toBe(false);
+    t.player.unload();
+    await t.start('a');
+    expect(t.player.getState().audioOnly).toBe(true);
+  });
   it('reads titles', () => {
     expect(parseTitle('The Long Way (2019) [1080p]')).toEqual({ title: 'The Long Way', year: 2019 });
     expect(parseTitle('show_name_2x05_hdtv.mkv')).toEqual({ title: 'show name', season: 2, episode: 5 });
+    expect(parseTitle('[Group] Far Away - 05 (1080p).mkv')).toEqual({ title: 'Far Away', episode: 5 });
+    expect(parseTitle('Far Away Season 2 Episode 7')).toEqual({ title: 'Far Away', season: 2, episode: 7 });
+    expect(parseTitle('Film - 12 Reasons')).toEqual({ title: 'Film - 12 Reasons' });
     expect(parseTitle('2012')).toEqual({ title: '2012' });
     expect(parseTitle('Home video 1080p WEB')).toEqual({ title: 'Home video' });
   });
@@ -424,11 +453,13 @@ describe('phones and rooms', () => {
   });
 
   it('finds settings by name, choice and page, and keeps them under headings', () => {
-    const names = (q: string, native = true) => findSettings(q, native).flatMap((g) => g.fields.map((f) => f.path));
+    const names = (q: string, where: 'web' | 'ios' | 'android' = 'android') => findSettings(q, where).flatMap((g) => g.fields.map((f) => f.path));
     expect(names('outline')).toEqual(['subtitles.edge']);
     expect(names('swipe VOLUME')).toEqual(['gestures.volume']);
     expect(names('rotation')).toEqual(['rotation']);
-    expect(names('rotation', false)).toEqual([]);
+    expect(names('rotation', 'web')).toEqual([]);
+    expect(names('equaliser')).toEqual(['audio.equaliser']);
+    expect(names('equaliser', 'ios')).toEqual([]);
     expect(names('  ')).toEqual([]);
     for (const g of settingGroups) {
       const parts = settingParts(g);

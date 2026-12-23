@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
 import { initialWindowMetrics, SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
-  defaultConfig, episodesOf, fileName, getSetting, getTheme, mergeConfig, upgradeOptions, playerColours, publicSubtitles, settingGroups, usePlayer, usePlayerState, VideoPlayer, withSetting,
+  defaultConfig, episodesOf, fileName, onShared, getSetting, getTheme, mergeConfig, upgradeOptions, playerColours, lrclib, publicSubtitles, settingGroups, usePlayer, usePlayerState, VideoPlayer, withSetting,
   type HistoryEntry, type PlayerOptions, type StorageAdapter,
 } from '@lumen-player/react-native';
 import { asksTwice, paintBars, remove, stopAskingTwice } from './src/device';
@@ -31,6 +31,7 @@ const CUSTOM = 'lumen:custom';
 const usual: PlayerOptions = { background: true };
 const start = mergeConfig(defaultConfig, usual);
 const subtitles = publicSubtitles();
+const lyrics = lrclib(Platform.OS === 'web' ? {} : { headers: { 'User-Agent': 'Lumen Player' } });
 const folderOf = (e: Entry) => e.path?.split('/').slice(0, -1).join('/') ?? '';
 
 function titleOf(url: string) {
@@ -59,7 +60,7 @@ export default function Root() {
 
 function App({ saved }: { saved: PlayerOptions }) {
   const { look, choose } = useLook();
-  const player = usePlayer({ ...usual, ...saved, theme: { ...saved.theme, ...playerColours(getTheme(look.id, look.accent)) }, storage, autoplay: true, files: deviceFiles, subtitleProvider: subtitles, plugins: [libraryPlugin] });
+  const player = usePlayer({ ...usual, ...saved, theme: { ...saved.theme, ...playerColours(getTheme(look.id, look.accent)) }, storage, autoplay: true, files: deviceFiles, subtitleProvider: subtitles, lyricsProvider: lyrics, plugins: [libraryPlugin] });
   const playing = usePlayerState(player, (st) => st.status !== 'idle');
   const [custom, setCustom] = useState(saved);
   const [tab, setTab] = useState<Tab>('videos'), [settings, setSettings] = useState(false);
@@ -97,6 +98,7 @@ function App({ saved }: { saved: PlayerOptions }) {
     const paths = settingGroups.flatMap((g) => g.fields.map((f) => f.path));
     player.configure(paths.reduce<PlayerOptions>((o, path) => withSetting(o, path, getSetting(start, path)), {}));
     keep({});
+    phone.hide([]);
     wear({ id: 'ember' });
   };
   // The player's own menu can change these too.
@@ -114,7 +116,7 @@ function App({ saved }: { saved: PlayerOptions }) {
     // An episode goes with the rest of its series, in order, whatever the list was sorted or searched by.
     const queue = (pool && episodesOf(pool, entry, (e) => e.name, folderOf)) ?? list;
     const items = toItems(queue, near, place), index = Math.max(0, queue.findIndex((e) => e.id === entry.id));
-    void player.load(items, { index, autoplay: true, audioOnly: !!audioOnly, ...(fromStart && { startTime: 0 }) });
+    void player.load(items, { index, autoplay: true, audioOnly, ...(fromStart && { startTime: 0 }) });
   };
   const openLink = (input: string) => {
     const url = /^[a-z][a-z\d+.-]*:/i.test(input) ? input : `https://${input}`;
@@ -158,6 +160,18 @@ function App({ saved }: { saved: PlayerOptions }) {
     return () => sub.remove();
   }, [incoming]);
 
+  // Videos, music and links that other apps share with this one.
+  const shared = useRef<(what: { files: string[]; text: string | null }) => void>(() => {});
+  shared.current = ({ files, text }) => {
+    const turn = ++asked.current, link = /https?:\/\/\S+/i.exec(text ?? '')?.[0].replace(/[)\]>.,;"']+$/, '');
+    if (files.length) return void Promise.all(files.map(async (src) => { const name = await fileName(src); return { src, type: 'file' as const, title: name ? base(name) : 'Shared file' }; })).then((items) => {
+      if (turn === asked.current) void player.load(items);
+    });
+    if (link) { show('network'); return openLink(link); }
+    setProblem({ text: 'Nothing in what was shared can be played. Share a video, music, or a link to one.' });
+  };
+  useEffect(() => onShared((what) => shared.current(what)), []);
+
   const removeFile = (entry: Entry) => confirm(`Delete “${entry.name}”?`, `It is removed from this phone for good.${asksTwice() && !entry.ref.startsWith('folder:') ? ' Android will ask you once more.' : ''}`, 'Delete', () => void (async () => {
     try {
       if (!(await remove(entry))) return;
@@ -190,7 +204,7 @@ function App({ saved }: { saved: PlayerOptions }) {
             <OpenSettings.Provider value={openSettings}><Incognito.Provider value={incognito}>
               {visited.map((id) => <Screen key={id} shown={!settings && tab === id}><Kept on={!playing && !settings && tab === id}>{screens[id]}</Kept></Screen>)}
             </Incognito.Provider></OpenSettings.Provider>
-            {settings && <Settings player={player} onTheme={(id) => wear({ id })} onChange={change} onReset={reset} updates={updates} onUpdates={() => { setUpdating(true); if (!updates.release) updates.check(); }} active={!playing} onClose={() => setSettings(false)} />}
+            {settings && <Settings player={player} phone={phone} onTheme={(id) => wear({ id })} onChange={change} onReset={reset} updates={updates} onUpdates={() => { setUpdating(true); if (!updates.release) updates.check(); }} active={!playing} onClose={() => setSettings(false)} />}
           </SafeAreaView>
         </KeyboardAvoidingView>
         {!settings && <TabBar tab={tab} onTab={show} />}

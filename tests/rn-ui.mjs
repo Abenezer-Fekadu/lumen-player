@@ -373,6 +373,88 @@ try {
   await blocked('opening a video', async () => { await page.getByRole('button').filter({ hasText: /Clip \d+\.mp4/, visible: true }).first().click(); await page.waitForFunction(() => document.querySelector('video')?.readyState >= 3); });
   if (!(await page.getByLabel('Close').isVisible())) await page.touchscreen.tap(195, 230);
   await blocked('coming back', async () => { await page.getByLabel('Close').click(); await page.getByText('3007 videos').waitFor(); });
+  // Hidden folders leave every list, also after a restart.
+  await page.goto(web.url);
+  await tab('Folders');
+  await page.getByLabel('Options for Trips').click();
+  await page.waitForTimeout(400);
+  await shot('folder-menu');
+  await page.getByText('Hide this folder').click();
+  await page.getByText('1 left out of the lists').waitFor();
+  if (await folder('Trips').count()) throw new Error('a hidden folder is still listed');
+  await page.reload();
+  await page.getByText('Birthday.mov').waitFor();
+  if (await page.getByText('Trip to Axum.mp4').count()) throw new Error('a video of a hidden folder is still listed');
+  await page.getByLabel('Settings', { exact: true }).first().click();
+  await page.getByText('1 hidden').click();
+  await page.waitForTimeout(300);
+  await shot('settings-folders');
+  await page.getByRole('switch', { name: 'Show Trips' }).click();
+  await page.getByLabel('Back').last().click(); await page.getByLabel('Back').last().click();
+  await page.getByText('Trip to Axum.mp4').waitFor();
+  // Search asks again for the same title.
+  let asked = 0, works = false;
+  await page.route(/strem\.io/, (r) => {
+    if (!works) { asked++; return r.fulfill({ status: 500, body: '' }); }
+    return r.fulfill({ json: r.request().url().includes('/catalog/') ? { metas: [{ id: 'tt1', name: 'Birthday' }] } : { subtitles: [{ id: '1', url: 'https://subs5.strem.io/1', lang: 'eng', subtitleFileName: 'Birthday.2020.WEB.srt' }] } });
+  });
+  await page.getByLabel('Details of Birthday.mov').click();
+  await page.getByText('Find subtitles').click();
+  await page.getByText('could not be reached').waitFor();
+  const before = asked;
+  await page.getByRole('button', { name: 'Search', exact: true }).last().click();
+  await page.waitForTimeout(500);
+  if (asked === before) throw new Error('Search did nothing for the same title');
+  works = true;
+  await page.getByRole('button', { name: 'Search', exact: true }).last().click();
+  await page.getByText('Birthday.2020.WEB').waitFor();
+  await shot('subtitles-found');
+  await page.getByLabel('Close', { exact: true }).last().click();
+  await tab('History');
+  await page.getByText('Clear all').waitFor();
+  await page.waitForTimeout(300);
+  await shot('history-clear');
+  await page.getByText('Clear all').click();
+  await page.getByText('Clear watch history?').waitFor();
+  await page.getByRole('button', { name: 'Clear', exact: true }).last().click();
+  await page.getByText('Videos you watch show up here').waitFor();
+  // Music: a screen of its own, and lyrics that follow the song.
+  const songs = [{ id: 1, trackName: 'Hello', artistName: 'Nobody', duration: 400, plainLyrics: 'Other words' },
+    { id: 2, trackName: 'Hello', artistName: 'Someone', duration: 30, syncedLyrics: Array.from({ length: 28 }, (_, i) => `[00:${String(i + 1).padStart(2, '0')}.00]Line ${i + 1}.`).join('\n') }];
+  let sought = [];
+  await page.route('https://lrclib.net/**', (r) => { sought.push(r.request().url()); return r.fulfill({ json: songs, headers: { 'access-control-allow-origin': '*' } }); });
+  await tab('Network');
+  await page.getByLabel('Video link').fill(`${web.url}/media/Someone%20-%20Hello.mp3`);
+  await page.getByText('Play link').click();
+  await page.getByText('Lyrics').waitFor();
+  await page.waitForFunction(() => document.querySelector('video,audio')?.readyState >= 3);
+  await page.evaluate(() => document.querySelector('video,audio').play());
+  await page.getByText('Someone', { exact: true }).waitFor();
+  await page.waitForTimeout(400);
+  await shot('music');
+  await page.getByLabel('Change the look of the cover').click();
+  await page.waitForTimeout(400);
+  await shot('music-disc');
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.waitForTimeout(400);
+  await shot('music-wide');
+  const low = await page.getByText('Lyrics').boundingBox(), high = await page.getByText('Hello', { exact: true }).boundingBox();
+  if (low.y + low.height > 390 || high.y < 0) throw new Error('the music screen does not fit on its side');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByText('Lyrics').click();
+  await page.getByRole('button', { name: 'Line 9.', exact: true }).click();
+  // The line being sung is the bright one, and stays in sight.
+  const sung = () => page.getByText(/^Line \d+\.$/).evaluateAll((all) => { const e = all.find((x) => getComputedStyle(x).opacity === '1'); const y = e?.getBoundingClientRect().y; return e && { n: parseInt(e.innerText.slice(5)), seen: y > 60 && y < 560 }; });
+  await page.getByText('0:14').first().waitFor();
+  await page.waitForTimeout(500);
+  await shot('lyrics');
+  const line = await sung();
+  if (!line?.seen || line.n < 14 || line.n > 16) throw new Error(`the wrong line: ${JSON.stringify(line)}`);
+  if (sought.length !== 1 || !/track_name=Hello&artist_name=Someone/.test(sought[0])) throw new Error(`lyrics asked for: ${sought}`);
+  await page.getByText('Find other lyrics').click();
+  await page.getByText('Nobody').click();
+  await page.getByText('Other words').waitFor();
+  await page.getByLabel('Close').first().click();
   console.log('ok    React Native interface');
 } catch (e) { ok = false; console.log('FAIL ', e.message); await shot('fail'); }
 await browser.close();

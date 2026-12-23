@@ -2,6 +2,18 @@
 
 The part for a version becomes the text of its release, which the app shows before it updates. The app carries all of it too: run `node tools/notes.mjs` after a change.
 
+## 0.4.0
+
+- Music has a screen of its own: the cover as a square or a turning disc, its colours behind it, and a few large buttons. Videos played as sound only use it too.
+- Lyrics: one tap finds them, and timed ones follow the song. Tap a line to go there. They are kept for playing without a connection.
+- Finding subtitles: Search looks again every time you press it, shows that it is searching, and gives up on a stalled connection instead of waiting for good. More file names are understood, and when your language has nothing you can search in English with one tap.
+- A new Audio page in the settings: open videos as sound only, keep playing outside the app, skip silent parts, equaliser, extra volume, evening out loud and quiet parts, headphones, and what happens to the sound of other apps. The sound settings are in the player's audio menu too.
+- Share videos, music or links from other apps to Lumen and they play. Several files become a playlist. Music files can be opened with Lumen too.
+- With sound only, a button at the top of the player brings the picture back.
+- Hide folders from the lists, from the folder's own menu or in the settings under Folders.
+- Clear in the history has its own place above the list, away from search and settings.
+- The app opens on a plain dark screen. The white picture with a grid is gone.
+
 ## 0.3.2
 
 - The picture of a video comes from further into it, so episodes no longer all look the same, and black pictures are passed over.

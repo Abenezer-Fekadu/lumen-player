@@ -4,7 +4,7 @@ import type { IconName } from './icons';
 import { subtitleLanguages } from './languages';
 
 /** A settings screen as data, so each app only decides how a row looks. Paths point into `PlayerConfig`. */
-export type SettingField = { path: string; label: string; /** Leave it out elsewhere. */ on?: 'native'; /** A heading above this one and those that follow. */ part?: string; /** Does nothing while this other setting has this value. */ unless?: [path: string, value: unknown] } & (
+export type SettingField = { path: string; label: string; /** Leave it out elsewhere. */ on?: 'native' | 'android'; /** A heading above this one and those that follow. */ part?: string; /** Does nothing while this other setting has this value. */ unless?: [path: string, value: unknown] } & (
   | { type: 'toggle' }
   | { type: 'color'; presets: string[]; /** Read out, and shown where there is no room for the colours. */ names?: string[] }
   | { type: 'range'; min: number; max: number; step: number }
@@ -31,6 +31,17 @@ export const settingGroups: SettingGroup[] = [
     toggle('autoSkip', 'Skip intros and outros automatically'),
     { path: 'preferredAudioLanguage', part: 'Languages', label: 'Audio language', type: 'select', options: languages },
     { path: 'preferredTextLanguage', label: 'Subtitle language', type: 'select', options: languages },
+  ] },
+  { title: 'Audio', about: 'Sound only, equaliser, headphones', icon: 'audio', fields: [
+    { ...toggle('audio.only', 'Open videos as sound only', 'Sound only'), on: 'android' },
+    { ...toggle('audio.background', 'Keep playing when I leave the app'), on: 'android' },
+    { ...toggle('audio.skipSilence', 'Skip silent parts'), on: 'android' },
+    { path: 'audio.cover', part: 'Music', label: 'Cover', type: 'select', on: 'android', options: [['Square', 'square'], ['Disc', 'disc']] },
+    { path: 'audio.equaliser', part: 'Sound', label: 'Equaliser', type: 'select', on: 'android', options: [['Off', 'off'], ['More bass', 'bass'], ['More treble', 'treble'], ['Clear voices', 'voice'], ['Soft', 'soft']] },
+    { path: 'audio.boost', label: 'Extra volume', type: 'select', on: 'android', options: [['Off', 0], ['A little', 4], ['More', 8], ['A lot', 12]] },
+    { ...toggle('audio.level', 'Even out loud and quiet parts'), on: 'android' },
+    { ...toggle('audio.unplug', 'Pause when headphones are unplugged', 'Headphones and other apps'), on: 'android' },
+    { path: 'audio.others', label: 'Sound of other apps', type: 'select', on: 'android', options: [['Pause it', 'pause'], ['Make it quieter', 'lower'], ['Play along', 'mix']] },
   ] },
   { title: 'Appearance', about: 'Themes, colours, sizes', icon: 'sun', fields: [
     { path: 'theme.accent', part: 'Colours', label: 'Accent', type: 'color', presets: ['#ffb23e', '#ff7a6b', '#ff93c4', '#c99bff', '#6fd3ff', '#8fe388', '#ffffff'] },
@@ -71,6 +82,10 @@ export const settingGroups: SettingGroup[] = [
   { title: 'Privacy', about: 'Incognito, watch history', icon: 'lock', fields: [toggle('incognito', 'Incognito mode', 'History'), toggle('remember.history', 'Keep a watch history')] },
 ];
 
+export type Where = 'web' | 'ios' | 'android';
+/** Whether a setting does something on this kind of device. */
+export const offered = (f: SettingField, where: Where) => !f.on || f.on === where || (f.on === 'native' && where !== 'web');
+
 /** Whether changing a setting makes a difference now. */
 export const matters = (config: PlayerConfig, f: SettingField) => !f.unless || getSetting(config, f.unless[0]) !== f.unless[1];
 
@@ -84,14 +99,14 @@ export function settingParts(group: SettingGroup): { title: string; fields: Sett
   return parts;
 }
 /** What someone may be looking for: every word has to be in a setting's name, its choices, or its place. */
-export function findSettings(query: string, native = false): SettingGroup[] {
+export function findSettings(query: string, where: Where = 'web'): SettingGroup[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
   return settingGroups.map((g) => ({ ...g, fields: settingParts(g).flatMap(({ title, fields }) => fields.filter((f) => {
     // Languages are choices of two settings, which their names say already.
     const choices = f.type === 'select' && f.options.length < 20 ? f.options.map(([name]) => name).join(' ') : '';
     const text = `${g.title} ${title} ${f.label} ${choices}`.toLowerCase();
-    return (native || f.on !== 'native') && words.every((w) => text.includes(w));
+    return offered(f, where) && words.every((w) => text.includes(w));
   })) })).filter((g) => g.fields.length);
 }
 

@@ -79,6 +79,9 @@ export function parseTitle(name: string): { title: string; season?: number; epis
   const show = /^(.*?)[\s(-]*\bs(\d{1,2})\s*e(\d{1,3})\b/i.exec(clean) ?? /^(.*?)[\s(-]*\b(\d{1,2})x(\d{2,3})\b/i.exec(clean);
   const tidy = (s: string) => s.replace(/[\s(-]+$/, '').replace(/\s+/g, ' ').trim();
   if (show && tidy(show[1])) return { title: tidy(show[1]), season: Number(show[2]), episode: Number(show[3]) };
+  // "Show - 05", as many series are named, and "Show Episode 5".
+  const part = /^(.+?)\s+-\s+()(\d{1,3})(?:v\d)?\s*(?:\(|$)/i.exec(clean) ?? /^(.+?)[\s(-]+(?:season\s*(\d{1,2})[\s,-]+)?(?:episode|ep)\s*(\d{1,4})\b/i.exec(clean);
+  if (part && tidy(part[1])) return { title: tidy(part[1]), ...(part[2] && { season: Number(part[2]) }), episode: Number(part[3]) };
   const film = /^(.+?)[\s(]+((?:19|20)\d{2})\b/.exec(clean);
   if (film) return { title: tidy(film[1]), year: Number(film[2]) };
   return { title: tidy(clean.replace(/\b(2160p|1080p|720p|480p|4k|web(-?dl|rip)?|blu-?ray|bdrip|hdtv|x26[45]|h ?26[45]|hevc)\b.*$/i, '')) || clean };
