@@ -1,0 +1,180 @@
+import { createVideoPlayer, isPictureInPictureSupported, type VideoPlayer as NativePlayer, type VideoView } from 'expo-video';
+import { Platform } from 'react-native';
+import type { AudioTrack, SubtitleTrack, VideoTrack } from 'expo-video';
+import type { EngineSink, ErrorCode, MediaEngine, MediaItem, MediaTrack, PlayerConfig, Quality, SourceType } from '@lumen-player/core';
+
+const canPip = () => { try { return isPictureInPictureSupported(); } catch { return false; } };
+const name = (t: AudioTrack | SubtitleTrack, i: number): MediaTrack =>
+  ({ id: String(i), label: t.label || t.name || t.language || `${i + 1}`, language: t.language });
+
+/** AVPlayer on iOS and Media3 ExoPlayer on Android, both decoding in hardware. */
+export class ExpoVideoEngine implements MediaEngine {
+  readonly name = 'expo-video';
+  readonly features = { pip: canPip(), volume: false };
+  readonly native: NativePlayer;
+  /** Set by the component that is showing the picture. */
+  view: VideoView | null = null;
+
+  private sink!: EngineSink;
+  private token = 0;
+  private startTime = 0;
+  private rate = 1;
+  private loaded = false;
+  private heights: Quality[] = [];
+  private quality: string | null = null;
+  private maxHeight: number | null = null;
+  private subs: { remove(): void }[] = [];
+
+  constructor() { this.native = createVideoPlayer(null); }
+
+  attach(sink: EngineSink, config: PlayerConfig) {
+    this.sink = sink;
+    const p = this.native;
+    this.configure(config);
+    this.setIdle(false);
+    p.keepScreenOnWhilePlaying = true;
+    p.preservesPitch = true;
+    this.subs = [
+      p.addListener('statusChange', ({ status, error }) => {
+        if (status === 'error') return sink.error({ code: codeOf(error?.message), detail: error?.message });
+        if (!this.loaded) return;
+        if (status === 'loading') sink.update({ waiting: true });
+        if (status === 'readyToPlay') {
+          if (this.startTime > 0) { p.currentTime = this.startTime; this.startTime = 0; }
+          sink.update({ ready: true, waiting: false, duration: finite(p.duration), isLive: p.isLive });
+          // "Ready" can come just before "playing" after a rebuffer, so let it settle before believing in a pause.
+          const token = this.token;
+          setTimeout(() => { if (token === this.token && this.loaded && p.status === 'readyToPlay') sink.update({ paused: !p.playing }); }, 300);
+        }
+      }),
+      p.addListener('playingChange', ({ isPlaying }) => {
+        // While buffering the platform reports "not playing"; that is not a pause.
+        if (this.loaded && (isPlaying || p.status === 'readyToPlay')) sink.update({ paused: !isPlaying });
+      }),
+      p.addListener('timeUpdate', ({ currentTime, bufferedPosition }) => {
+        if (this.loaded && !this.startTime)
+          sink.update({ currentTime, bufferedEnd: Math.max(0, bufferedPosition), duration: finite(p.duration) });
+      }),
+      p.addListener('sourceLoad', (e) => {
+        if (!this.loaded) return;
+        this.setHeights(e.availableVideoTracks);
+        sink.update({ duration: finite(e.duration), isLive: p.isLive });
+        this.publishAudio(e.availableAudioTracks);
+        this.publishText(e.availableSubtitleTracks);
+      }),
+      p.addListener('availableAudioTracksChange', (e) => this.publishAudio(e.availableAudioTracks)),
+      p.addListener('availableSubtitleTracksChange', (e) => this.publishText(e.availableSubtitleTracks)),
+      p.addListener('audioTrackChange', ({ audioTrack }) => {
+        const i = p.availableAudioTracks.findIndex((t) => same(t, audioTrack));
+        if (i >= 0) sink.update({ audioTrackId: String(i) });
+      }),
+      p.addListener('videoTrackChange', ({ videoTrack }) => {
+        if (videoTrack) sink.update({ activeHeight: videoTrack.size.height, videoWidth: videoTrack.size.width, videoHeight: videoTrack.size.height });
+      }),
+      p.addListener('playToEnd', () => { if (this.loaded) { sink.update({ paused: true }); sink.ended(); } }),
+    ];
+  }
+
+  configure(config: PlayerConfig) {
+    this.native.staysActiveInBackground = config.background;
+    this.native.showNowPlayingNotification = config.background;
+    this.native.bufferOptions = { preferredForwardBufferDuration: config.power.bufferSeconds, waitsToMinimizeStalling: true };
+  }
+
+  async load(item: MediaItem & { type: SourceType }, startTime: number) {
+    const token = ++this.token;
+    this.loaded = false;
+    this.heights = [];
+    this.quality = null;
+    this.startTime = startTime;
+    this.applyLimit();
+    const { drm } = item;
+    // Set before the await: a small file can report that it is ready before replaceAsync resolves.
+    this.loaded = true;
+    try {
+      await this.native.replaceAsync({
+        uri: item.src,
+        headers: item.headers,
+        contentType: item.type === 'file' ? 'progressive' : item.type,
+        metadata: { title: item.title, artist: item.subtitle, artwork: item.poster },
+        drm: drm && { type: drm.type, licenseServer: drm.licenseServer, headers: drm.headers, certificateUrl: drm.certificateUrl },
+      });
+    } catch (e) {
+      if (token === this.token) this.sink.error({ code: codeOf(String(e)), detail: String(e) });
+      return;
+    }
+    if (token === this.token) this.native.playbackRate = this.rate;
+  }
+
+  unload() {
+    this.token++;
+    this.loaded = false;
+    this.native.pause();
+    void this.native.replaceAsync(null).catch(() => {});
+  }
+
+  play() { this.native.play(); }
+  pause() { this.native.pause(); }
+  seek(time: number) {
+    if (this.startTime) this.startTime = time; else this.native.currentTime = time;
+  }
+  setVolume(volume: number, muted: boolean) { this.native.volume = volume; this.native.muted = muted; }
+  setRate(rate: number) { this.rate = rate; this.native.playbackRate = rate; }
+
+  /** The platforms choose renditions themselves; a chosen quality is the highest they may use. */
+  setQuality(id: string | null) { this.quality = id; this.applyLimit(); }
+  setMaxHeight(height: number | null) { this.maxHeight = height; this.applyLimit(); }
+  private applyLimit() {
+    const height = this.quality ? Number(this.quality) : this.maxHeight;
+    // Wide enough for ultra-wide films, so only the height limits.
+    this.native.maxResolution = height ? { width: Math.ceil(height * 2.4), height } : null;
+  }
+
+  setAudioTrack(id: string) { this.native.audioTrack = this.native.availableAudioTracks[Number(id)] ?? null; }
+  setTextTrack(id: string | null) {
+    this.native.subtitleTrack = id === null ? null : this.native.availableSubtitleTracks[Number(id)] ?? null;
+  }
+
+  async setPip(on: boolean) {
+    if (on) await this.view?.startPictureInPicture(); else await this.view?.stopPictureInPicture();
+  }
+  /** With the controls hidden nobody sees progress, so wake JavaScript once a second instead of four times. */
+  setIdle(idle: boolean) { this.native.timeUpdateEventInterval = idle ? 1 : 0.25; }
+
+  /** Called by the view, which is where the platforms report it. */
+  reportPip(pip: boolean) { this.sink.update({ pip }); }
+
+  destroy() {
+    this.token++;
+    this.loaded = false;
+    this.subs.forEach((s) => s.remove());
+    this.native.release();
+  }
+
+  private setHeights(tracks: VideoTrack[]) {
+    const best = new Map<number, Quality>();
+    for (const { size, bitrate, isSupported } of tracks) {
+      if (!size?.height || isSupported === false) continue;
+      if ((best.get(size.height)?.bitrate ?? -1) < (bitrate ?? 0)) best.set(size.height, { id: String(size.height), height: size.height, bitrate: bitrate ?? undefined });
+    }
+    this.heights = [...best.values()].sort((a, b) => b.height - a.height);
+    this.sink.update({ qualities: this.heights });
+  }
+  private publishAudio(tracks: AudioTrack[]) {
+    if (!this.loaded) return;
+    const current = tracks.findIndex((t) => same(t, this.native.audioTrack));
+    this.sink.update({ audioTracks: tracks.map(name), audioTrackId: tracks.length ? String(Math.max(0, current)) : null });
+  }
+  private publishText(tracks: SubtitleTrack[]) { if (this.loaded) this.sink.update({ engineTextTracks: tracks.map(name) }); }
+}
+
+const finite = (n: number) => (Number.isFinite(n) && n > 0 ? n : 0);
+const same = (a: AudioTrack, b: AudioTrack | null) => !!b && (a.id && b.id ? a.id === b.id : a.label === b.label && a.language === b.language);
+
+function codeOf(message = ''): ErrorCode {
+  if (/drm|license|key session|fairplay|widevine/i.test(message)) return 'drm';
+  if (/network|connect|resolve host|timed? ?out|offline|internet|http|response code|unreachable|not found/i.test(message)) return 'network';
+  if (/unrecogni[sz]ed|unsupported|not supported|cannot open|could not be opened|none of the available extractors|format/i.test(message)) return 'unsupported';
+  if (/decod|malformed|corrupt/i.test(message)) return 'decode';
+  return Platform.OS === 'ios' ? 'unsupported' : 'unknown';
+}

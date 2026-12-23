@@ -1,0 +1,30 @@
+{
+  "expo": {
+    "name": "Lumen Player", "slug": "lumen-player", "version": "0.1.0", "scheme": "lumen",
+    "orientation": "default", "userInterfaceStyle": "dark", "backgroundColor": "#0c0d10", "icon": "./assets/icon.png",
+    "ios": {
+      "bundleIdentifier": "app.lumen.player", "supportsTablet": true,
+      "infoPlist": {
+        "NSAppTransportSecurity": { "NSAllowsArbitraryLoadsInMedia": true },
+        "LSSupportsOpeningDocumentsInPlace": true, "UIFileSharingEnabled": true,
+        "CFBundleDocumentTypes": [{ "CFBundleTypeName": "Video", "LSHandlerRank": "Alternate", "LSItemContentTypes": ["public.movie", "public.video"] }]
+      }
+    },
+    "android": {
+      "package": "app.lumen.player",
+      "adaptiveIcon": { "foregroundImage": "./assets/icon-foreground.png", "backgroundColor": "#ffb23e" },
+      "blockedPermissions": ["android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE", "android.permission.SYSTEM_ALERT_WINDOW"],
+      "intentFilters": [
+        { "action": "VIEW", "category": ["DEFAULT", "BROWSABLE"], "data": [{ "scheme": "content", "mimeType": "video/*" }, { "scheme": "file", "mimeType": "video/*" }] },
+        { "action": "VIEW", "category": ["DEFAULT", "BROWSABLE"], "data": [
+          { "scheme": "https", "mimeType": "video/*" }, { "scheme": "http", "mimeType": "video/*" },
+          { "scheme": "https", "mimeType": "application/x-mpegURL" }, { "scheme": "https", "mimeType": "application/vnd.apple.mpegurl" }] }
+      ]
+    },
+    "plugins": [
+      ["expo-video", { "supportsBackgroundPlayback": true, "supportsPictureInPicture": true }],
+      ["expo-build-properties", { "android": { "usesCleartextTraffic": true } }],
+      "expo-screen-orientation"
+    ]
+  }
+}

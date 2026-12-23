@@ -1,0 +1,21 @@
+{
+  "name": "lumen-player-workspace",
+  "private": true,
+  "type": "module",
+  "workspaces": ["packages/*", "apps/*"],
+  "scripts": {
+    "build": "npm run build -w @lumen-player/core && npm run build -w @lumen-player/web",
+    "dev": "npm run build && npm run dev -w lumen-web-app",
+    "mobile": "npm run build && npm run start -w lumen-mobile-app",
+    "typecheck": "npm run build && tsc --noEmit -p packages/core && tsc --noEmit -p packages/web && tsc --noEmit -p packages/react-native && tsc --noEmit -p apps/web && tsc --noEmit -p apps/mobile",
+    "test": "vitest run --root packages/core",
+    "test:media": "bash tests/make-media.sh",
+    "test:e2e": "npm run build && npm run build -w lumen-web-app && npm run test:media && node tests/e2e.mjs"
+  },
+  "devDependencies": {
+    "tsup": "^9.0.0",
+    "typescript": "~6.0.3",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,487 @@
+import {
+  clamp, fill, formatTime, icons, markerAction, menuRows, menuTitle, shallowEqual,
+  type IconName, type MenuPage, type Player, type PlayerState,
+} from '@lumen-player/core';
+import * as Orientation from 'expo-screen-orientation';
+import { VideoAirPlayButton, VideoView } from 'expo-video';
+import { memo, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import {
+  Animated, BackHandler, Image, Modal, PanResponder, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, View,
+  type GestureResponderEvent, type StyleProp, type ViewStyle,
+} from 'react-native';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
+import { ExpoVideoEngine } from './engine';
+
+/** Re-renders only when the selected value changes. */
+export function usePlayerState<T>(player: Player, selector: (s: PlayerState) => T): T {
+  const last = useRef<{ value: T } | null>(null);
+  const read = () => {
+    const value = selector(player.getState());
+    if (!last.current || !shallowEqual(last.current.value, value)) last.current = { value };
+    return last.current.value;
+  };
+  return useSyncExternalStore(player.subscribe, read, read);
+}
+
+export interface VideoPlayerProps {
+  player: Player;
+  /**
+   * `inline`: a box in your layout; full screen opens above the app.
+   * `screen`: the player already fills its screen; the full-screen button only turns it to landscape.
+   */
+  presentation?: 'inline' | 'screen';
+  style?: StyleProp<ViewStyle>;
+  /** Shows a back arrow in the top bar. */
+  onClose?: () => void;
+  /** Drawn above the video and below nothing: watermarks, ads, up-next cards. */
+  children?: ReactNode;
+}
+
+export function VideoPlayer({ player, presentation = 'inline', style, onClose, children }: VideoPlayerProps) {
+  const [, rerender] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => player.on('configchange', rerender), [player]);
+  const [fullscreen, wide] = usePlayerState(player, (s) => [s.fullscreen, s.videoWidth === 0 || s.videoWidth >= s.videoHeight] as const);
+  const modal = fullscreen && presentation === 'inline';
+
+  useEffect(() => {
+    if (!fullscreen) return;
+    if (wide) void Orientation.lockAsync(Orientation.OrientationLock.LANDSCAPE).catch(() => {});
+    return () => void Orientation.unlockAsync().catch(() => {});
+  }, [fullscreen, wide]);
+
+  useEffect(() => {
+    if (!fullscreen || modal) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => { player.setFullscreen(false); return true; });
+    return () => sub.remove();
+  }, [fullscreen, modal, player]);
+
+  const surface = <Surface player={player} edge={modal || presentation === 'screen'} onClose={modal ? undefined : onClose}>{children}</Surface>;
+  return (
+    <View style={[presentation === 'screen' ? styles.fill : styles.inline, { backgroundColor: player.config.theme.backdrop }, style]}>
+      {/* Only one view may show the player at a time. */}
+      {!modal && surface}
+      {modal && (
+        <Modal visible animationType="none" statusBarTranslucent navigationBarTranslucent
+          supportedOrientations={['portrait', 'landscape']} onRequestClose={() => player.setFullscreen(false)}>
+          <SafeAreaProvider style={{ backgroundColor: player.config.theme.backdrop }}>{surface}</SafeAreaProvider>
+        </Modal>
+      )}
+      {(modal || presentation === 'screen') && <StatusBar hidden />}
+    </View>
+  );
+}
+
+function Surface({ player, edge, onClose, children }: { player: Player; edge: boolean; onClose?: () => void; children?: ReactNode }) {
+  const engine = player.engine as ExpoVideoEngine;
+  const s = usePlayerState(player, (x) => ({
+    fit: x.fit, visible: x.controlsVisible, status: x.status, error: x.error, locked: x.locked, pip: x.pip,
+    poster: !x.started ? x.item?.poster : undefined, busy: x.status === 'loading' ? x.wantsPlay : x.status === 'ready' && x.waiting,
+  }));
+  const [menu, setMenu] = useState<MenuPage | null>(null);
+  const opener = useRef<MenuPage>('root');
+  const insets = useSafeAreaInsets();
+  const pad = edge ? insets : { top: 0, bottom: 0, left: 0, right: 0 };
+  const { theme } = player.config;
+
+  const open = (page: MenuPage) => { opener.current = page; setMenu(page); };
+  const menuOpen = menu !== null;
+  useEffect(() => {
+    player.hold('menu', menuOpen);
+    return () => player.hold('menu', false);
+  }, [menuOpen, player]);
+
+  return (
+    <View style={styles.fill}>
+      <VideoView
+        ref={(v) => { engine.view = v; }}
+        style={[StyleSheet.absoluteFill, styles.full]}
+        player={engine.native}
+        nativeControls={false}
+        contentFit={s.fit}
+        allowsPictureInPicture={player.config.controls.pip && engine.features.pip}
+        startsPictureInPictureAutomatically={player.config.controls.pip && player.config.background}
+        onPictureInPictureStart={() => engine.reportPip(true)}
+        onPictureInPictureStop={() => engine.reportPip(false)}
+        // SurfaceView goes straight to the display and is the cheapest way to show video on Android.
+        surfaceType="surfaceView"
+      />
+      {s.poster && <Image source={{ uri: s.poster }} style={StyleSheet.absoluteFill} resizeMode={s.fit} />}
+      {!s.pip && (
+        <>
+          <Cues player={player} raised={s.visible && !s.locked} />
+          <Gestures player={player} />
+          {children}
+          {s.busy && <Spinner color={theme.accent} />}
+          {s.status === 'error' && s.error
+            ? <ErrorCard player={player} message={player.labels.errors[s.error.code]} pad={pad} onClose={onClose} />
+            : s.status !== 'idle' && (s.locked
+              ? s.visible && <Unlock player={player} bottom={pad.bottom} />
+              // Unmounted while hidden, so playing a film costs no rendering at all.
+              : s.visible && <Controls player={player} pad={pad} busy={s.busy} onMenu={open} onClose={onClose} />)}
+          {!s.locked && <Skip player={player} pad={pad} />}
+          {menu && s.status !== 'error' && <Menu player={player} page={menu} opener={opener.current} pad={pad} onPage={setMenu} />}
+        </>
+      )}
+    </View>
+  );
+}
+
+const Icon = memo(({ path, size, color }: { path: string; size: number; color: string }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24"><Path d={path} fill={color} /></Svg>
+));
+
+function Button({ player, icon, label, onPress, size = 24, active, disabled, badge }: {
+  player: Player; icon: string; label: string; onPress(): void; size?: number; active?: boolean; disabled?: boolean; badge?: string;
+}) {
+  const { theme } = player.config;
+  const box = Math.max(44, size * 1.5) * theme.scale;
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled, selected: active }} disabled={disabled} hitSlop={4}
+      onPress={() => { onPress(); player.poke(); }}
+      style={({ pressed }) => [styles.center, { width: box, height: box, borderRadius: box / 2, opacity: disabled ? 0.35 : 1 }, pressed && styles.pressed]}>
+      <Icon path={icon} size={size * theme.scale} color={theme.foreground} />
+      {badge && <Text style={{ position: 'absolute', top: box / 2 - size * 0.06, fontSize: size * 0.27 * theme.scale, fontWeight: '700', color: theme.foreground }}>{badge}</Text>}
+      {active && <View style={[styles.dot, { backgroundColor: theme.accent }]} />}
+    </Pressable>
+  );
+}
+
+interface Pad { top: number; bottom: number; left: number; right: number }
+
+function Controls({ player, pad, busy, onMenu, onClose }: { player: Player; pad: Pad; busy: boolean; onMenu(p: MenuPage): void; onClose?: () => void }) {
+  const s = usePlayerState(player, (x) => ({
+    item: x.item, on: x.wantsPlay, ended: x.ended, started: x.started, many: x.playlist.length > 1, index: x.index, texts: x.textTracks.length > 0,
+    text: x.textTrackId !== null, fit: x.fit, full: x.fullscreen, custom: x.customControls,
+  }));
+  const { config, labels: l } = player;
+  const { theme, controls: c, seekStep } = config;
+  const color = { color: theme.foreground, fontFamily: theme.fontFamily ?? undefined };
+  const opacity = useRef(new Animated.Value(0)).current;
+  useEffect(() => { Animated.timing(opacity, { toValue: 1, duration: 140, useNativeDriver: true }).start(); }, [opacity]);
+  const [playIcon, playLabel]: [IconName, string] = s.ended ? ['replay', l.replay] : s.on ? ['pause', l.pause] : ['play', l.play];
+  const custom = (slot: 'top' | 'bottom') => s.custom.filter((x) => (x.slot ?? 'bottom') === slot)
+    .map((x) => <Button key={x.id} player={player} icon={x.icon} label={x.label} active={x.active} onPress={() => x.onPress(player)} />);
+
+  return (
+    <Animated.View style={[StyleSheet.absoluteFill, { opacity }]} pointerEvents="box-none">
+      <Scrim />
+      <View pointerEvents="box-none" style={[styles.top, { paddingTop: pad.top + 6, paddingLeft: pad.left + 8, paddingRight: pad.right + 8 }]}>
+        {onClose && <Button player={player} icon={icons.chevronLeft} label={l.close} onPress={onClose} />}
+        <View style={styles.titles} pointerEvents="none">
+          {c.title && !!s.item?.title && <Text numberOfLines={1} style={[styles.title, color, { fontSize: 17 * theme.scale }]}>{s.item.title}</Text>}
+          {c.title && !!s.item?.subtitle && <Text numberOfLines={1} style={[color, { opacity: 0.72, fontSize: 13 * theme.scale }]}>{s.item.subtitle}</Text>}
+        </View>
+        {custom('top')}
+        {c.airplay && Platform.OS === 'ios' && <VideoAirPlayButton tint={theme.foreground} activeTint={theme.accent} prioritizeVideoDevices style={styles.airplay} />}
+        {c.lock && <Button player={player} icon={icons.lock} label={l.lock} onPress={() => player.setLocked(true)} />}
+      </View>
+
+      <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, styles.middle]}>
+        {c.playlist && s.many && <Button player={player} icon={icons.previous} label={l.previous} size={28} disabled={!player.hasPrevious} onPress={() => player.previous()} />}
+        {c.seekButtons && <Button player={player} icon={icons.back} label={fill(l.back, seekStep)} size={38} badge={String(seekStep)} onPress={() => player.seekBy(-seekStep)} />}
+        <View style={busy && { opacity: 0 }} pointerEvents={busy ? 'none' : 'auto'}>
+          {s.started
+            ? <Button player={player} icon={icons[playIcon]} label={playLabel} size={54} onPress={() => player.toggle()} />
+            : (
+              <Pressable accessibilityRole="button" accessibilityLabel={playLabel} onPress={() => player.toggle()}
+                style={[styles.center, { width: 76 * theme.scale, height: 76 * theme.scale, borderRadius: 76, backgroundColor: theme.accent }]}>
+                <Icon path={icons[playIcon]} size={36 * theme.scale} color={theme.onAccent} />
+              </Pressable>
+            )}
+        </View>
+        {c.seekButtons && <Button player={player} icon={icons.forward} label={fill(l.forward, seekStep)} size={38} badge={String(seekStep)} onPress={() => player.seekBy(seekStep)} />}
+        {c.playlist && s.many && <Button player={player} icon={icons.next} label={l.next} size={28} disabled={!player.hasNext} onPress={() => player.next()} />}
+      </View>
+
+      <View pointerEvents="box-none" style={[styles.bottom, { paddingBottom: pad.bottom + 4, paddingLeft: pad.left + 8, paddingRight: pad.right + 8 }]}>
+        <Timeline player={player}>
+          {custom('bottom')}
+          {c.subtitles && s.texts && <Button player={player} icon={icons.subtitles} label={l.subtitles} active={s.text} onPress={() => onMenu('subtitles')} />}
+          {c.settings && <Button player={player} icon={icons.settings} label={l.settings} onPress={() => onMenu('root')} />}
+          {c.fit && s.full && <Button player={player} icon={icons.fit} label={s.fit === 'cover' ? l.fitScreen : l.fill} active={s.fit === 'cover'} onPress={() => player.setFit(s.fit === 'cover' ? 'contain' : 'cover')} />}
+          {c.pip && player.engine.features.pip && <Button player={player} icon={icons.pip} label={l.pip} onPress={() => void Promise.resolve(player.setPip(true)).catch(() => {})} />}
+          {c.fullscreen && <Button player={player} icon={icons[s.full ? 'exitFullscreen' : 'fullscreen']} label={s.full ? l.exitFullscreen : l.fullscreen} onPress={() => player.setFullscreen(!s.full)} />}
+        </Timeline>
+      </View>
+    </Animated.View>
+  );
+}
+
+const Scrim = memo(() => (
+  <Svg style={StyleSheet.absoluteFill} width="100%" height="100%" pointerEvents="none">
+    <Defs>
+      <LinearGradient id="lumenScrim" x1="0" y1="0" x2="0" y2="1">
+        <Stop offset="0" stopColor="#000" stopOpacity="0.6" /><Stop offset="0.3" stopColor="#000" stopOpacity="0.2" />
+        <Stop offset="0.6" stopColor="#000" stopOpacity="0.2" /><Stop offset="1" stopColor="#000" stopOpacity="0.8" />
+      </LinearGradient>
+    </Defs>
+    <Rect width="100%" height="100%" fill="url(#lumenScrim)" />
+  </Svg>
+));
+
+function Timeline({ player, children }: { player: Player; children: ReactNode }) {
+  const s = usePlayerState(player, (x) => ({ time: x.currentTime, duration: x.duration, buffered: x.bufferedEnd, live: x.isLive, chapters: x.item?.chapters }));
+  const [drag, setDrag] = useState<number | null>(null);
+  const width = useRef(1), origin = useRef(0), latest = useRef(0);
+  const { theme, controls, seekStep } = player.config;
+
+  const pan = useMemo(() => {
+    const move = (x: number) => { latest.current = clamp(x / width.current, 0, 1) * player.getState().duration; setDrag(latest.current); };
+    const end = (commit: boolean) => { if (commit) player.seek(latest.current); setDrag(null); player.hold('drag', false); };
+    return PanResponder.create({
+      onStartShouldSetPanResponder: () => player.getState().duration > 0,
+      onMoveShouldSetPanResponder: () => player.getState().duration > 0,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: (e) => { player.hold('drag', true); origin.current = e.nativeEvent.locationX; move(origin.current); },
+      onPanResponderMove: (_e, g) => move(origin.current + g.dx),
+      onPanResponderRelease: () => end(true),
+      onPanResponderTerminate: () => end(false),
+    });
+  }, [player]);
+  // The controls can unmount mid-drag, for example on an error.
+  useEffect(() => () => player.hold('drag', false), [player]);
+
+  const at = drag ?? s.time;
+  const pct = (t: number) => `${(s.duration > 0 ? clamp(t / s.duration, 0, 1) : 0) * 100}%` as const;
+  const long = s.duration >= 3600;
+  const chapter = drag === null ? undefined : s.chapters?.filter((ch) => ch.start <= drag).pop();
+  const text = { color: theme.foreground, fontSize: 13 * theme.scale, fontVariant: ['tabular-nums' as const], fontFamily: theme.fontFamily ?? undefined };
+  return (
+    <>
+      {drag !== null && (
+        <Text style={[text, styles.bubble, { backgroundColor: theme.surface }]}>{chapter ? `${chapter.title} · ` : ''}{formatTime(drag, long)}</Text>
+      )}
+      <View style={styles.seek} onLayout={(e) => { width.current = e.nativeEvent.layout.width || 1; }} {...pan.panHandlers}
+        accessible accessibilityRole="adjustable" accessibilityLabel={player.labels.seek}
+        accessibilityValue={{ text: `${formatTime(s.time)} / ${formatTime(s.duration)}` }}
+        accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+        onAccessibilityAction={(e) => player.seekBy(e.nativeEvent.actionName === 'increment' ? seekStep : -seekStep)}>
+        <View pointerEvents="none" style={[styles.track, drag !== null && styles.trackActive]}>
+          <View style={[styles.part, { width: pct(s.buffered), backgroundColor: 'rgba(255,255,255,0.32)' }]} />
+          <View style={[styles.part, { width: pct(at), backgroundColor: theme.accent }]} />
+          {s.duration > 0 && s.chapters?.filter((ch) => ch.start > 0 && ch.start < s.duration)
+            .map((ch) => <View key={ch.start} style={[styles.tick, { left: pct(ch.start) }]} />)}
+        </View>
+        <View pointerEvents="none" style={[styles.knob, { left: pct(at), backgroundColor: theme.accent, transform: [{ scale: drag === null ? 1 : 1.4 }] }]} />
+      </View>
+      <View style={styles.row} pointerEvents="box-none">
+        {controls.time && (s.live
+          ? <View style={[styles.row, { gap: 7, paddingLeft: 8 }]}><View style={styles.live} /><Text style={[text, { fontWeight: '700' }]}>{player.labels.live}</Text></View>
+          : <Text style={[text, { paddingLeft: 8 }]}>{formatTime(at, long)}<Text style={{ opacity: 0.65 }}> / {formatTime(s.duration, long)}</Text></Text>)}
+        <View style={styles.fill} pointerEvents="none" />
+        {children}
+      </View>
+    </>
+  );
+}
+
+/** Tap for controls, double-tap a side to skip, hold to speed up. */
+function Gestures({ player }: { player: Player }) {
+  const [hint, setHint] = useState<{ text: string; side: 'left' | 'right' | 'mid' } | null>(null);
+  const width = useRef(1), last = useRef(0), taps = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => { clearTimeout(timer.current); player.boost(null); }, [player]);
+
+  const press = (e: GestureResponderEvent) => {
+    const { seekStep, gestures } = player.config, { locked, controlsVisible } = player.getState();
+    const x = e.nativeEvent.locationX / width.current, now = Date.now(), quick = now - last.current < 320;
+    last.current = now;
+    if (!locked && gestures.doubleTapSeek && quick && (x < 0.38 || x > 0.62)) {
+      const dir = x < 0.5 ? -1 : 1;
+      taps.current++;
+      player.seekBy(dir * seekStep);
+      setHint({ text: `${dir < 0 ? '−' : '+'}${taps.current * seekStep} s`, side: dir < 0 ? 'left' : 'right' });
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => setHint(null), 600);
+      return;
+    }
+    taps.current = 0;
+    if (controlsVisible) player.hideControls(); else player.poke();
+  };
+  const boost = () => {
+    const rate = player.config.gestures.longPressRate, { paused, locked } = player.getState();
+    if (!rate || paused || locked) return;
+    player.boost(rate);
+    setHint({ text: `${rate}×`, side: 'mid' });
+  };
+  return (
+    <>
+      <Pressable style={StyleSheet.absoluteFill} accessible={false} onLayout={(e) => { width.current = e.nativeEvent.layout.width || 1; }}
+        onPress={press} onLongPress={boost} delayLongPress={450}
+        onPressOut={() => { if (hint?.side === 'mid') { player.boost(null); setHint(null); } }} />
+      {hint && (
+        <View pointerEvents="none" style={[styles.hint, hint.side === 'left' ? { left: '12%', top: '44%' } : hint.side === 'right' ? { right: '12%', top: '44%' } : { alignSelf: 'center', top: '14%' }]}>
+          <Text style={styles.hintText}>{hint.text}</Text>
+        </View>
+      )}
+    </>
+  );
+}
+
+function Cues({ player, raised }: { player: Player; raised: boolean }) {
+  const s = usePlayerState(player, (x) => ({ cues: x.cues, scale: x.textScale }));
+  const [height, setHeight] = useState(0);
+  const { subtitles, theme } = player.config;
+  const size = clamp(height * 0.052, 14, 30) * s.scale;
+  return (
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.cues, { paddingBottom: raised ? 92 * theme.scale : height * 0.05 }]} onLayout={(e) => setHeight(e.nativeEvent.layout.height)}>
+      {s.cues.map((text, i) => (
+        <Text key={i} style={[styles.cue, { fontSize: size, lineHeight: size * 1.35, color: subtitles.color, backgroundColor: subtitles.background, fontFamily: theme.fontFamily ?? undefined }]}>{text}</Text>
+      ))}
+    </View>
+  );
+}
+
+function Skip({ player, pad }: { player: Player; pad: Pad }) {
+  usePlayerState(player, (s) => [s.marker, s.index]);
+  const action = markerAction(player);
+  if (!action) return null;
+  const { theme } = player.config;
+  return (
+    <Pressable accessibilityRole="button" onPress={action.run}
+      style={({ pressed }) => [styles.skip, { right: pad.right + 16, bottom: pad.bottom + 92 * theme.scale, borderRadius: theme.radius, backgroundColor: pressed ? theme.accent : theme.foreground }]}>
+      <Text style={styles.skipText}>{action.label}</Text>
+    </Pressable>
+  );
+}
+
+function Spinner({ color }: { color: string }) {
+  const turn = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const loop = Animated.loop(Animated.timing(turn, { toValue: 1, duration: 800, useNativeDriver: true }));
+    loop.start();
+    return () => loop.stop();
+  }, [turn]);
+  return (
+    <View style={[StyleSheet.absoluteFill, styles.center]} pointerEvents="none">
+      <Animated.View style={[styles.spinner, { borderTopColor: color, transform: [{ rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] }) }] }]} />
+    </View>
+  );
+}
+
+function Unlock({ player, bottom }: { player: Player; bottom: number }) {
+  const { theme } = player.config;
+  return (
+    <View pointerEvents="box-none" style={[styles.unlock, { bottom: bottom + 18 }]}>
+      <Pressable accessibilityRole="button" onPress={() => player.setLocked(false)} style={[styles.unlockButton, { backgroundColor: theme.surface, borderRadius: theme.radius }]}>
+        <Icon path={icons.unlock} size={20} color={theme.foreground} />
+        <Text style={{ color: theme.foreground, fontWeight: '600', fontSize: 15 }}>{player.labels.unlock}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+function ErrorCard({ player, message, pad, onClose }: { player: Player; message: string; pad: Pad; onClose?: () => void }) {
+  const { theme } = player.config;
+  return (
+    <View style={[StyleSheet.absoluteFill, styles.center, { padding: 24, gap: 18, backgroundColor: theme.backdrop }]}>
+      <Text accessibilityRole="alert" style={{ color: theme.foreground, fontSize: 16, lineHeight: 23, textAlign: 'center', maxWidth: 380 }}>{message}</Text>
+      <Pressable accessibilityRole="button" onPress={() => player.retry()} style={{ backgroundColor: theme.accent, borderRadius: theme.radius, paddingHorizontal: 22, paddingVertical: 12 }}>
+        <Text style={{ color: theme.onAccent, fontWeight: '700', fontSize: 15 }}>{player.labels.retry}</Text>
+      </Pressable>
+      {onClose && (
+        <View style={{ position: 'absolute', top: pad.top + 6, left: pad.left + 8 }}>
+          <Button player={player} icon={icons.chevronLeft} label={player.labels.close} onPress={onClose} />
+        </View>
+      )}
+    </View>
+  );
+}
+
+function Menu({ player, page, opener, pad, onPage }: { player: Player; page: MenuPage; opener: MenuPage; pad: Pad; onPage(p: MenuPage | null): void }) {
+  usePlayerState(player, (s) => [s.qualities, s.qualityId, s.activeHeight, s.rate, s.audioTracks, s.audioTrackId, s.textTracks, s.textTrackId, s.textOffset, s.textScale, s.powerSave]);
+  const { theme } = player.config;
+  const text = { color: theme.foreground, fontSize: 15, fontFamily: theme.fontFamily ?? undefined };
+  const row = ({ pressed }: { pressed: boolean }) => [styles.item, pressed && styles.pressed];
+  const back = () => onPage(page === opener ? null : opener);
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => { back(); return true; });
+    return () => sub.remove();
+  });
+  return (
+    <View style={StyleSheet.absoluteFill}>
+      <Pressable style={[StyleSheet.absoluteFill, styles.dim]} accessibilityLabel={player.labels.close} onPress={() => onPage(null)} />
+      <View style={[styles.sheet, { backgroundColor: theme.surface, borderTopLeftRadius: theme.radius * 1.4, borderTopRightRadius: theme.radius * 1.4, paddingBottom: pad.bottom + 6 }]}>
+        <View style={styles.sheetHead}>
+          {page !== opener && <Button player={player} icon={icons.chevronLeft} label={player.labels.backToMenu} size={20} onPress={back} />}
+          <Text accessibilityRole="header" style={[text, { flex: 1, fontWeight: '700', paddingLeft: page === opener ? 14 : 0 }]}>{menuTitle(player, page)}</Text>
+          <Button player={player} icon={icons.close} label={player.labels.close} size={20} onPress={() => onPage(null)} />
+        </View>
+        <ScrollView bounces={false} contentContainerStyle={{ paddingHorizontal: 6 }}>
+          {menuRows(player, page).map((r) => {
+            switch (r.kind) {
+              case 'link': return (
+                <Pressable key={r.id} accessibilityRole="button" style={row} onPress={() => onPage(r.page)}>
+                  <Text style={[text, styles.grow]}>{r.label}</Text><Text numberOfLines={1} style={[text, styles.value]}>{r.value}</Text>
+                  <Icon path={icons.chevron} size={18} color={theme.foreground} />
+                </Pressable>
+              );
+              case 'choice': return (
+                <Pressable key={r.id} accessibilityRole="radio" accessibilityState={{ checked: r.selected }} style={row} onPress={r.select}>
+                  <View style={{ width: 20 }}>{r.selected && <Icon path={icons.check} size={18} color={theme.accent} />}</View>
+                  <Text style={[text, styles.grow]}>{r.label}</Text>{r.detail && <Text style={[text, styles.value]}>{r.detail}</Text>}
+                </Pressable>
+              );
+              case 'toggle': return (
+                <Pressable key={r.id} accessibilityRole="switch" accessibilityState={{ checked: r.on }} style={row} onPress={r.toggle}>
+                  <Text style={[text, styles.grow]}>{r.label}</Text>
+                  <View style={[styles.switch, { backgroundColor: r.on ? theme.accent : 'rgba(255,255,255,0.25)', alignItems: r.on ? 'flex-end' : 'flex-start' }]}><View style={styles.thumb} /></View>
+                </Pressable>
+              );
+              case 'stepper': return (
+                <View key={r.id} style={styles.item}>
+                  <Text style={[text, styles.grow]}>{r.label}</Text>
+                  <Button player={player} icon={icons.minus} label={`${r.label} −`} size={18} onPress={r.decrease} />
+                  <Text style={[text, { minWidth: 66, textAlign: 'center', fontVariant: ['tabular-nums'] }]}>{r.value}</Text>
+                  <Button player={player} icon={icons.plus} label={`${r.label} +`} size={18} onPress={r.increase} />
+                </View>
+              );
+            }
+          })}
+        </ScrollView>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  fill: { flex: 1 },
+  full: { width: '100%', height: '100%' },
+  inline: { width: '100%', aspectRatio: 16 / 9, overflow: 'hidden' },
+  center: { alignItems: 'center', justifyContent: 'center' },
+  pressed: { backgroundColor: 'rgba(255,255,255,0.14)' },
+  dot: { position: 'absolute', bottom: 5, width: 16, height: 3, borderRadius: 2 },
+  row: { flexDirection: 'row', alignItems: 'center' },
+  top: { position: 'absolute', top: 0, left: 0, right: 0, flexDirection: 'row', alignItems: 'center' },
+  titles: { flex: 1, paddingHorizontal: 8 },
+  title: { fontWeight: '700', letterSpacing: -0.2 },
+  airplay: { width: 44, height: 44 },
+  middle: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 14 },
+  bottom: { position: 'absolute', left: 0, right: 0, bottom: 0 },
+  seek: { height: 30, marginHorizontal: 8, justifyContent: 'center' },
+  track: { height: 4, borderRadius: 4, overflow: 'hidden', backgroundColor: 'rgba(255,255,255,0.26)' },
+  trackActive: { height: 7 },
+  part: { position: 'absolute', left: 0, top: 0, bottom: 0 },
+  tick: { position: 'absolute', top: 0, bottom: 0, width: 3, backgroundColor: 'rgba(0,0,0,0.75)' },
+  knob: { position: 'absolute', width: 14, height: 14, borderRadius: 7, marginLeft: -7, top: 8 },
+  bubble: { alignSelf: 'center', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 9, overflow: 'hidden', fontWeight: '600' },
+  live: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#ff4d4d' },
+  hint: { position: 'absolute', backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: 999, paddingHorizontal: 18, paddingVertical: 11 },
+  hintText: { color: '#fff', fontWeight: '700', fontSize: 16 },
+  cues: { justifyContent: 'flex-end', alignItems: 'center', paddingHorizontal: '6%', gap: 3 },
+  cue: { textAlign: 'center', fontWeight: '500', paddingHorizontal: 9, borderRadius: 5, overflow: 'hidden' },
+  skip: { position: 'absolute', paddingHorizontal: 18, paddingVertical: 12 },
+  skipText: { color: '#111', fontWeight: '700', fontSize: 15 },
+  spinner: { width: 46, height: 46, borderRadius: 23, borderWidth: 4, borderColor: 'rgba(255,255,255,0.25)' },
+  unlock: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
+  unlockButton: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 18, paddingVertical: 12 },
+  dim: { backgroundColor: 'rgba(0,0,0,0.45)' },
+  sheet: { position: 'absolute', bottom: 0, alignSelf: 'center', width: '100%', maxWidth: 460, maxHeight: '88%' },
+  sheetHead: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, paddingTop: 4 },
+  item: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 46, paddingHorizontal: 14, borderRadius: 10 },
+  grow: { flex: 1 },
+  value: { opacity: 0.62, maxWidth: '55%' },
+  switch: { width: 40, height: 24, borderRadius: 12, padding: 3 },
+  thumb: { width: 18, height: 18, borderRadius: 9, backgroundColor: '#fff' },
+});

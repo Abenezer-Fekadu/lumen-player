@@ -1,0 +1,14 @@
+{
+  "name": "@lumen-player/react-native",
+  "version": "0.1.0",
+  "description": "Lumen video player for React Native and Expo, on AVPlayer and Media3 ExoPlayer.",
+  "license": "MIT",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "files": ["src"],
+  "dependencies": { "@lumen-player/core": "0.1.0" },
+  "peerDependencies": {
+    "expo": ">=58", "expo-battery": "*", "expo-screen-orientation": "*", "expo-video": ">=58",
+    "react": "*", "react-native": "*", "react-native-safe-area-context": "*", "react-native-svg": "*"
+  }
+}

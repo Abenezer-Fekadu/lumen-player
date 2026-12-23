@@ -1,0 +1,19 @@
+{
+  "name": "@lumen-player/web",
+  "version": "0.1.0",
+  "description": "Lumen video player for browsers: a <lumen-player> element and a JavaScript API.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": true,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./embed": { "types": "./dist/embed.d.ts", "default": "./dist/embed.js" },
+    "./lumen-embed.html": "./dist/lumen-embed.html",
+    "./package.json": "./package.json"
+  },
+  "files": ["dist"],
+  "scripts": { "build": "tsup src/index.ts src/embed.ts --format esm --dts --clean --target es2020 --external hls.js --external dashjs --external ./index.js && node scripts/build-embed.mjs" },
+  "dependencies": { "@lumen-player/core": "0.1.0", "dashjs": "^5.3.0", "hls.js": "^1.7.5" }
+}
