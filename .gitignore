@@ -6,3 +6,4 @@ apps/mobile/ios
 tests/media
 tests/shots
 *.log
+.kotlin/
