@@ -2,6 +2,13 @@
 
 The part for a version becomes the text of its release, which the app shows before it updates.
 
+## 0.3.1
+
+- Large videos open without a pause. The light around the picture used to read the whole file into memory.
+- Held upright, the player shows the whole title, under the buttons.
+- Subtitles no longer run into the time while the controls are open, and are not oversized upright.
+- After turning the phone, the shading behind the controls covers the whole picture, and the brightness slider keeps clear of the time.
+
 ## 0.3.0
 
 - Subtitles: pick the colour of the background and of the edge too, by colour instead of by name, with a preview in the player.

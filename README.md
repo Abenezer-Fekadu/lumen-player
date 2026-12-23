@@ -11,6 +11,26 @@ A video player for links and local files. Use it as a finished app, or put it in
 
 `packages/core` holds the shared logic for web and React Native: state, playlists, resume, subtitles, power policy and plugins. The apps are in `apps/web`, `apps/mobile` and `packages/flutter/example`.
 
+## How it looks
+
+<p align="center">
+  <img src="docs/screenshots/landscape.webp" width="98%" alt="The player held sideways, with all its controls">
+</p>
+<p align="center">
+  <img src="docs/screenshots/videos.webp" width="24%" alt="All videos with pictures, length, quality and size">
+  <img src="docs/screenshots/player.webp" width="24%" alt="The player held upright">
+  <img src="docs/screenshots/subtitles.webp" width="24%" alt="Colours and style of the subtitles">
+  <img src="docs/screenshots/episodes.webp" width="24%" alt="Choosing the next episode while playing">
+</p>
+<p align="center">
+  <img src="docs/screenshots/folders.webp" width="24%" alt="Videos folder by folder">
+  <img src="docs/screenshots/history.webp" width="24%" alt="History, with where each video stopped">
+  <img src="docs/screenshots/themes.webp" width="24%" alt="The nine themes">
+  <img src="docs/screenshots/light.webp" width="24%" alt="The list of videos in the light theme">
+</p>
+
+The videos in the pictures are made up. Images for an app store are in [`docs/play-store`](docs/play-store).
+
 ## Run it
 
 ```sh

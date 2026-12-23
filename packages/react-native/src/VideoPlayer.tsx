@@ -15,7 +15,7 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import Svg, { Defs, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { ExpoVideoEngine } from './engine';
 import { media } from './media';
-import { Still } from './Still';
+import { Still, useStill } from './Still';
 
 /** Re-renders only when the selected value changes. */
 export function usePlayerState<T>(player: Player, selector: (s: PlayerState) => T): T {
@@ -146,7 +146,7 @@ function Surface({ player, edge, onClose, children }: { player: Player; edge: bo
       {away && !s.pip && <Elsewhere player={player} />}
       {!s.pip && (
         <>
-          <Cues player={player} raised={s.visible && !s.locked} />
+          <Cues player={player} raised={s.visible && !s.locked} pad={pad} />
           <Gestures player={player} edge={edge} pad={pad} />
           {children}
           {s.busy && <Spinner color={theme.accent} />}
@@ -169,7 +169,7 @@ function Surface({ player, edge, onClose, children }: { player: Player; edge: bo
 function Elsewhere({ player }: { player: Player }) {
   const s = usePlayerState(player, (x) => ({ item: x.item, cast: x.cast }));
   const { theme, incognito } = player.config, { labels: l } = player, casting = s.cast.status !== 'off';
-  const uri = incognito ? undefined : s.item?.picture || s.item?.poster;
+  const [uri] = useStill(incognito ? undefined : s.item?.picture || s.item?.poster);
   return (
     <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.center, { backgroundColor: theme.backdrop }]}>
       {!!uri && <Picture accessible={false} source={{ uri }} style={[StyleSheet.absoluteFill, { opacity: 0.32 }]} contentFit="cover" blurRadius={20} />}
@@ -203,11 +203,11 @@ function Ambient({ player }: { player: Player }) {
     const timer = s.on ? setInterval(look, 15_000) : undefined;
     return () => { live = false; clearInterval(timer); };
   }, [bars, s.on, s.item, player]);
-  const uri = s.item?.picture || s.item?.poster, source = still ?? (uri ? { uri } : null);
+  const [uri] = useStill(s.item?.picture || s.item?.poster), source = still ?? (uri ? { uri } : null);
   return (
     <View testID="ambient" pointerEvents="none" style={[StyleSheet.absoluteFill, styles.ambient]} onLayout={(e) => { const { width: w, height: h } = e.nativeEvent.layout; setBox({ w, h }); }}>
       {bars && !source && (
-        <Svg width="100%" height="100%">
+        <Svg key={box.w} width="100%" height="100%">
           <Defs><RadialGradient id="lumenGlow" cx="0.5" cy="0.5" r="0.75"><Stop offset="0" stopColor={player.config.theme.accent} stopOpacity="0.55" /><Stop offset="1" stopColor={player.config.theme.accent} stopOpacity="0" /></RadialGradient></Defs>
           <Rect width="100%" height="100%" fill="url(#lumenGlow)" />
         </Svg>
@@ -274,15 +274,21 @@ function Controls({ player, edge, pad, busy, onMenu, onClose }: { player: Player
   const sleeping = s.sleep !== null, beside = [!!onClose, offersCast(player), offersSnapshot(player), pip, offersEpisodes(player), c.settings].filter(Boolean).length + s.custom.length;
   // The title keeps some room for itself.
   const roomy = width - pad.left - pad.right - 16 - (beside + 1) * 44 * theme.scale > 120;
+  // Upright there is no room beside that many buttons, but plenty under them.
+  const below = edge && width - pad.left - pad.right - 16 - beside * 44 * theme.scale < 120;
+  const titles = (
+      <View style={below ? { position: 'absolute', top: pad.top + 6 + 46 * theme.scale, left: pad.left + 20, right: pad.right + 20 } : styles.titles} pointerEvents="none">
+        {c.title && !!s.item?.title && <Text numberOfLines={below ? 2 : 1} style={[styles.title, color, { fontSize: 17 * theme.scale }]}>{s.item.title}</Text>}
+        {c.title && !!s.item?.subtitle && <Text numberOfLines={1} style={[color, { opacity: 0.72, fontSize: 13 * theme.scale }]}>{s.item.subtitle}</Text>}
+      </View>
+  );
   return (
     <Animated.View style={[StyleSheet.absoluteFill, { opacity }]} pointerEvents="box-none">
-      <Scrim />
+      {/* A drawing keeps its first size on Android when the phone turns, so it is made anew. */}
+      <Scrim key={width} />
       <View pointerEvents="box-none" style={[styles.top, { paddingTop: pad.top + 6, paddingLeft: pad.left + 8, paddingRight: pad.right + 8 }]}>
         {onClose && <Button player={player} icon={icons.chevronLeft} label={l.close} onPress={onClose} />}
-        <View style={styles.titles} pointerEvents="none">
-          {c.title && !!s.item?.title && <Text numberOfLines={1} style={[styles.title, color, { fontSize: 17 * theme.scale }]}>{s.item.title}</Text>}
-          {c.title && !!s.item?.subtitle && <Text numberOfLines={1} style={[color, { opacity: 0.72, fontSize: 13 * theme.scale }]}>{s.item.subtitle}</Text>}
-        </View>
+        {below ? <View style={{ flex: 1 }} /> : titles}
         {config.incognito && <View accessible accessibilityLabel="Incognito" style={[styles.center, { width: 30 }]}><Icon path={icons.incognito} size={20} color={theme.accent} /></View>}
         {offersCast(player) && <Button player={player} icon={icons.cast} label={s.cast.device ? fill(l.casting, s.cast.device) : l.cast} active={s.cast.status === 'on'} onPress={() => onMenu('cast')} />}
         {c.sleep && (sleeping || roomy) && (
@@ -298,6 +304,7 @@ function Controls({ player, edge, pad, busy, onMenu, onClose }: { player: Player
         {c.settings && <Button player={player} icon={icons.settings} label={l.settings} onPress={() => onMenu('root')} />}
         {custom('top')}
       </View>
+      {below && titles}
 
       <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, styles.middle]}>
         {c.playlist && s.many && <Button player={player} icon={icons.previous} label={l.previous} size={28} disabled={!player.hasPrevious} onPress={() => player.previous()} />}
@@ -350,6 +357,8 @@ const RAIL = { top: 34, bottom: 44 };
 function Rail({ player, side, pad }: { player: Player; side: 'left' | 'right'; pad: Pad }) {
   const value = usePlayerState(player, (s) => (side === 'left' ? s.brightness : s.muted ? 0 : s.volume));
   const { theme, controls, labels } = player.config, { features } = player.engine;
+  // Sideways the middle is too low: the time stands there.
+  const short = useWindowDimensions().height < 480, clear = short ? pad.bottom + (player.config.layout.seekButtons === 'bottom' ? 40 : 20) : 0;
   const height = useRef(1), origin = useRef(0), latest = useRef(value);
   latest.current = value;
   const pan = useMemo(() => {
@@ -374,7 +383,7 @@ function Rail({ player, side, pad }: { player: Player; side: 'left' | 'right'; p
   if (side === 'left' ? !features.brightness || !controls.brightness : !features.volume) return null;
   const now = Math.round(value * 100);
   return (
-    <View pointerEvents="box-none" style={[styles.rails, side === 'left' ? { left: pad.left + 14 } : { right: pad.right + 14 }]}>
+    <View pointerEvents="box-none" style={[styles.rails, { paddingBottom: clear }, side === 'left' ? { left: pad.left + 14 } : { right: pad.right + 14 }]}>
       <View {...pan.panHandlers} style={[styles.rail, { backgroundColor: `rgba(16,17,20,${player.config.layout.sliderShade})` }]} onLayout={(e) => { height.current = e.nativeEvent.layout.height; }} hitSlop={{ left: 10, right: 10 }}
         accessible accessibilityRole="adjustable" accessibilityLabel={side === 'left' ? labels.brightness : labels.volume} accessibilityValue={{ min: 0, max: 100, now }}
         accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]} onAccessibilityAction={(e) => setLevel(player, side, value + (e.nativeEvent.actionName === 'increment' ? 0.1 : -0.1))}>
@@ -605,14 +614,16 @@ export function SubtitleText({ config, size, children }: { config: PlayerConfig;
   );
 }
 
-function Cues({ player, raised }: { player: Player; raised: boolean }) {
+function Cues({ player, raised, pad }: { player: Player; raised: boolean; pad: Pad }) {
   const s = usePlayerState(player, (x) => ({ cues: x.cues, scale: x.textScale, casting: x.cast.status === 'on' }));
-  const [height, setHeight] = useState(0);
-  const { subtitles, theme } = player.config;
-  const size = clamp(height * 0.052, 14, 30) * s.scale, up = height * subtitles.position;
+  const [{ width, height }, setBox] = useState({ width: 0, height: 0 });
+  const { subtitles, theme, layout } = player.config;
+  // The short side, so that the letters are as large upright as they are sideways.
+  const size = clamp(Math.min(width, height) * 0.052, 14, 30) * s.scale, up = height * subtitles.position;
   if (s.casting) return null; // shown there
   return (
-    <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.cues, { paddingBottom: raised ? Math.max(92 * theme.scale, up) : up }]} onLayout={(e) => setHeight(e.nativeEvent.layout.height)}>
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.cues, { paddingBottom: raised ? Math.max(pad.bottom + (layout.seekButtons === 'bottom' ? 106 : 88) * theme.scale, up) : up }]}
+      onLayout={(e) => { const box = e.nativeEvent.layout; setBox({ width: box.width, height: box.height }); }}>
       {s.cues.map((text, i) => (
         <SubtitleText key={i} config={player.config} size={size}>{text}</SubtitleText>
       ))}
