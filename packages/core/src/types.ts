@@ -12,6 +12,14 @@ export interface ExternalTextTrack {
   default?: boolean;
 }
 
+/** A separate audio file played in step with the video: a dub, a commentary, a better mix. */
+export interface ExternalAudioTrack {
+  label: string;
+  language?: string;
+  src: string;
+  default?: boolean;
+}
+
 export interface Chapter {
   start: number;
   title: string;
@@ -43,6 +51,11 @@ export interface MediaItem {
   headers?: Record<string, string>;
   drm?: DrmConfig;
   textTracks?: ExternalTextTrack[];
+  audioTracks?: ExternalAudioTrack[];
+  /** Items with the same value share the intro and outro marks a viewer sets. Defaults to this item alone. */
+  series?: string;
+  /** Kept in the history so your app can open the item again. Leave out signed or private URLs. */
+  ref?: string;
   chapters?: Chapter[];
   markers?: SkipMarker[];
   /** WebVTT storyboard with `sprite.jpg#xywh=` cues, for seek previews. */
@@ -102,6 +115,19 @@ export interface EngineFeatures {
   pip: boolean;
   /** False on platforms where only hardware buttons may set volume. */
   volume: boolean;
+  /** The viewer can change the brightness, by the screen or by dimming the picture. */
+  brightness?: boolean;
+}
+
+/** An audio file the core keeps in step with the video. */
+export interface AudioCompanion {
+  time(): number;
+  play(): void;
+  pause(): void;
+  seek(time: number): void;
+  setRate(rate: number): void;
+  setVolume(volume: number, muted: boolean): void;
+  destroy(): void;
 }
 
 /** Implement this to add a playback backend (libVLC, Shaka, Cast, ...). */
@@ -123,6 +149,11 @@ export interface MediaEngine {
   setMaxHeight(height: number | null): void;
   setAudioTrack(id: string): void;
   setTextTrack(id: string | null): void;
+  /** Needed for `audioTracks` on items and for audio files added by the viewer. */
+  openAudio?(track: ExternalAudioTrack, onError: () => void): AudioCompanion;
+  getBrightness?(): Promise<number>;
+  /** `null` gives control back to the device. */
+  setBrightness?(value: number | null): void;
   setPip?(on: boolean): void | Promise<void>;
   /** The UI is hidden, so progress can be reported less often. */
   setIdle?(idle: boolean): void;
@@ -138,6 +169,68 @@ export interface CustomControl {
   slot?: 'top' | 'bottom';
   active?: boolean;
   onPress(player: PlayerLike): void;
+}
+
+export interface SubtitleSearchState {
+  status: 'idle' | 'loading' | 'ready' | 'error';
+  query: string;
+  language: string;
+  results: SubtitleResult[];
+  /** The result being downloaded. */
+  busyId: string | null;
+  error: SubtitleErrorCode | null;
+}
+
+export interface SubtitleResult {
+  id: string;
+  label: string;
+  language?: string;
+  detail?: string;
+}
+
+export type SubtitleErrorCode = 'key' | 'limit' | 'network';
+export class SubtitleError extends Error {
+  constructor(readonly code: SubtitleErrorCode) { super(code); }
+}
+
+export interface SubtitleQuery {
+  title: string;
+  season?: number;
+  episode?: number;
+  year?: number;
+  language: string;
+  item: MediaItem;
+}
+
+/** Where "Find subtitles online" looks. `openSubtitles()` is built in; write your own for another service. */
+export interface SubtitleProvider {
+  name: string;
+  search(query: SubtitleQuery): Promise<SubtitleResult[]>;
+  /** Returns the SRT or WebVTT text. */
+  download(result: SubtitleResult): Promise<string>;
+  /** For services that need a key from the viewer. */
+  setup?: { label: string; hint: string; ready(): boolean; save(value: string): void | Promise<void> };
+}
+
+export interface PickedFile { name: string; src?: string; content?: string }
+/** Lets the viewer add files from inside the player, and keep subtitles. */
+export interface FileAdapter {
+  pick?(kind: 'audio' | 'subtitles'): Promise<PickedFile[]>;
+  save?(name: string, text: string): void | Promise<void>;
+}
+
+export interface HistoryEntry {
+  key: string;
+  title?: string;
+  subtitle?: string;
+  poster?: string;
+  ref?: string;
+  /** Where it last stopped, in seconds. */
+  time: number;
+  duration: number;
+  /** When it was last watched, in milliseconds since 1970. */
+  at: number;
+  finished: boolean;
 }
 
 export interface PlayerState extends EngineState {
@@ -161,7 +254,17 @@ export interface PlayerState extends EngineState {
   textOffset: number;
   textScale: number;
   cues: string[];
+  /** From the item, its chapters, or the viewer's own marks. */
+  markers: SkipMarker[];
   marker: SkipMarker | null;
+  audioOffset: number;
+  /** 0 to 1. */
+  brightness: number;
+  subtitleSearch: SubtitleSearchState;
+  /** Minutes chosen, `end` for the end of this video, or `null`. */
+  sleep: number | 'end' | null;
+  /** The connection dropped and the player is trying again by itself. */
+  reconnecting: boolean;
   fullscreen: boolean;
   controlsVisible: boolean;
   locked: boolean;
@@ -181,6 +284,9 @@ export interface PlayerEvents {
   configchange: PlayerConfig;
   /** Fired about every 5s of playback, for "continue watching" rows. */
   progress: { item: MediaItem; time: number; duration: number };
+  historychange: void;
+  /** A short message for the viewer. */
+  notice: string;
   destroy: void;
 }
 

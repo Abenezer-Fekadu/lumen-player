@@ -168,7 +168,7 @@ describe('player', () => {
     const t = setup();
     await t.start('a');
     t.sink.update({ currentTime: 33 });
-    t.sink.error({ code: 'network' });
+    t.sink.error({ code: 'decode' });
     expect(t.player.getState().status).toBe('error');
     t.player.retry();
     await vi.advanceTimersByTimeAsync(0);
@@ -177,9 +177,9 @@ describe('player', () => {
   it('builds menus from what the video offers', async () => {
     const t = setup();
     await t.start('a');
-    expect(menuRows(t.player, 'root').map((r) => r.id)).toEqual(['speed', 'saver']);
+    expect(menuRows(t.player, 'root').map((r) => r.id)).toEqual(['speed', 'markers', 'sleep', 'saver']);
     t.sink.update({ qualities: [{ id: '1', height: 1080 }, { id: '0', height: 480 }] });
-    expect(menuRows(t.player, 'root').map((r) => r.id)).toEqual(['quality', 'speed', 'saver']);
+    expect(menuRows(t.player, 'root').map((r) => r.id)).toEqual(['quality', 'speed', 'markers', 'sleep', 'saver']);
   });
   it('stops everything on destroy', async () => {
     const t = setup();

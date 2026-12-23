@@ -1,8 +1,13 @@
 import { defaultConfig, mergeConfig, type Labels, type PlayerConfig, type PlayerOptions } from './config';
+import { historyKey, readHistory, writeHistory } from './history';
+import { findMarkers, type Marks } from './markers';
+import { parseTitle } from './opensubtitles';
 import { cuesAt, parseCues, type Cue } from './subtitles';
 import type {
-  CustomControl, EngineSink, EngineState, ExternalTextTrack, MediaEngine, MediaItem, PlayerError, PlayerEvents, PlayerState,
+  AudioCompanion, CustomControl, EngineSink, EngineState, ExternalAudioTrack, ExternalTextTrack, HistoryEntry, MediaEngine, MediaItem,
+  MediaTrack, PlayerError, PlayerEvents, PlayerState, SkipMarker, SubtitleSearchState,
 } from './types';
+import { SubtitleError } from './types';
 import { clamp, detectType, hash, sameLanguage, shallowEqual } from './util';
 
 export interface PluginContext {
@@ -20,6 +25,12 @@ export interface LoadOptions { index?: number; autoplay?: boolean; startTime?: n
 
 const PREFS = 'lumen:prefs';
 const SAVE_EVERY = 5;
+/** The history is one larger record, so it is written less often than the position. */
+const HISTORY_EVERY = 30_000;
+const SUBTITLES = 'lumen:subs';
+const KEPT_SUBTITLES = 20;
+const RECONNECT_AFTER = [1000, 3000, 8000, 15000];
+const emptySearch: SubtitleSearchState = { status: 'idle', query: '', language: 'en', results: [], busyId: null, error: null };
 
 const emptyEngineState: EngineState = {
   ready: false, paused: true, waiting: false, currentTime: 0, duration: 0, bufferedEnd: 0, isLive: false,
@@ -28,10 +39,12 @@ const emptyEngineState: EngineState = {
 };
 const perItemState = {
   ...emptyEngineState, wantsPlay: false, started: false, ended: false, error: null, qualityId: null,
-  textTracks: [], textTrackId: null, textOffset: 0, cues: [], marker: null,
+  textTracks: [], textTrackId: null, textOffset: 0, cues: [], markers: [], marker: null, audioOffset: 0, subtitleSearch: emptySearch, reconnecting: false,
 } satisfies Partial<PlayerState>;
 
-interface Prefs { volume?: number; muted?: boolean; rate?: number; text?: string; audio?: string; textScale?: number }
+interface Prefs { volume?: number; muted?: boolean; rate?: number; text?: string; audio?: string; textScale?: number; searchLanguage?: string }
+
+const markerKey = (m: SkipMarker) => `${m.kind}:${m.start}`;
 
 /** Platform-neutral player. Pair it with an engine and any interface you like. */
 export class Player {
@@ -53,6 +66,22 @@ export class Player {
   private prefs: Prefs = {};
   private prefsReady: Promise<void>;
   private destroyed = false;
+  private engineAudio: { tracks: MediaTrack[]; id: string | null } = { tracks: [], id: null };
+  private externalAudio: ExternalAudioTrack[] = [];
+  private companion: AudioCompanion | null = null;
+  private companionId: string | null = null;
+  private lastSync = 0;
+  private rateNow = 1;
+  private marks: Marks = {};
+  private autoSkipped = new Set<string>();
+  private historyAt = 0;
+  private historyJob: Promise<void> = Promise.resolve();
+  private sleepTimer: ReturnType<typeof setTimeout> | undefined;
+  private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+  private reconnects = 0;
+  private steadyFrom = 0;
+  private baseBrightness = 1;
+  private searchToken = 0;
 
   constructor(readonly engine: MediaEngine, options?: PlayerOptions) {
     const c = (this._config = mergeConfig(defaultConfig, options));
@@ -60,7 +89,7 @@ export class Player {
       ...perItemState, status: 'idle', item: null, playlist: [], index: -1,
       volume: c.volume, muted: c.muted, rate: c.rate, fit: c.fit, textScale: c.subtitles.scale,
       fullscreen: false, controlsVisible: true, locked: false, deviceLowPower: false,
-      powerSave: c.power.saver === 'on', customControls: [],
+      powerSave: c.power.saver === 'on', customControls: [], brightness: 1, sleep: null,
     };
     const sink: EngineSink = {
       update: (patch) => this.onEngineUpdate(patch),
@@ -70,7 +99,9 @@ export class Player {
     engine.attach(sink, c);
     engine.setVolume(c.volume, c.muted);
     engine.setRate(c.rate);
+    this.rateNow = c.rate;
     this.applyPower();
+    void engine.getBrightness?.().then((b) => { this.baseBrightness = b; this.set({ brightness: b }); }, () => {});
     this.prefsReady = this.restorePrefs();
     for (const plugin of c.plugins) this.use(plugin);
   }
@@ -144,24 +175,49 @@ export class Player {
   // ---- loading -----------------------------------------------------------
 
   async load(input: string | MediaItem | MediaItem[], options: LoadOptions = {}): Promise<void> {
+    this.reconnects = 0;
+    return this.open(input, options);
+  }
+
+  /** `keep` reopens the same item after a failure without losing what the viewer had chosen or added. */
+  private async open(input: string | MediaItem | MediaItem[], options: LoadOptions, keep = false): Promise<void> {
     const playlist = (Array.isArray(input) ? input : [input]).map((i) => (typeof i === 'string' ? { src: i } : i));
     if (!playlist.length) return this.unload();
     const index = clamp(options.index ?? 0, 0, playlist.length - 1);
     this.savePosition();
     const token = ++this.loadToken;
+    const old = this.state;
+    const kept = keep ? {
+      texts: this.externalTracks, audio: this.externalAudio, textId: old.textTrackId, audioId: old.audioTrackId, skipped: this.autoSkipped,
+    } : null;
     this.resetItem();
     const listed = playlist[index];
-    this.set({ ...perItemState, status: 'loading', playlist, index, item: listed, wantsPlay: options.autoplay ?? this._config.autoplay });
+    this.set({
+      ...perItemState, status: 'loading', playlist, index, item: listed, wantsPlay: options.autoplay ?? this._config.autoplay,
+      ...(kept ? { currentTime: old.currentTime, duration: old.duration, started: old.started, textOffset: old.textOffset, audioOffset: old.audioOffset, reconnecting: this.reconnects > 0 } : {}),
+    });
     this.poke();
     try {
       await this.prefsReady;
       let item = listed;
       for (const transform of this.transforms) item = await transform(item);
-      const startTime = options.startTime ?? item.startTime ?? (await this.recallPosition(item));
+      const [saved, marks, texts] = await Promise.all([
+        this.recallPosition(item), this.readJson<Marks>(this.marksKey(item)), kept ? [] : this.recallSubtitles(item),
+      ]);
+      const startTime = options.startTime ?? item.startTime ?? saved;
       if (token !== this.loadToken) return;
-      this.externalTracks = item.textTracks ?? [];
+      this.marks = marks ?? {};
+      this.externalTracks = kept?.texts ?? [...(item.textTracks ?? []), ...texts];
+      this.externalAudio = kept?.audio ?? item.audioTracks ?? [];
+      if (kept) this.autoSkipped = kept.skipped;
       this.set({ item, currentTime: startTime });
+      this.updateMarkers();
+      if (kept) this.textDecided = !kept.textId?.startsWith('eng:');
       this.syncTextTracks();
+      if (kept?.textId?.startsWith('ext:')) void this.applyTextTrack(kept.textId);
+      this.publishAudio();
+      if (kept?.audioId?.startsWith('ext:')) this.openCompanion(kept.audioId);
+      else if (!kept) this.pickAudio();
       this.emit('itemchange', item);
       await this.engine.load({ ...item, type: item.type ?? detectType(item.src) }, startTime);
       // Not awaited: a browser's play() stays pending until there is data, which may never come.
@@ -176,13 +232,26 @@ export class Player {
     this.loadToken++;
     this.resetItem();
     this.engine.unload();
+    this.restoreBrightness();
     this.set({ ...perItemState, status: 'idle', item: null, playlist: [], index: -1, controlsVisible: true });
     this.emit('itemchange', null);
   }
 
   retry() {
     const { playlist, index, currentTime } = this.state;
-    if (index >= 0) void this.load(playlist, { index, autoplay: true, startTime: currentTime });
+    this.reconnects = 0;
+    if (index >= 0) void this.open(playlist, { index, autoplay: true, startTime: currentTime }, true);
+  }
+  /** Call when the device is back online; does nothing unless the player is waiting to reconnect. */
+  reconnectNow() {
+    if (!this.state.reconnecting || this.reconnectTimer === undefined) return;
+    clearTimeout(this.reconnectTimer);
+    this.reconnect();
+  }
+  private reconnect() {
+    this.reconnectTimer = undefined;
+    const { playlist, index, currentTime, wantsPlay } = this.state;
+    void this.open(playlist, { index, autoplay: wantsPlay, startTime: currentTime }, true);
   }
 
   goTo(index: number, autoplay = true) {
@@ -196,6 +265,15 @@ export class Player {
 
   private resetItem() {
     clearTimeout(this.cueTimer);
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = undefined;
+    this.searchToken++;
+    this.closeCompanion();
+    this.engineAudio = { tracks: [], id: null };
+    this.externalAudio = [];
+    this.marks = {};
+    this.autoSkipped = new Set();
+    this.historyAt = 0;
     this.externalTracks = [];
     this.externalCues = null;
     this.textDecided = this.audioDecided = false;
@@ -231,16 +309,22 @@ export class Player {
     const to = clamp(time, 0, duration > 0 ? duration : Infinity);
     this.engine.seek(to);
     this.set({ currentTime: to, ended: false });
-    this.refresh(to);
+    this.refresh(to, true);
+    this.syncCompanion(true);
     this.emit('seek', to);
   }
   seekBy(delta: number) { this.seek(this.state.currentTime + delta); }
 
   setVolume(volume: number, muted = volume === 0) {
     volume = clamp(volume, 0, 1);
-    this.engine.setVolume(volume, muted);
     this.set({ volume, muted });
+    this.applyVolume();
     this.savePrefs({ volume, muted });
+  }
+  private applyVolume() {
+    const { volume, muted } = this.state;
+    this.engine.setVolume(volume, muted || !!this.companion);
+    this.companion?.setVolume(volume, muted);
   }
   toggleMute() {
     const { volume, muted } = this.state;
@@ -248,12 +332,44 @@ export class Player {
     this.setVolume(muted && volume === 0 ? 0.5 : volume, !muted);
   }
   setRate(rate: number) {
-    this.engine.setRate(rate);
+    this.applyRate(rate);
     this.set({ rate });
     this.savePrefs({ rate });
   }
   /** Temporary speed for press-and-hold; pass `null` to return to the chosen speed. */
-  boost(rate: number | null) { this.engine.setRate(rate ?? this.state.rate); }
+  boost(rate: number | null) { this.applyRate(rate ?? this.state.rate); }
+  private applyRate(rate: number) {
+    this.rateNow = rate;
+    this.engine.setRate(rate);
+    this.companion?.setRate(rate);
+  }
+
+  /** 0 to 1. On web this dims the picture; phones change the screen for as long as the player is open. */
+  setBrightness(value: number) {
+    const brightness = clamp(value, 0, 1);
+    this.engine.setBrightness?.(brightness);
+    this.set({ brightness });
+  }
+  private restoreBrightness() {
+    if (this.state.brightness === this.baseBrightness) return;
+    this.engine.setBrightness?.(null);
+    this.set({ brightness: this.baseBrightness });
+  }
+
+  /** Pauses after some minutes, or at the end of this video. `null` cancels. */
+  setSleep(sleep: PlayerState['sleep']) {
+    clearTimeout(this.sleepTimer);
+    this.set({ sleep });
+    if (typeof sleep === 'number') this.sleepTimer = setTimeout(() => {
+      this.set({ sleep: null });
+      if (!this.state.wantsPlay) return;
+      this.pause();
+      this.notify(this.labels.sleeping);
+    }, sleep * 60_000);
+  }
+
+  /** Shows a short message over the video. */
+  notify(text: string) { this.emit('notice', text); }
 
   setFit(fit: PlayerState['fit']) { this.set({ fit }); }
   setFullscreen(fullscreen: boolean) { this.set({ fullscreen }); }
@@ -268,9 +384,84 @@ export class Player {
 
   setAudioTrack(id: string) {
     this.audioDecided = true;
-    this.engine.setAudioTrack(id);
-    this.set({ audioTrackId: id });
+    this.applyAudioTrack(id);
     this.savePrefs({ audio: this.state.audioTracks.find((t) => t.id === id)?.language });
+  }
+  private applyAudioTrack(id: string) {
+    if (id.startsWith('ext:')) return this.openCompanion(id);
+    this.closeCompanion();
+    if (id !== 'main') { this.engine.setAudioTrack(id); this.engineAudio.id = id; }
+    this.publishAudio();
+  }
+
+  get canAddAudio() { return !!this.engine.openAudio && !!this._config.files?.pick; }
+  addAudioTrack(track: ExternalAudioTrack, select = true) {
+    this.externalAudio = [...this.externalAudio, track];
+    this.publishAudio();
+    if (select) this.setAudioTrack(`ext:${this.externalAudio.length - 1}`);
+  }
+  /** Positive values play an added audio file later. */
+  setAudioOffset(seconds: number) {
+    this.set({ audioOffset: Math.round(seconds * 100) / 100 });
+    this.syncCompanion(true);
+  }
+
+  private publishAudio() {
+    const { tracks, id } = this.engineAudio;
+    const external = this.engine.openAudio ? this.externalAudio : [];
+    const own = tracks.length || !external.length ? tracks : [{ id: 'main', label: this.labels.originalAudio }];
+    this.set({
+      audioTracks: [...own, ...external.map((t, i) => ({ id: `ext:${i}`, label: t.label, language: t.language }))],
+      audioTrackId: this.companionId ?? id ?? own[0]?.id ?? null,
+    });
+  }
+  private openCompanion(id: string) {
+    const track = this.externalAudio[Number(id.slice(4))];
+    if (!track || !this.engine.openAudio) return;
+    this.closeCompanion();
+    this.companionId = id;
+    this.companion = this.engine.openAudio(track, () => {
+      if (this.companionId !== id) return;
+      this.closeCompanion();
+      this.publishAudio();
+      this.notify(this.labels.audioFailed);
+    });
+    this.companion.setRate(this.rateNow);
+    this.applyVolume();
+    this.syncCompanion(true);
+    this.publishAudio();
+  }
+  private closeCompanion() {
+    if (!this.companion) return;
+    this.companion.destroy();
+    this.companion = this.companionId = null;
+    this.applyVolume();
+  }
+  /** Follows the video. Small drift is left alone, because every correction can be heard. */
+  private syncCompanion(force = false) {
+    const c = this.companion;
+    if (!c) return;
+    const { currentTime, audioOffset, paused, waiting, status } = this.state;
+    const at = currentTime - audioOffset, now = Date.now();
+    if (force || (Math.abs(c.time() - at) > 0.25 && now - this.lastSync > 2000)) {
+      c.seek(Math.max(0, at));
+      this.lastSync = now;
+    }
+    if (status === 'ready' && !paused && !waiting && at >= 0) c.play(); else c.pause();
+  }
+
+  /** Lets the viewer choose files with `config.files` and adds them to this video. */
+  async pickTracks(kind: 'audio' | 'subtitles') {
+    const token = this.loadToken;
+    try {
+      const files = (await this._config.files?.pick?.(kind)) ?? [];
+      if (token !== this.loadToken) return;
+      files.forEach((f, i) => {
+        const label = f.name.replace(/\.[^.]+$/, ''), language = /\.([a-z]{2,3})$/i.exec(label)?.[1]?.toLowerCase();
+        if (kind === 'subtitles') this.addTextTrack({ label, language, content: f.content, src: f.src }, i === 0);
+        else if (f.src) this.addAudioTrack({ label, language, src: f.src }, i === 0);
+      });
+    } catch { if (token === this.loadToken) this.notify(this.labels.fileUnreadable); }
   }
 
   setTextTrack(id: string | null) {
@@ -278,8 +469,10 @@ export class Player {
     void this.applyTextTrack(id);
   }
 
+  /** Subtitles added as text come back with the same video next time. */
   addTextTrack(track: ExternalTextTrack, select = true) {
     this.externalTracks = [...this.externalTracks, track];
+    if (track.content) void this.keepSubtitle(track);
     if (select) this.textDecided = true;
     this.syncTextTracks();
     if (select) void this.applyTextTrack(`ext:${this.externalTracks.length - 1}`);
@@ -294,6 +487,59 @@ export class Player {
     const textScale = clamp(Math.round(scale * 100) / 100, 0.5, 2.5);
     this.set({ textScale });
     this.savePrefs({ textScale });
+  }
+
+  /** The text of the subtitle file in use, if it is a separate file. */
+  async subtitleText(): Promise<{ name: string; text: string } | null> {
+    const { textTrackId: id, item } = this.state;
+    const track = id?.startsWith('ext:') ? this.externalTracks[Number(id.slice(4))] : undefined;
+    if (!track) return null;
+    const text = track.content ?? (track.src ? await fetchText(track.src) : '');
+    const name = `${item?.title ?? track.label}${track.language ? `.${track.language}` : ''}`.replace(/[\\/:*?"<>|]+/g, ' ');
+    return { name: `${name}.${/^\uFEFF?WEBVTT/.test(text) ? 'vtt' : 'srt'}`, text };
+  }
+  async saveSubtitle() {
+    try {
+      const file = await this.subtitleText();
+      if (!file || !this._config.files?.save) return;
+      await this._config.files.save(file.name, file.text);
+      this.notify(this.labels.subtitlesSaved);
+    } catch { this.notify(this.labels.notSaved); }
+  }
+
+  /** Searches `config.subtitleProvider`. Leave `query` out to use the title of the video. */
+  async searchSubtitles(change: { query?: string; language?: string } = {}) {
+    const provider = this._config.subtitleProvider, { item, subtitleSearch: last } = this.state;
+    if (!provider || !item) return;
+    const query = change.query ?? (last.query || item.title || '');
+    const language = change.language ?? (last.status === 'idle'
+      ? this.prefs.searchLanguage ?? this._config.preferredTextLanguage ?? 'en' : last.language);
+    if (change.language) this.savePrefs({ searchLanguage: language });
+    const token = ++this.searchToken;
+    const update = (patch: Partial<SubtitleSearchState>) => {
+      if (token === this.searchToken) this.set({ subtitleSearch: { ...this.state.subtitleSearch, busyId: null, ...patch } });
+    };
+    if (!query.trim() || (provider.setup && !provider.setup.ready())) return update({ status: 'idle', query, language, results: [], error: null });
+    update({ status: 'loading', query, language, results: [], error: null });
+    try {
+      update({ status: 'ready', results: await provider.search({ ...parseTitle(query), language, item }) });
+    } catch (e) { update({ status: 'error', error: e instanceof SubtitleError ? e.code : 'network' }); }
+  }
+  async downloadSubtitle(id: string) {
+    const provider = this._config.subtitleProvider, { subtitleSearch: search } = this.state;
+    const result = search.results.find((r) => r.id === id);
+    if (!provider || !result || search.busyId) return;
+    const token = this.searchToken;
+    this.set({ subtitleSearch: { ...search, busyId: id, error: null } });
+    let error: SubtitleSearchState['error'] = null;
+    try {
+      const content = await provider.download(result);
+      if (token !== this.searchToken) return;
+      if (!parseCues(content).length) throw new SubtitleError('network');
+      this.addTextTrack({ label: result.label, language: result.language, content });
+      this.notify(this.labels.subtitlesAdded);
+    } catch (e) { error = e instanceof SubtitleError ? e.code : 'network'; }
+    if (token === this.searchToken) this.set({ subtitleSearch: { ...this.state.subtitleSearch, busyId: null, error } });
   }
 
   private async applyTextTrack(id: string | null) {
@@ -328,6 +574,48 @@ export class Player {
     const fallback = this.externalTracks.findIndex((t) => t.default);
     const pick = textTracks.find((t) => sameLanguage(t.language, wanted)) ?? textTracks[fallback];
     if (pick) void this.applyTextTrack(pick.id);
+  }
+
+  // ---- intro and outro ----------------------------------------------------
+
+  private updateMarkers() {
+    const { item, duration } = this.state;
+    this.set({ markers: findMarkers(item, duration, this.marks) });
+    this.refresh(this.state.currentTime);
+  }
+  get hasMarks() { return Object.keys(this.marks).length > 0; }
+  /** Marks a moment for this item, and for others with the same `series`. `null` removes the viewer's marks. */
+  setMark(what: keyof Marks | null, time = this.state.currentTime) {
+    const { item, duration } = this.state;
+    if (!item) return;
+    if (what === null) this.marks = {};
+    else {
+      const at = what === 'outro' ? Math.max(0, duration - time) : time;
+      this.marks = { ...this.marks, [what]: Math.round(at * 10) / 10 };
+      // Being asked to skip straight after marking would be a surprise.
+      if (what === 'introStart' && (this.marks.introEnd ?? Infinity) <= at) delete this.marks.introEnd;
+    }
+    if (what) void this.store('set', this.marksKey(item), JSON.stringify(this.marks));
+    else void this.store('remove', this.marksKey(item));
+    this.updateMarkers();
+    this.state.markers.forEach((m) => { if (what && time >= m.start && time < m.end) this.autoSkipped.add(markerKey(m)); });
+  }
+  /** Jumps past `marker`; past the credits, that is the next item when there is one. */
+  skipMarker(marker = this.state.marker) {
+    if (!marker) return;
+    if (marker.kind === 'credits' && this.hasNext) this.next(); else this.seek(marker.end);
+  }
+  private maybeAutoSkip(marker: SkipMarker) {
+    // Once per marker, so going back to watch an intro works.
+    if (!this._config.autoSkip || this.state.paused || this.autoSkipped.has(markerKey(marker))) return;
+    this.autoSkipped.add(markerKey(marker));
+    const token = this.loadToken;
+    setTimeout(() => {
+      const now = this.state.marker;
+      if (token !== this.loadToken || !now || markerKey(now) !== markerKey(marker)) return;
+      this.notify(this.labels.skipped);
+      this.skipMarker(marker);
+    });
   }
 
   // ---- interface visibility ----------------------------------------------
@@ -373,12 +661,16 @@ export class Player {
   // ---- engine events -----------------------------------------------------
 
   private onEngineUpdate(patch: Partial<EngineState>) {
+    if (this.reconnectTimer !== undefined) return; // what is left of the broken source
     if (this.destroyed || this.state.status === 'idle' || this.state.status === 'error') {
       if (patch.pip !== undefined) this.set({ pip: patch.pip });
       return;
     }
     const prev = this.state;
-    const next: Partial<PlayerState> = { ...patch };
+    const { audioTracks, audioTrackId, ...rest } = patch;
+    const next: Partial<PlayerState> = rest;
+    if (audioTracks) this.engineAudio.tracks = audioTracks;
+    if (audioTrackId !== undefined) this.engineAudio.id = audioTrackId;
     if (patch.ready && prev.status === 'loading') {
       next.status = 'ready';
     }
@@ -388,14 +680,19 @@ export class Player {
       else if (prev.status === 'ready') next.wantsPlay = false;
     }
     if (patch.engineCues && prev.textTrackId?.startsWith('eng:')) next.cues = patch.engineCues;
+    if (next.status === 'ready') { next.reconnecting = false; this.steadyFrom = prev.currentTime; }
     this.set(next);
     if (next.status === 'ready') this.poke();
 
     if (patch.engineTextTracks) this.syncTextTracks();
-    if (patch.audioTracks) this.pickAudio();
+    if (audioTracks || audioTrackId !== undefined) this.publishAudio();
+    if (audioTracks) this.pickAudio();
+    if (patch.duration !== undefined && patch.duration !== prev.duration) this.updateMarkers();
+    if (this.companion && (patch.currentTime !== undefined || patch.paused !== undefined || patch.waiting !== undefined)) this.syncCompanion();
     if (patch.currentTime !== undefined) {
       this.refresh(patch.currentTime);
-      if (Math.abs(patch.currentTime - this.lastSaved) >= SAVE_EVERY && !this.state.paused) this.savePosition();
+      if (this.reconnects && patch.currentTime > this.steadyFrom + 10) this.reconnects = 0;
+      if (Math.abs(patch.currentTime - this.lastSaved) >= SAVE_EVERY && !this.state.paused) this.savePosition(true);
     }
     if (patch.paused !== undefined && patch.paused !== prev.paused) {
       this.emit(patch.paused ? 'pause' : 'play', undefined);
@@ -408,21 +705,24 @@ export class Player {
     if (this.audioDecided) return;
     const wanted = this.prefs.audio ?? this._config.preferredAudioLanguage;
     const { audioTracks, audioTrackId } = this.state;
-    const pick = audioTracks.find((t) => sameLanguage(t.language, wanted));
+    const fallback = this.externalAudio.findIndex((t) => t.default);
+    const pick = audioTracks.find((t) => sameLanguage(t.language, wanted)) ?? audioTracks.find((t) => t.id === `ext:${fallback}`);
     if (!pick) return;
     this.audioDecided = true;
-    if (pick.id === audioTrackId) return;
-    this.engine.setAudioTrack(pick.id);
-    this.set({ audioTrackId: pick.id });
+    if (pick.id !== audioTrackId) this.applyAudioTrack(pick.id);
   }
 
   private onEnded() {
     const { item } = this.state;
     if (!item) return;
     this.forgetPosition(item);
+    this.recordHistory(true);
     this.emit('ended', item);
     if (this.state.item !== item) return; // a handler already moved on
-    if (this._config.loop) {
+    if (this.state.sleep === 'end') {
+      this.set({ ended: true, wantsPlay: false, sleep: null });
+      this.poke();
+    } else if (this._config.loop) {
       this.engine.seek(0);
       void this.play();
     } else if (this._config.autoNext && this.hasNext) {
@@ -434,40 +734,109 @@ export class Player {
   }
 
   private fail(error: PlayerError) {
-    if (this.state.status === 'idle') return;
+    const { status } = this.state;
+    if (status === 'idle' || this.reconnectTimer !== undefined) return;
     clearTimeout(this.cueTimer);
-    this.set({ status: 'error', error, waiting: false, wantsPlay: false, cues: [] });
+    // A link that never worked is an error; one that did is worth another try.
+    if (error.code === 'network' && (status === 'ready' || this.reconnects > 0) && this.reconnects < this._config.reconnect) {
+      this.savePosition();
+      this.companion?.pause();
+      if (!this.state.reconnecting) this.notify(this.labels.reconnecting);
+      // "Loading" keeps the picture and the spinner while waiting.
+      this.set({ status: 'loading', waiting: true, reconnecting: true });
+      this.reconnectTimer = setTimeout(() => this.reconnect(), RECONNECT_AFTER[Math.min(this.reconnects++, RECONNECT_AFTER.length - 1)]);
+      return;
+    }
+    this.closeCompanion();
+    this.set({ status: 'error', error, waiting: false, wantsPlay: false, reconnecting: false, cues: [] });
     this.poke();
     this.emit('error', error);
   }
 
   /** Recomputes what depends on time, and wakes up exactly when the next subtitle changes. */
-  private refresh(time: number) {
-    const marker = this.state.item?.markers?.find((m) => time >= m.start && time < m.end) ?? null;
+  private refresh(time: number, sought = false) {
+    const marker = this.state.markers.find((m) => time >= m.start && time < m.end) ?? null;
     if (marker !== this.state.marker) this.set({ marker });
+    if (marker && sought) this.autoSkipped.add(markerKey(marker));
+    else if (marker) this.maybeAutoSkip(marker);
     if (!this.externalCues) return;
     clearTimeout(this.cueTimer);
     const at = time - this.state.textOffset;
     const { lines, next } = cuesAt(this.externalCues, at + 0.02);
     if (!shallowEqual(lines, this.state.cues)) this.set({ cues: lines });
     if (next !== Infinity && !this.state.paused && !this.state.waiting) {
-      this.cueTimer = setTimeout(() => this.refresh(next + this.state.textOffset), ((next - at) / this.state.rate) * 1000);
+      this.cueTimer = setTimeout(() => this.refresh(next + this.state.textOffset), ((next - at) / this.rateNow) * 1000);
     }
   }
 
   // ---- memory ------------------------------------------------------------
 
-  private positionKey = (item: MediaItem) => `lumen:pos:${item.id ?? hash(item.src)}`;
+  private positionKey = (item: MediaItem) => `lumen:pos:${historyKey(item)}`;
+  private marksKey = (item: MediaItem) => `lumen:marks:${hash(item.series ?? historyKey(item))}`;
 
-  private savePosition() {
+  /** Remembers the position now. Platform packages call this when the app or page goes away. */
+  save() { this.savePosition(); }
+
+  private savePosition(routine = false) {
     const { item, currentTime: time, duration, isLive, started, ended } = this.state;
     if (!item || !started || ended || isLive || !(duration > 0)) return;
     this.lastSaved = time;
     this.emit('progress', { item, time, duration });
+    if (!routine || Date.now() - this.historyAt >= HISTORY_EVERY) this.recordHistory();
     if (!this._config.remember.position) return;
     if (time < 10 || time > duration * 0.95) this.forgetPosition(item);
     else void this.store('set', this.positionKey(item), JSON.stringify([Math.floor(time), Math.floor(duration)]));
   }
+  /** What was watched and where it stopped, latest first. */
+  async history(): Promise<HistoryEntry[]> {
+    await this.historyJob;
+    return readHistory(this._config.storage);
+  }
+  /** Forgets one entry with its position, or everything. */
+  async clearHistory(key?: string) {
+    const gone = (await this.history()).filter((e) => key === undefined || e.key === key);
+    for (const e of gone) await this.store('remove', `lumen:pos:${e.key}`);
+    await this.changeHistory((list) => (key === undefined ? [] : list.filter((e) => e.key !== key)));
+  }
+  private recordHistory(ended = false) {
+    const { item, currentTime, duration, marker } = this.state;
+    if (!item || !this._config.remember.history || !this._config.storage) return;
+    this.historyAt = Date.now();
+    const key = historyKey(item);
+    const entry: HistoryEntry = {
+      key, title: item.title, subtitle: item.subtitle, ref: item.ref, poster: /^https?:/.test(item.poster ?? '') ? item.poster : undefined,
+      time: Math.floor(ended ? duration : currentTime), duration: Math.floor(duration), at: Date.now(),
+      finished: ended || currentTime > duration * 0.95 || marker?.kind === 'credits',
+    };
+    void this.changeHistory((list) => [entry, ...list.filter((e) => e.key !== key)]);
+  }
+  /** One change at a time, so that none is lost. */
+  private changeHistory(change: (list: HistoryEntry[]) => HistoryEntry[]) {
+    const { storage } = this._config;
+    return (this.historyJob = this.historyJob.then(async () => {
+      await writeHistory(storage, change(await readHistory(storage)));
+      this.emit('historychange', undefined);
+    }));
+  }
+
+  private async keepSubtitle(track: ExternalTextTrack) {
+    const { item } = this.state;
+    if (!item || !this._config.remember.preferences || !this._config.storage) return;
+    const key = historyKey(item), own = `${SUBTITLES}:${key}`;
+    const had = (await this.readJson<ExternalTextTrack[]>(own)) ?? [];
+    if (had.some((t) => t.content === track.content)) return;
+    await this.store('set', own, JSON.stringify([...had.map((t) => ({ ...t, default: false })), { ...track, default: true }]));
+    const keys = [key, ...((await this.readJson<string[]>(SUBTITLES)) ?? []).filter((k) => k !== key)];
+    for (const old of keys.slice(KEPT_SUBTITLES)) await this.store('remove', `${SUBTITLES}:${old}`);
+    await this.store('set', SUBTITLES, JSON.stringify(keys.slice(0, KEPT_SUBTITLES)));
+  }
+  private async recallSubtitles(item: MediaItem): Promise<ExternalTextTrack[]> {
+    if (!this._config.remember.preferences) return [];
+    const saved = await this.readJson<ExternalTextTrack[]>(`${SUBTITLES}:${historyKey(item)}`);
+    // A file picked together with its video is both given and remembered.
+    return Array.isArray(saved) ? saved.filter((t) => !item.textTracks?.some((x) => x.content === t.content)) : [];
+  }
+
   private forgetPosition(item: MediaItem) { void this.store('remove', this.positionKey(item)); }
   private async recallPosition(item: MediaItem): Promise<number> {
     if (!this._config.remember.position) return 0;
@@ -493,8 +862,8 @@ export class Player {
     if (typeof rate === 'number' && this._config.rates.includes(rate)) patch.rate = rate;
     if (typeof textScale === 'number') patch.textScale = clamp(textScale, 0.5, 2.5);
     this.set(patch);
-    this.engine.setVolume(this.state.volume, this.state.muted);
-    this.engine.setRate(this.state.rate);
+    this.applyVolume();
+    this.applyRate(this.state.rate);
   }
 
   /** Storage can be full, blocked or missing; playback must not care. */
@@ -514,6 +883,10 @@ export class Player {
     this.loadToken++;
     clearTimeout(this.cueTimer);
     clearTimeout(this.hideTimer);
+    clearTimeout(this.sleepTimer);
+    clearTimeout(this.reconnectTimer);
+    this.closeCompanion();
+    this.restoreBrightness();
     this.cleanups.forEach((fn) => fn());
     this.emit('destroy', undefined);
     this.destroyed = true;

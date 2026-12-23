@@ -1,18 +1,35 @@
 import type { Player } from './player';
-import { fill } from './util';
+import type { PlayerState } from './types';
+import { subtitleLanguages } from './opensubtitles';
+import { fill, formatTime, sameLanguage } from './util';
 
 /** Menus are described here once; each interface only decides how rows look. */
-export type MenuPage = 'root' | 'quality' | 'speed' | 'subtitles' | 'audio';
+export type MenuPage = 'root' | 'quality' | 'speed' | 'subtitles' | 'audio' | 'markers' | 'sleep' | 'subtitleSearch' | 'subtitleLanguage';
 export type MenuRow =
   | { kind: 'link'; id: string; label: string; value: string; page: MenuPage }
-  | { kind: 'choice'; id: string; label: string; detail?: string; selected: boolean; select(): void }
+  | { kind: 'choice'; id: string; label: string; detail?: string; selected: boolean; busy?: boolean; select(): void; /** Where to go after choosing. */ page?: MenuPage }
+  | { kind: 'action'; id: string; label: string; value?: string; run(): void }
+  | { kind: 'note'; id: string; text: string }
+  | { kind: 'input'; id: string; label: string; value: string; button: string; submit(value: string): void }
   | { kind: 'toggle'; id: string; label: string; on: boolean; toggle(): void }
   | { kind: 'stepper'; id: string; label: string; value: string; decrease(): void; increase(): void };
 
 export function menuTitle(player: Player, page: MenuPage): string {
   const l = player.labels;
-  return { root: l.settings, quality: l.quality, speed: l.speed, subtitles: l.subtitles, audio: l.audio }[page];
+  return { root: l.settings, quality: l.quality, speed: l.speed, subtitles: l.subtitles, audio: l.audio,
+    markers: l.markers, sleep: l.sleep, subtitleSearch: l.findSubtitles, subtitleLanguage: l.language }[page];
 }
+/** Where "back" goes from a page. */
+export const menuParent = (page: MenuPage): MenuPage =>
+  page === 'subtitleLanguage' ? 'subtitleSearch' : page === 'subtitleSearch' ? 'subtitles' : 'root';
+
+/** Whether there is anything to show for subtitles: tracks, or ways to add them. */
+export const offersSubtitles = (player: Player) =>
+  player.config.controls.subtitles && (player.getState().textTracks.length > 0 || !!player.config.files?.pick || !!player.config.subtitleProvider);
+export const offersAudio = (player: Player) => player.config.controls.audio && (player.getState().audioTracks.length > 1 || player.canAddAudio);
+
+const languageName = (code: string) => subtitleLanguages.find(([c]) => c === code)?.[1] ?? subtitleLanguages.find(([c]) => sameLanguage(c, code))?.[1] ?? code;
+const signed = (n: number) => `${n > 0 ? '+' : ''}${n.toFixed(2)} s`;
 
 const speedLabel = (player: Player, rate: number) => (rate === 1 ? player.labels.normal : `${rate}×`);
 
@@ -32,15 +49,27 @@ export function menuRows(player: Player, page: MenuPage): MenuRow[] {
           value: quality ? height(quality.height) : s.activeHeight ? `${l.auto} · ${s.activeHeight}p` : l.auto,
         });
       if (c.speed) rows.push({ kind: 'link', id: 'speed', page: 'speed', label: l.speed, value: speedLabel(player, s.rate) });
-      if (c.audio && s.audioTracks.length > 1)
+      if (offersAudio(player))
         rows.push({
           kind: 'link', id: 'audio', page: 'audio', label: l.audio,
           value: s.audioTracks.find((t) => t.id === s.audioTrackId)?.label ?? '',
         });
-      if (c.subtitles && s.textTracks.length)
+      if (offersSubtitles(player))
         rows.push({
           kind: 'link', id: 'subtitles', page: 'subtitles', label: l.subtitles,
           value: s.textTracks.find((t) => t.id === s.textTrackId)?.label ?? l.off,
+        });
+      if (c.skipMarkers && c.editMarkers && s.duration > 0 && !s.isLive)
+        rows.push({ kind: 'link', id: 'markers', page: 'markers', label: l.markers, value: player.config.autoSkip ? l.auto : '' });
+      if (player.engine.features.brightness && c.brightness)
+        rows.push({
+          kind: 'stepper', id: 'brightness', label: l.brightness, value: `${Math.round(s.brightness * 100)}%`,
+          decrease: () => player.setBrightness(player.getState().brightness - 0.1), increase: () => player.setBrightness(player.getState().brightness + 0.1),
+        });
+      if (c.sleep)
+        rows.push({
+          kind: 'link', id: 'sleep', page: 'sleep', label: l.sleep,
+          value: s.sleep === null ? l.off : s.sleep === 'end' ? l.endOfVideo : fill(l.minutes, s.sleep),
         });
       rows.push({
         kind: 'toggle', id: 'saver', label: l.batterySaver, on: s.powerSave,
@@ -61,8 +90,59 @@ export function menuRows(player: Player, page: MenuPage): MenuRow[] {
         kind: 'choice', id: String(r), label: speedLabel(player, r), selected: r === s.rate, select: () => player.setRate(r),
       }));
     case 'audio':
-      return s.audioTracks.map((t): MenuRow => ({
-        kind: 'choice', id: t.id, label: t.label, selected: t.id === s.audioTrackId, select: () => player.setAudioTrack(t.id),
+      return [
+        ...s.audioTracks.map((t): MenuRow => ({
+          kind: 'choice', id: t.id, label: t.label, selected: t.id === s.audioTrackId, select: () => player.setAudioTrack(t.id),
+        })),
+        ...(s.audioTrackId?.startsWith('ext:') ? [{
+          kind: 'stepper', id: 'audioDelay', label: l.audioDelay, value: signed(s.audioOffset),
+          decrease: () => player.setAudioOffset(player.getState().audioOffset - 0.1), increase: () => player.setAudioOffset(player.getState().audioOffset + 0.1),
+        } satisfies MenuRow] : []),
+        ...(player.canAddAudio ? [{ kind: 'action', id: 'addAudio', label: l.addAudio, run: () => void player.pickTracks('audio') } satisfies MenuRow] : []),
+      ];
+    case 'sleep':
+      return ([null, 15, 30, 45, 60, 90, 'end'] as const).map((v): MenuRow => ({
+        kind: 'choice', id: String(v), label: v === null ? l.off : v === 'end' ? l.endOfVideo : fill(l.minutes, v), selected: s.sleep === v,
+        select: () => player.setSleep(v),
+      }));
+    case 'markers': {
+      const intro = s.markers.find((m) => m.kind === 'intro'), outro = s.markers.find((m) => m.kind === 'credits');
+      const long = s.duration >= 3600, show = (n?: number) => (n === undefined ? '' : formatTime(n, long));
+      return [
+        { kind: 'toggle', id: 'autoSkip', label: l.autoSkip, on: player.config.autoSkip, toggle: () => player.configure({ autoSkip: !player.config.autoSkip }) },
+        { kind: 'action', id: 'introStart', label: l.introStart, value: show(intro?.start), run: () => player.setMark('introStart') },
+        { kind: 'action', id: 'introEnd', label: l.introEnd, value: show(intro?.end), run: () => player.setMark('introEnd') },
+        { kind: 'action', id: 'outro', label: l.outroStart, value: show(outro?.start), run: () => player.setMark('outro') },
+        ...(player.hasMarks ? [{ kind: 'action', id: 'clear', label: l.clearMarkers, run: () => player.setMark(null) } satisfies MenuRow] : []),
+        { kind: 'note', id: 'hint', text: l.markersHint },
+      ];
+    }
+    case 'subtitleSearch': {
+      const provider = player.config.subtitleProvider, search = s.subtitleSearch, setup = provider?.setup;
+      const rows: MenuRow[] = [];
+      if (setup && (!setup.ready() || search.error === 'key')) {
+        if (search.error) rows.push({ kind: 'note', id: 'error', text: l.subtitleErrors[search.error] });
+        rows.push(
+          { kind: 'note', id: 'setup', text: setup.hint },
+          { kind: 'input', id: 'key', label: setup.label, value: '', button: l.saveKey, submit: (v) => void Promise.resolve(setup.save(v)).then(() => player.searchSubtitles()) },
+        );
+        return rows;
+      }
+      rows.push(
+        { kind: 'input', id: 'query', label: l.title, value: search.query, button: l.search, submit: (query) => void player.searchSubtitles({ query }) },
+        { kind: 'link', id: 'language', page: 'subtitleLanguage', label: l.language, value: languageName(search.language) },
+      );
+      if (search.error) rows.push({ kind: 'note', id: 'error', text: l.subtitleErrors[search.error] });
+      if (search.status === 'loading') rows.push({ kind: 'note', id: 'busy', text: l.searching });
+      if (search.status === 'ready' && !search.results.length) rows.push({ kind: 'note', id: 'none', text: l.noSubtitles });
+      return [...rows, ...search.results.map((r): MenuRow => ({
+        kind: 'choice', id: r.id, label: r.label, detail: r.detail, selected: false, busy: search.busyId === r.id, select: () => void player.downloadSubtitle(r.id),
+      }))];
+    }
+    case 'subtitleLanguage':
+      return subtitleLanguages.map(([code, name]): MenuRow => ({
+        kind: 'choice', id: code, label: name, selected: name === languageName(s.subtitleSearch.language), page: 'subtitleSearch',
+        select: () => void player.searchSubtitles({ language: code }),
       }));
     case 'subtitles': {
       const rows: MenuRow[] = [
@@ -73,7 +153,7 @@ export function menuRows(player: Player, page: MenuPage): MenuRow[] {
       ];
       if (s.textTrackId?.startsWith('ext:'))
         rows.push({
-          kind: 'stepper', id: 'delay', label: l.subtitleDelay, value: `${s.textOffset > 0 ? '+' : ''}${s.textOffset.toFixed(2)} s`,
+          kind: 'stepper', id: 'delay', label: l.subtitleDelay, value: signed(s.textOffset),
           decrease: () => player.setTextOffset(player.getState().textOffset - 0.25),
           increase: () => player.setTextOffset(player.getState().textOffset + 0.25),
         });
@@ -83,6 +163,9 @@ export function menuRows(player: Player, page: MenuPage): MenuRow[] {
           decrease: () => player.setTextScale(player.getState().textScale - 0.25),
           increase: () => player.setTextScale(player.getState().textScale + 0.25),
         });
+      if (player.config.subtitleProvider) rows.push({ kind: 'link', id: 'find', page: 'subtitleSearch', label: l.findSubtitles, value: '' });
+      if (player.config.files?.pick) rows.push({ kind: 'action', id: 'add', label: l.addSubtitles, run: () => void player.pickTracks('subtitles') });
+      if (player.config.files?.save && s.textTrackId?.startsWith('ext:')) rows.push({ kind: 'action', id: 'save', label: l.saveSubtitles, run: () => void player.saveSubtitle() });
       return rows;
     }
   }
@@ -93,7 +176,13 @@ export function markerAction(player: Player): { label: string; run(): void } | n
   const { marker } = player.getState();
   if (!marker || !player.config.controls.skipMarkers) return null;
   const l = player.labels;
-  if (marker.kind === 'credits' && player.hasNext) return { label: l.nextEpisode, run: () => player.next() };
+  if (marker.kind === 'credits' && player.hasNext) return { label: l.nextEpisode, run: () => player.skipMarker() };
   const label = { intro: l.skipIntro, recap: l.skipRecap, credits: l.skipCredits }[marker.kind];
-  return { label, run: () => player.seek(marker.end) };
+  return { label, run: () => player.skipMarker() };
 }
+
+/** What a menu depends on; interfaces redraw an open menu when it changes. */
+export const menuState = (s: PlayerState) => [
+  s.qualities, s.qualityId, s.activeHeight, s.rate, s.audioTracks, s.audioTrackId, s.audioOffset, s.textTracks, s.textTrackId, s.textOffset, s.textScale,
+  s.powerSave, s.markers, s.brightness, s.sleep, s.subtitleSearch, s.duration > 0,
+];

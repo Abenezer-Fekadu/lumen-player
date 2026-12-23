@@ -12,8 +12,9 @@ h2 { font-size: .95rem; font-weight: 650 }
 #stage { position: relative; flex: 1; min-width: 0 }
 #stage lumen-player { position: absolute; inset: 0; aspect-ratio: auto }
 #start { position: absolute; inset: 0; z-index: 1; overflow: auto; background: var(--bg); display: flex; padding: 24px }
-.inner { width: 100%; max-width: 620px; margin: auto }
-.brand { display: flex; align-items: center; gap: 10px; font-weight: 650; margin-bottom: clamp(28px, 7vh, 72px) }
+.inner { width: 100%; max-width: 680px; margin: 0 auto; padding-bottom: 48px }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 650 }
+header { margin-bottom: clamp(24px, 6vh, 56px) }
 h1 { font-size: clamp(2rem, 6vw, 3.25rem); line-height: 1.08; letter-spacing: -.035em; font-weight: 680; margin-bottom: 26px; text-wrap: balance }
 #open { display: flex; gap: 8px; padding: 6px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel) }
 #open:focus-within { border-color: var(--accent) }
@@ -25,23 +26,45 @@ h1 { font-size: clamp(2rem, 6vw, 3.25rem); line-height: 1.08; letter-spacing: -.
 #pick:hover { background: var(--panel) }
 .hint { color: var(--dim); font-size: .92rem; padding: 12px }
 .between { display: flex; justify-content: space-between; align-items: center; gap: 12px }
-.between button { border: 0; background: none; color: var(--dim); padding: 6px 8px; border-radius: 8px }
-.between button:hover { color: var(--ink) }
-#recent { margin-top: 28px }
-#recent ul { list-style: none }
-#recent li button { display: block; width: 100%; text-align: left; border: 0; border-top: 1px solid var(--line); background: none; padding: 11px 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim) }
-#recent li button:hover { color: var(--ink) }
+.text { border: 0; background: none; color: var(--dim); padding: 6px 8px; border-radius: 8px }
+.text:hover { color: var(--ink) }
+.inner > section { margin-top: 34px }
+.rows { list-style: none; margin-top: 6px }
+.rows li { display: flex; align-items: center; border-top: 1px solid var(--line) }
+.rows li > button:first-child { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; text-align: left; border: 0; background: none; padding: 11px 4px; min-height: 58px }
+.rows li > button:first-child:hover b { color: var(--accent) }
+.rows svg { width: 22px; height: 22px; fill: var(--dim); flex: none }
+.rows .folder svg { fill: var(--accent) }
+.what { flex: 1; min-width: 0; display: grid; gap: 1px }
+.what b { font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.what small { color: var(--dim); font-size: .86rem }
+.progress { height: 3px; border-radius: 3px; background: var(--line); margin-top: 5px; overflow: hidden }
+.progress i { display: block; height: 100%; background: var(--accent) }
+.x { border: 0; background: none; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 10px }
+.x svg { width: 16px; height: 16px } .x:hover { background: var(--panel) }
+.rows .none { color: var(--dim); padding: 16px 4px }
+.crumbs { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; font-weight: 650; font-size: .95rem }
+.crumbs button { border: 0; background: none; padding: 6px 0; color: var(--dim); font-weight: inherit } .crumbs button:hover { color: var(--ink) }
+.crumbs button::after { content: "/"; padding: 0 8px; opacity: .5 }
+.tools { display: flex; gap: 8px; padding: 8px 0 4px }
+.tools input, .tools select { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; min-width: 0 } .tools input { flex: 1 }
+[aria-busy] .rows { opacity: .45 }
 #drop { position: absolute; inset: 14px; z-index: 3; display: grid; place-items: center; border: 3px dashed var(--accent); border-radius: 22px; background: rgba(12, 13, 16, .88); font-size: 1.5rem; font-weight: 650; pointer-events: none }
 
 #panel { width: 320px; flex: none; overflow: auto; background: var(--panel); border-left: 1px solid var(--line); padding: 16px 18px 28px }
 #custom { padding: 8px 0 22px }
-#custom label { clear: both; display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 42px; font-size: .94rem }
-#custom fieldset { border: 0; border-top: 1px solid var(--line); margin: 12px 0 0; padding: 12px 0 0 }
+#custom label { clear: both; line-height: 1.3; padding: 3px 0; display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 42px; font-size: .94rem }
+#custom fieldset { min-width: 0; border: 0; border-top: 1px solid var(--line); margin: 12px 0 0; padding: 12px 0 0 }
 #custom legend { float: left; width: 100%; font-weight: 650; font-size: .88rem; padding-bottom: 4px }
 #custom input[type=range] { width: 130px; accent-color: var(--accent) }
 #custom input[type=checkbox] { width: 19px; height: 19px; accent-color: var(--accent) }
 #custom input[type=color] { width: 44px; height: 30px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: none }
-#custom select { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; max-width: 150px }
+#custom select { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; max-width: 160px }
+#custom .hint { padding: 6px 0 }
+.key { display: grid; gap: 6px; padding: 10px 0; font-size: .94rem } .key b { font-weight: inherit } .key small { color: var(--dim) }
+.key div { display: flex; gap: 6px } .key input { flex: 1; min-width: 0; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px } .key button { border: 0; border-radius: 8px; background: var(--accent); color: #1d1203; font-weight: 650; padding: 0 14px }
+#reset { margin-top: 14px; color: #ff9d8a; padding-left: 0 }
+summary { cursor: pointer; color: var(--dim); font-size: .92rem }
 pre { margin: 6px 0 0; padding: 12px; background: var(--bg); border-radius: 10px; font: 12.5px/1.55 ui-monospace, Menlo, Consolas, monospace; overflow: auto; user-select: all }
 @media (max-width: 720px) {
   body { flex-direction: column }

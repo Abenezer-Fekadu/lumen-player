@@ -1,5 +1,5 @@
 import {
-  clamp, fill, formatTime, icons, markerAction, menuRows, menuTitle, parseThumbnails, shallowEqual,
+  clamp, fill, formatTime, icons, markerAction, menuParent, menuRows, menuState, menuTitle, offersAudio, offersSubtitles, parseThumbnails, shallowEqual,
   type IconName, type MenuPage, type Player, type Thumbnail,
 } from '@lumen-player/core';
 
@@ -32,7 +32,10 @@ type AppleVideo = HTMLVideoElement & { webkitEnterFullscreen?(): void; webkitSho
 
 /** Draws the interface into `root` and returns a function that removes it. */
 export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, video: HTMLVideoElement): () => void {
-  let teardown = build();
+  let teardown: () => void;
+  /** Survives a rebuild, so changing an option from the menu does not close it. */
+  let page: MenuPage | null = null, opener: MenuPage = 'root';
+  teardown = build();
   const off = player.on('configchange', () => { teardown(); teardown = build(); });
   return () => { off(); teardown(); };
 
@@ -41,7 +44,7 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
     const subs: (() => void)[] = [];
     const select = <T,>(s: (st: ReturnType<Player['getState']>) => T, fn: (v: T) => void) => subs.push(player.select(s, fn));
     const { config, labels: l } = player;
-    const c = config.controls, t = config.theme, step = config.seekStep;
+    const c = config.controls, t = config.theme, step = config.seekStep, low = config.layout.seekButtons === 'bottom';
 
     const vars: Record<string, string> = {
       '--lp-accent': t.accent, '--lp-on-accent': t.onAccent, '--lp-fg': t.foreground, '--lp-surface': t.surface, '--lp-backdrop': t.backdrop,
@@ -77,9 +80,10 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
     const vol = h('div', { class: 'vol' }, mute, volume);
     const time = h('div', { class: 'time' });
     const subtitles = button('btn', l.subtitles, icon('subtitles'), () => toggleMenu('subtitles', subtitles));
+    const audio = button('btn', l.audio, icon('audio'), () => toggleMenu('audio', audio));
     const settings = button('btn', l.settings, icon('settings'), () => toggleMenu('root', settings));
     const fit = button('btn fit', l.fill, icon('fit'), () => player.setFit(player.getState().fit === 'cover' ? 'contain' : 'cover'));
-    const pip = button('btn', l.pip, icon('pip'), () => void Promise.resolve(player.setPip(!player.getState().pip)).catch(() => {}));
+    const pip = button('btn pip', l.pip, icon('pip'), () => void Promise.resolve(player.setPip(!player.getState().pip)).catch(() => {}));
     const airplay = button('btn', l.airplay, icon('airplay'), () => (video as AppleVideo).webkitShowPlaybackTargetPicker?.());
     const full = button('btn', l.fullscreen, icon('fullscreen'), () => toggleFullscreen());
     airplay.hidden = true;
@@ -155,6 +159,46 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
     seek.addEventListener('pointerup', endDrag(true));
     seek.addEventListener('pointercancel', endDrag(false));
 
+    // ---- brightness and volume, left and right ----
+    const canDim = c.brightness && !!player.engine.features.brightness, canVolume = player.engine.features.volume;
+    const rail = (side: 'left' | 'right', name: IconName, label: string, set: (v: number) => void) => {
+      const level = h('div', { class: 'level' }), glyph = h('span', {}, icon(name));
+      const el = h('div', { class: `rail ${side}`, role: 'slider', tabindex: 0, 'aria-label': label, 'aria-orientation': 'vertical', 'aria-valuemin': 0, 'aria-valuemax': 100 },
+        h('div', { class: 'groove' }, level), glyph);
+      const move = (e: PointerEvent) => {
+        const r = el.firstElementChild!.getBoundingClientRect();
+        set(clamp((r.bottom - e.clientY) / r.height, 0, 1));
+      };
+      const end = () => player.hold(side, false);
+      el.addEventListener('pointerdown', (e) => {
+        if (e.button) return;
+        e.stopPropagation();
+        el.setPointerCapture(e.pointerId);
+        player.hold(side, true);
+        move(e);
+      });
+      el.addEventListener('pointermove', (e) => { if (el.hasPointerCapture(e.pointerId)) move(e); });
+      for (const e of ['pointerup', 'pointercancel']) el.addEventListener(e, end);
+      el.addEventListener('keydown', (e) => {
+        const d = { ArrowUp: 0.05, ArrowRight: 0.05, ArrowDown: -0.05, ArrowLeft: -0.05 }[e.key];
+        if (d === undefined) return;
+        e.preventDefault();
+        e.stopPropagation();
+        player.poke();
+        set(clamp(Number(el.getAttribute('aria-valuenow')) / 100 + d, 0, 1));
+      });
+      const paintRail = (v: number, now: IconName = name) => {
+        level.style.transform = `scaleY(${v})`;
+        el.setAttribute('aria-valuenow', String(Math.round(v * 100)));
+        if (glyph.dataset.icon !== now) { glyph.dataset.icon = now; glyph.replaceChildren(icon(now)); }
+      };
+      return { el, paint: paintRail };
+    };
+    const dimRail = rail('left', 'sun', l.brightness, (v) => player.setBrightness(v));
+    const volRail = rail('right', 'volume', l.volume, (v) => player.setVolume(v));
+    // Only present while dimmed, so it costs nothing otherwise.
+    const shade = h('div', { class: 'shade', hidden: true });
+
     // ---- layers ----
     const poster = h('img', { class: 'poster', alt: '', hidden: true });
     poster.addEventListener('error', () => { poster.hidden = true; });
@@ -176,13 +220,16 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
       h('div', { class: 'bar' }, seek,
         h('div', { class: 'row' }, c.playlist && prev, play, c.playlist && next, c.seekButtons && stepButton('btn', -1), c.seekButtons && stepButton('btn', 1),
           c.volume && player.engine.features.volume && vol, c.time && time, h('div', { class: 'spacer' }),
-          customBottom, c.subtitles && subtitles, c.settings && settings, c.fit && fit, c.pip && player.engine.features.pip && pip, c.airplay && airplay, c.fullscreen && full)));
+          customBottom, c.subtitles && subtitles, c.audio && audio, c.settings && settings, c.fit && fit, c.pip && player.engine.features.pip && pip, c.airplay && airplay, c.fullscreen && full)));
     const center = h('div', { class: 'center' }, c.seekButtons && stepButton('', -1), big, c.seekButtons && stepButton('', 1));
-    const layers = [poster, cues, surface, chrome, center, spin, skip, toast, menu, error];
+    const rails = h('div', { class: 'rails' }, canDim && (c.sideSliders || config.gestures.brightness) && dimRail.el, canVolume && (c.sideSliders || config.gestures.volume) && volRail.el);
+    root.classList.toggle('low', low);
+    root.classList.toggle('no-sliders', !c.sideSliders);
+    const layers = [poster, shade, cues, surface, chrome, center, rails, spin, skip, toast, menu, error];
     root.append(...layers);
 
     // ---- menu ----
-    let page: MenuPage | null = null, opener: MenuPage = 'root', openedBy: HTMLElement | null = null;
+    let openedBy: HTMLElement | null = null;
     function renderMenu() {
       if (!page) return;
       const at = page, focused = (menu.getRootNode() as ShadowRoot).activeElement?.getAttribute('data-id');
@@ -193,11 +240,23 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
             return h('button', { class: 'item', type: 'button', 'data-id': id, onclick: () => openMenu(r.page) },
               h('span', { class: 'grow' }, r.label), h('span', { class: 'val' }, r.value), icon('chevron'));
           case 'choice':
-            return h('button', { class: 'item', type: 'button', role: 'menuitemradio', 'aria-checked': String(r.selected), 'data-id': id, onclick: () => r.select() },
-              h('span', { class: 'tick2' }, r.selected && icon('check')), h('span', { class: 'grow' }, r.label), r.detail && h('small', {}, r.detail));
+            return h('button', { class: 'item', type: 'button', role: 'menuitemradio', 'aria-checked': String(r.selected), 'data-id': id, onclick: () => { r.select(); if (r.page) openMenu(r.page); } },
+              h('span', { class: 'tick2' }, r.busy ? h('span', { class: 'busy2' }) : r.selected && icon('check')), h('span', { class: 'grow' }, r.label), r.detail && h('small', {}, r.detail));
           case 'toggle':
             return h('button', { class: 'item', type: 'button', role: 'switch', 'aria-checked': String(r.on), 'data-id': id, onclick: () => r.toggle() },
               h('span', { class: 'grow' }, r.label), h('span', { class: 'switch' }));
+          case 'action':
+            return h('button', { class: 'item', type: 'button', 'data-id': id, onclick: () => r.run() },
+              h('span', { class: 'grow' }, r.label), r.value && h('span', { class: 'val' }, r.value));
+          case 'note':
+            return h('p', { class: 'note', role: 'status' }, r.text);
+          case 'input': {
+            const field = h('input', { type: 'text', 'aria-label': r.label, placeholder: r.label, 'data-id': id, autocomplete: 'off', spellcheck: 'false' });
+            field.value = r.value;
+            const form = h('form', { class: 'ask' }, field, h('button', { type: 'submit', 'data-id': `${id}!` }, r.button));
+            form.addEventListener('submit', (e) => { e.preventDefault(); if (field.value.trim()) r.submit(field.value.trim()); });
+            return form;
+          }
           case 'stepper':
             return h('div', { class: 'item' }, h('span', { class: 'grow' }, r.label),
               h('button', { class: 'round', type: 'button', 'aria-label': `${r.label} −`, 'data-id': `${id}-`, onclick: () => r.decrease() }, icon('minus')),
@@ -207,15 +266,19 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
       });
       const name = menuTitle(player, at);
       const head = at === opener ? h('div', { class: 'head' }, name)
-        : h('button', { class: 'head', type: 'button', 'aria-label': l.backToMenu, onclick: () => openMenu(opener) }, icon('chevronLeft'), name);
+        : h('button', { class: 'head', type: 'button', 'aria-label': l.backToMenu, onclick: () => openMenu(menuParent(at)) }, icon('chevronLeft'), name);
+      const top = menu.scrollTop;
       menu.setAttribute('aria-label', name);
       menu.replaceChildren(head, ...rows);
+      menu.scrollTop = menu.dataset.page === at ? top : 0;
+      menu.dataset.page = at;
       if (focused) menu.querySelector<HTMLElement>(`[data-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
     }
     function openMenu(p: MenuPage) {
       page = p;
       menu.hidden = false;
       player.hold('menu', true);
+      if (p === 'subtitleSearch' && player.getState().subtitleSearch.status === 'idle') void player.searchSubtitles();
       renderMenu();
       (menu.querySelector<HTMLElement>('[aria-checked=true]') ?? menu.querySelector('button'))?.focus({ preventScroll: true });
     }
@@ -250,12 +313,46 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
 
     // ---- pointer ----
     let toastTimer: ReturnType<typeof setTimeout>;
-    const say = (text: string, where: 'left' | 'right' | 'mid') => {
+    const say = (text: string, where: 'left' | 'right' | 'mid', ms = 550) => {
       toast.className = `toast on ${where}`;
       toast.textContent = text;
       clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => toast.classList.remove('on'), 550);
+      toastTimer = setTimeout(() => toast.classList.remove('on'), ms);
     };
+    // Swipes belong to the page while the player is only a part of it.
+    const fills = () => root.classList.toggle('fills', !!document.fullscreenElement || host.clientHeight >= innerHeight * 0.9);
+    const sizes = new ResizeObserver(fills);
+    sizes.observe(host);
+    let swipe: { x: number; y: number; id: number; from: number; side: 'left' | 'right'; on: boolean } | null = null, swiped = false;
+    surface.addEventListener('pointerdown', (e) => {
+      swiped = false;
+      const r = root.getBoundingClientRect(), y = (e.clientY - r.top) / r.height, side = e.clientX - r.left < r.width / 2 ? 'left' : 'right';
+      const allowed = side === 'left' ? canDim && config.gestures.brightness : canVolume && config.gestures.volume;
+      // The edges are where phones pull down their own panels.
+      if (e.pointerType === 'mouse' || !allowed || !root.classList.contains('fills') || y < 0.08 || y > 0.94) return;
+      const s = player.getState();
+      swipe = { x: e.clientX, y: e.clientY, id: e.pointerId, from: side === 'left' ? s.brightness : s.muted ? 0 : s.volume, side, on: false };
+    });
+    surface.addEventListener('pointermove', (e) => {
+      if (!swipe || e.pointerId !== swipe.id || boosting) return;
+      const dx = e.clientX - swipe.x, dy = swipe.y - e.clientY;
+      if (!swipe.on) {
+        if (Math.abs(dx) > 14) swipe = null;
+        if (!swipe || Math.abs(dy) < 14) return;
+        swipe.on = swiped = true;
+        swipe.y = e.clientY;
+        clearTimeout(holdTimer);
+        surface.setPointerCapture(e.pointerId);
+        root.classList.add(`swipe-${swipe.side}`);
+        return;
+      }
+      const v = clamp(swipe.from + dy / (root.clientHeight * 0.7), 0, 1);
+      if (swipe.side === 'left') player.setBrightness(v); else player.setVolume(v);
+    });
+    const endSwipe = () => { swipe = null; root.classList.remove('swipe-left', 'swipe-right'); };
+    for (const e of ['pointerup', 'pointercancel']) surface.addEventListener(e, endSwipe);
+    subs.push(player.on('notice', (text) => { say(text, 'mid', 2200); }));
+
     let lastTap = 0, taps = 0, holdTimer: ReturnType<typeof setTimeout>, boosting = false;
     root.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') { root.classList.remove('touch'); player.poke(); } }, { signal: view.signal });
     root.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') player.hideControls(); }, { signal: view.signal });
@@ -280,7 +377,7 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
     for (const e of ['pointerup', 'pointercancel', 'pointerleave']) surface.addEventListener(e, endBoost);
     surface.addEventListener('contextmenu', (e) => { if (root.classList.contains('touch')) e.preventDefault(); });
     surface.addEventListener('click', (e) => {
-      if (boosting) return;
+      if (boosting || swiped) return;
       root.focus({ preventScroll: true });
       if (page) return closeMenu();
       if (!root.classList.contains('touch')) return player.toggle();
@@ -311,7 +408,7 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
         return e.preventDefault();
       }
       player.poke();
-      if (!config.keyboard || inMenu) return;
+      if (!config.keyboard || inMenu || target.getAttribute('role') === 'slider' && /^Arrow(Up|Down)$/.test(e.key)) return;
       const onButton = target.tagName === 'BUTTON', onRange = target === volume;
       const s = player.getState();
       const nudge = (d: number) => { player.seekBy(d); say(`${d < 0 ? '−' : '+'}${Math.abs(d)} s`, d < 0 ? 'left' : 'right'); };
@@ -398,13 +495,20 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
       const level = m ? 0 : (v as number);
       volume.value = String(level);
       volume.style.setProperty('--v', `${level * 100}%`);
+      volRail.paint(level, level === 0 ? 'volumeOff' : 'volume');
       setButton(mute, level === 0 ? 'volumeOff' : 'volume', level === 0 ? l.unmute : l.mute);
     });
     select((s) => s.cues, (lines) => cues.replaceChildren(...lines.map((x) => h('div', {}, h('span', {}, x)))));
     select((s) => s.textScale, (x) => host.style.setProperty('--lp-cue-scale', String(x)));
-    select((s) => [s.textTracks.length > 0, s.textTrackId !== null], ([any, on]) => {
-      subtitles.hidden = !any;
+    select((s) => [s.textTracks.length, s.textTrackId !== null], ([, on]) => {
+      subtitles.hidden = !offersSubtitles(player);
       subtitles.setAttribute('aria-pressed', String(on));
+    });
+    select((s) => s.audioTracks.length, () => { audio.hidden = !offersAudio(player); });
+    select((s) => s.brightness, (b) => {
+      dimRail.paint(b);
+      shade.hidden = b >= 1;
+      shade.style.opacity = String((1 - b) * 0.88);
     });
     select((s) => [s.playlist.length > 1, s.index, s.playlist.length], ([many]) => {
       prev.hidden = next.hidden = !many;
@@ -430,16 +534,23 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
     let menuKey: unknown = null;
     subs.push(player.subscribe((s) => {
       if (!page) return;
-      const key = [s.qualities, s.qualityId, s.activeHeight, s.rate, s.audioTracks, s.audioTrackId, s.textTracks, s.textTrackId, s.textOffset, s.textScale, s.powerSave];
+      const key = menuState(s);
       if (shallowEqual(key, menuKey)) return;
       menuKey = key;
       renderMenu();
     }));
 
+    if (page) {
+      menu.hidden = false;
+      renderMenu();
+    }
+
     return () => {
-      // A theme change while a menu is open must not leave the controls held.
-      page = null;
-      player.hold('menu', false);
+      if (page && !root.isConnected) player.hold('menu', false);
+      player.hold('left', false);
+      player.hold('right', false);
+      sizes.disconnect();
+      endSwipe();
       player.hold('drag', false);
       endBoost();
       clearTimeout(toastTimer);

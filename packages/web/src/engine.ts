@@ -1,5 +1,5 @@
 import type {
-  EngineSink, ErrorCode, MediaEngine, MediaItem, MediaTrack, PlayerConfig, Quality, SourceType,
+  AudioCompanion, EngineSink, ErrorCode, ExternalAudioTrack, MediaEngine, MediaItem, MediaTrack, PlayerConfig, Quality, SourceType,
 } from '@lumen-player/core';
 import type Hls from 'hls.js';
 import type { MediaPlayerClass } from 'dashjs';
@@ -35,6 +35,7 @@ export class HtmlEngine implements MediaEngine {
     pip: typeof document !== 'undefined' && (!!document.pictureInPictureEnabled || isApple()),
     // iOS ignores volume set from a page.
     volume: typeof navigator !== 'undefined' && !(/iP(hone|ad|od)/.test(navigator.userAgent) || (isApple() && navigator.maxTouchPoints > 1)),
+    brightness: true, // drawn by the interface, as pages cannot change the screen
   };
   private sink!: EngineSink;
   private config!: PlayerConfig;
@@ -149,6 +150,21 @@ export class HtmlEngine implements MediaEngine {
   setAudioTrack(id: string) {
     if (this.stream) return this.stream.setAudio(id);
     list((this.video as AppleVideo).audioTracks).forEach((t, i) => { t.enabled = String(i) === id; });
+  }
+  openAudio(track: ExternalAudioTrack, onError: () => void): AudioCompanion {
+    const a = new Audio(track.src);
+    a.preload = 'auto';
+    a.addEventListener('error', () => { if (a.getAttribute('src')) onError(); });
+    let wanted = false;
+    return {
+      time: () => a.currentTime,
+      play: () => { wanted = true; if (a.paused && !a.ended) a.play().catch(() => {}); },
+      pause: () => { if (wanted || !a.paused) a.pause(); wanted = false; },
+      seek: (t) => { a.currentTime = t; },
+      setRate: (r) => { a.defaultPlaybackRate = a.playbackRate = r; },
+      setVolume: (volume, muted) => { a.volume = volume; a.muted = muted; },
+      destroy: () => { a.pause(); a.removeAttribute('src'); a.load(); },
+    };
   }
   setTextTrack(id: string | null) {
     this.sink.update({ engineCues: [] });

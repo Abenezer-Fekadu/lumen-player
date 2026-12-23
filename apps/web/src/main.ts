@@ -1,4 +1,9 @@
-import { createPlayer, icons, openFiles, type PlayerOptions, type PlayerPlugin } from '@lumen-player/web';
+import {
+  browserFiles, createPlayer, getSetting, icons, localStorageAdapter, openFiles, openSubtitles, settingGroups, withSetting,
+  type HistoryEntry, type PlayerOptions, type PlayerPlugin,
+} from '@lumen-player/web';
+import { createLibrary, el, glyph, progress, stopped } from './library';
+import { samples } from './samples';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const read = <T>(key: string, fallback: T): T => {
@@ -12,22 +17,27 @@ const start = $('start'), panel = $('panel'), link = $<HTMLInputElement>('link')
 const appButtons: PlayerPlugin = {
   name: 'app-buttons',
   setup({ player }) {
-    player.addControl({ id: 'customise', slot: 'top', label: 'Customise', icon: 'M4 20a1 1 0 0 0 1 1h3.2a2 2 0 0 0 1.4-.6L20.300 9.700a2.400 2.400 0 0 0 0-3.400l-2.600-2.600a2.400 2.400 0 0 0-3.400 0L3.600 14.400A2 2 0 0 0 3 15.800V20zm11-13.600 2.600 2.600-9.600 9.600H5v-2.600z', onPress: () => showPanel(!!panel.hidden) });
+    player.addControl({ id: 'customise', slot: 'top', label: 'App settings', icon: 'M4 20a1 1 0 0 0 1 1h3.2a2 2 0 0 0 1.4-.6L20.300 9.700a2.400 2.400 0 0 0 0-3.400l-2.600-2.600a2.400 2.400 0 0 0-3.400 0L3.600 14.400A2 2 0 0 0 3 15.800V20zm11-13.600 2.600 2.600-9.600 9.600H5v-2.600z', onPress: () => showPanel(!!panel.hidden) });
     player.addControl({ id: 'close', slot: 'top', label: 'Close video', icon: icons.close, onPress: () => player.unload() });
   },
 };
 
 let custom = read<PlayerOptions>('lumen:custom', {});
-const player = createPlayer('#stage', { ...custom, autoplay: true, plugins: [appButtons] });
+const subtitleService = openSubtitles({ storage: localStorageAdapter });
+const library = createLibrary($('library'), () => player, (text) => say(text));
+const player = createPlayer('#stage', { ...custom, autoplay: true, plugins: [appButtons, library.plugin], files: browserFiles, subtitleProvider: subtitleService });
+// The player's own menu can change this one too.
+player.on('configchange', (c) => { if (c.autoSkip !== !!custom.autoSkip) keep(withSetting(custom, 'autoSkip', c.autoSkip)); });
 player.on('itemchange', (item) => {
   start.hidden = !!item;
   document.title = item?.title ? `${item.title} – Lumen` : 'Lumen Player';
   if (item) document.querySelector('lumen-player')?.focus({ preventScroll: true });
-  else { showPanel(false); renderRecent(); }
+  else { showPanel(false); void renderHome(); }
 });
 
 /** Keeps the controls on screen while they are being changed. */
 function showPanel(on: boolean) {
+  if (on) drawSettings();
   panel.hidden = !on;
   player.hold('customise', on);
 }
@@ -41,9 +51,8 @@ function openLink(input: string) {
   if (/(^|\.)(youtube\.com|youtu\.be|netflix\.com|vimeo\.com)$/.test(url.hostname))
     return say('That is a web page, not a video file. Use a direct link such as .mp4, .m3u8 or .mpd.');
   say('');
-  write('lumen:recent', [url.href, ...read<string[]>('lumen:recent', []).filter((u) => u !== url.href)].slice(0, 6));
   const name = decodeURIComponent(url.pathname.split('/').pop() || '').replace(/\.[^.]+$/, '');
-  void player.load({ src: url.href, title: /^(|index|main|master|manifest|playlist|video|stream)$/i.test(name) ? url.hostname : name });
+  void player.load({ src: url.href, ref: url.href, title: /^(|index|main|master|manifest|playlist|video|stream)$/i.test(name) ? url.hostname : name });
 }
 const say = (text: string) => { problem.textContent = text; };
 async function open(list: Iterable<File>) {
@@ -73,89 +82,89 @@ interface LaunchQueue { setConsumer(fn: (p: { files: FileSystemFileHandle[] }) =
   if (handles.length) void open(await Promise.all(handles.map((x) => x.getFile())));
 });
 
-function renderRecent() {
-  const recent = read<string[]>('lumen:recent', []);
-  $('recent').hidden = !recent.length;
-  $('recent').querySelector('ul')!.replaceChildren(...recent.map((url) => {
-    const li = document.createElement('li'), b = document.createElement('button');
-    b.type = 'button';
-    b.textContent = b.title = url.replace(/^https?:\/\//, '');
-    b.addEventListener('click', () => openLink(url));
-    li.append(b);
-    return li;
-  }));
+$('settings').addEventListener('click', () => showPanel(!!panel.hidden));
+
+// ---- history ----
+async function reopen(e: HistoryEntry) {
+  say('');
+  const sample = samples.find((s) => s.item.src === e.ref);
+  if (sample) return void player.load({ ...sample.item, ref: e.ref });
+  if (e.ref && /^https?:/.test(e.ref)) return void player.load({ src: e.ref, ref: e.ref, title: e.title });
+  if (e.ref && (await library.openRef(e.ref))) return;
+  say(e.ref ? `The folder with "${e.title}" is not available. Add it again to continue.` : `Choose "${e.title}" again to continue where you stopped.`);
+  if (!e.ref) files.click();
 }
-$('clear').addEventListener('click', () => { write('lumen:recent', []); renderRecent(); });
-renderRecent();
+let allHistory = false;
+async function renderHome() {
+  const list = await player.history(), short = 5;
+  $('recent').hidden = !list.length;
+  $('recent').querySelector('ul')!.replaceChildren(...list.slice(0, allHistory ? undefined : short).map((e) => el('li', { class: 'file' },
+    el('button', { type: 'button', title: e.title ?? '', onclick: () => void reopen(e) }, glyph(e.finished ? 'check' : 'play'),
+      el('span', { class: 'what' }, el('b', {}, e.title ?? 'Video'), el('small', { class: 'seen' }, stopped(e)), progress(e))),
+    el('button', { type: 'button', class: 'x', 'aria-label': `Forget ${e.title ?? 'this video'}`, title: 'Forget', onclick: () => void player.clearHistory(e.key) }, glyph('close')))));
+  $('more').hidden = list.length <= short;
+  $('more').textContent = allHistory ? 'Show fewer' : `Show all ${list.length}`;
+  await library.refresh();
+}
+$('more').addEventListener('click', () => { allHistory = !allHistory; void renderHome(); });
+$('clear').addEventListener('click', () => { if (confirm('Forget everything you watched and where you stopped?')) void player.clearHistory(); });
+player.on('historychange', () => { if (!start.hidden) void renderHome(); });
+$('samples').append(...samples.map(({ note, item }) => el('li', { class: 'file' },
+  el('button', { type: 'button', onclick: () => { say(''); void player.load({ ...item, ref: item.src }); } }, glyph('play'),
+    el('span', { class: 'what' }, el('b', {}, item.title!), el('small', {}, note))))));
+void renderHome();
 
-// ---- customise ----
-type Field = { path: string; label: string } & ({ type: 'color' | 'check' } | { type: 'range'; min: number; max: number; step: number } | { type: 'select'; options: [string, unknown][] });
-const groups: [string, Field[]][] = [
-  ['Look', [
-    { path: 'theme.accent', label: 'Accent', type: 'color' },
-    { path: 'theme.surface', label: 'Menus', type: 'color' },
-    { path: 'theme.radius', label: 'Corners', type: 'range', min: 0, max: 28, step: 2 },
-    { path: 'theme.scale', label: 'Control size', type: 'range', min: 0.8, max: 1.4, step: 0.1 },
-    { path: 'theme.fontFamily', label: 'Font', type: 'select', options: [['System', null], ['Serif', 'Georgia, serif'], ['Mono', 'ui-monospace, monospace'], ['Rounded', 'ui-rounded, "SF Pro Rounded", system-ui']] },
-    { path: 'subtitles.color', label: 'Subtitle colour', type: 'color' },
-  ]],
-  ['Behaviour', [
-    { path: 'seekStep', label: 'Skip by', type: 'select', options: [5, 10, 15, 30].map((n) => [`${n} seconds`, n]) },
-    { path: 'hideDelay', label: 'Hide controls after', type: 'select', options: [2, 3, 5, 8].map((n) => [`${n} seconds`, n * 1000]) },
-    { path: 'remember.position', label: 'Resume where I stopped', type: 'check' },
-    { path: 'autoNext', label: 'Play next automatically', type: 'check' },
-  ]],
-  ['Battery', [
-    { path: 'power.saver', label: 'Battery saver', type: 'select', options: [['Automatic', 'auto'], ['On', 'on'], ['Off', 'off']] },
-    { path: 'power.maxHeight', label: 'Highest quality', type: 'select', options: [['No limit', null], ['1080p', 1080], ['720p', 720], ['480p', 480]] },
-  ]],
-  ['Buttons', [
-    { path: 'controls.seekButtons', label: 'Skip back and forward', type: 'check' }, { path: 'controls.volume', label: 'Volume', type: 'check' },
-    { path: 'controls.time', label: 'Time', type: 'check' }, { path: 'controls.subtitles', label: 'Subtitles', type: 'check' },
-    { path: 'controls.fit', label: 'Fill screen', type: 'check' }, { path: 'controls.pip', label: 'Picture in picture', type: 'check' },
-    { path: 'controls.title', label: 'Title', type: 'check' },
-  ]],
-];
-
-const at = (path: string) => path.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown>)[k], player.config);
-function change(path: string, value: unknown) {
-  const patch = path.split('.').reduceRight<unknown>((v, k) => ({ [k]: v }), value) as PlayerOptions;
-  player.configure(patch);
-  const [group, key] = path.split('.') as [keyof PlayerOptions, string | undefined];
-  custom = { ...custom, [group]: key ? { ...(custom[group] as object | undefined), [key]: value } : value };
+// ---- settings ----
+function keep(next: PlayerOptions) {
+  custom = next;
   write('lumen:custom', custom);
-  showConfig();
+  $('config').textContent = JSON.stringify(custom, null, 2);
 }
-const showConfig = () => { $('config').textContent = Object.keys(custom).length ? JSON.stringify(custom, null, 2) : '{}'; };
+function change(path: string, value: unknown) {
+  keep(withSetting(custom, path, value));
+  player.configure(withSetting({}, path, value));
+  if (path === 'theme.accent') document.documentElement.style.setProperty('--accent', String(value));
+}
 
-$('custom').append(...groups.map(([name, fields]) => {
-  const set = document.createElement('fieldset'), legend = document.createElement('legend');
-  legend.textContent = name;
-  set.append(legend, ...fields.map((f) => {
-    const label = document.createElement('label');
-    label.append(f.label);
+function drawSettings() {
+  $('custom').replaceChildren(...settingGroups.map(({ title, fields }) => el('fieldset', {}, el('legend', {}, title), ...fields.map((f) => {
+    const now = getSetting(player.config, f.path);
+    let input: HTMLElement;
     if (f.type === 'select') {
-      const s = document.createElement('select');
-      f.options.forEach(([text, value], i) => s.add(new Option(text, String(i), false, value === at(f.path))));
-      s.addEventListener('change', () => change(f.path, f.options[Number(s.value)][1]));
-      label.append(s);
+      input = el('select', { onchange: (e) => change(f.path, f.options[Number((e.target as HTMLSelectElement).value)][1]) },
+        ...f.options.map(([text, value], i) => el('option', { value: String(i), selected: value === now }, text)));
+    } else if (f.type === 'toggle') {
+      input = el('input', { type: 'checkbox', checked: now === true, onchange: (e) => change(f.path, (e.target as HTMLInputElement).checked) });
     } else {
-      const i = document.createElement('input');
-      if (f.type === 'check') { i.type = 'checkbox'; i.checked = at(f.path) as boolean; }
-      else {
-        i.type = f.type;
-        if (f.type === 'range') Object.assign(i, { min: f.min, max: f.max, step: f.step });
-        i.value = String(at(f.path));
-      }
-      i.addEventListener(f.type === 'check' ? 'change' : 'input', () =>
-        change(f.path, f.type === 'check' ? i.checked : f.type === 'range' ? Number(i.value) : i.value));
-      label.append(i);
+      const range = f.type === 'range';
+      input = el('input', {
+        type: f.type, ...(range ? { min: String(f.min), max: String(f.max), step: String(f.step) } : {}), value: String(now),
+        oninput: (e) => { const v = (e.target as HTMLInputElement).value; change(f.path, range ? Number(v) : v); },
+      });
     }
-    return label;
-  }));
-  return set;
-}));
-showConfig();
+    return el('label', {}, f.label, input);
+  }), title === 'Subtitles' && subtitleKey(), title === 'Privacy' && el('p', { class: 'hint' }, 'History, settings and your subtitle key are stored only in this browser.'))),
+  el('button', { type: 'button', class: 'text', id: 'reset', onclick: () => {
+    if (!confirm('Put every setting back to how it was? Your history stays.')) return;
+    write('lumen:custom', {});
+    player.save();
+    location.reload();
+  } }, 'Reset all settings'));
+  keep(custom);
+}
+function subtitleKey() {
+  const { setup } = subtitleService, box = el('div', { class: 'key' });
+  if (!setup) return box;
+  const input = el('input', { type: 'password', autocomplete: 'off', 'aria-label': setup.label, placeholder: setup.ready() ? 'Key saved' : 'Paste your key' }) as HTMLInputElement;
+  const save = el('button', { type: 'button', onclick: async () => {
+    await setup.save(input.value);
+    input.value = '';
+    input.placeholder = setup.ready() ? 'Key saved' : 'Paste your key';
+  } }, 'Save');
+  box.append(el('b', {}, setup.label), el('div', {}, input, save), el('small', {}, setup.hint));
+  return box;
+}
+if (custom.theme?.accent) document.documentElement.style.setProperty('--accent', custom.theme.accent);
 $('closePanel').addEventListener('click', () => showPanel(false));
 $('copy').addEventListener('click', async (e) => {
   const b = e.currentTarget as HTMLButtonElement;

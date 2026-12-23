@@ -1,12 +1,12 @@
 import { Player, defaultConfig, mergeConfig, type MediaItem, type PlayerOptions } from '@lumen-player/core';
 import { HtmlEngine } from './engine';
-import { localStorageAdapter, mediaSession, watchBattery } from './platform';
+import { localStorageAdapter, mediaSession, watchBattery, watchPage } from './platform';
 import { css } from './styles';
 import { mountUi } from './ui';
 
 export * from '@lumen-player/core';
 export { HtmlEngine } from './engine';
-export { localStorageAdapter, openFiles } from './platform';
+export { belongs, browserFiles, isAudio, isSubtitle, isVideo, localStorageAdapter, openFiles, readSubtitle } from './platform';
 
 export type WebPlayerOptions = PlayerOptions & {
   /** Set false to use the player without the built-in interface and draw your own. */
@@ -53,7 +53,7 @@ export class LumenPlayerElement extends Base {
     const config = mergeConfig(mergeConfig(defaultConfig, { storage: localStorageAdapter, ...options }), flags);
     const player = (this._player = new Player(new HtmlEngine(video), config));
     if (ui) this.cleanups.push(mountUi(player, this, frame, video));
-    this.cleanups.push(mediaSession(player), watchBattery(player));
+    this.cleanups.push(mediaSession(player), watchBattery(player), watchPage(player));
     const src = this.getAttribute('src');
     if (src) this.loadAttributes(src);
   }

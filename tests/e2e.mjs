@@ -31,7 +31,7 @@ async function run(name, fn, options = {}) {
     console.log(`ok    ${name}`);
   } catch (e) {
     failed++;
-    console.log(`FAIL  ${name}\n      ${String(e.stack).split('\n').slice(0, 6).join('\n      ')}\n      ${problems.join('\n      ')}`);
+    console.log(`FAIL  ${name}\n      ${String(e.stack).split('\n').slice(0, 30).join('\n      ')}\n      ${problems.join('\n      ')}`);
     await page.screenshot({ path: `${shots}/fail-${name.replace(/\W+/g, '-')}.png` }).catch(() => {});
   } finally { await context.close(); }
 }
@@ -210,9 +210,9 @@ test('customise panel changes the player live', async (page, t) => {
   await t.link('/media/clip.mp4');
   await t.until(playing);
   await page.mouse.move(500, 300);
-  await page.locator('lumen-player').locator('button[aria-label="Customise"]').click();
+  await page.locator('lumen-player').locator('button[aria-label="App settings"]').click();
   await page.getByLabel('Accent').fill('#6fd3ff');
-  await page.getByRole('checkbox', { name: 'Volume' }).uncheck();
+  await page.getByRole('checkbox', { name: 'Volume', exact: true }).uncheck();
   await page.getByLabel('Skip by').selectOption({ label: '30 seconds' });
   await page.waitForTimeout(3500);
   assert.ok((await t.state()).controlsVisible, 'controls hid while being customised');
@@ -245,6 +245,224 @@ test('phone portrait inline', async (page, t) => {
   await page.waitForTimeout(300);
   await t.shot('phone-inline');
 }, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+
+/** Drags a finger, which is not the same as a mouse. */
+async function drag(page, x, from, to) {
+  const cdp = await page.context().newCDPSession(page);
+  const send = (type, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: y === undefined ? [] : [{ x, y }] });
+  await send('touchStart', from);
+  for (let i = 1; i <= 10; i++) { await send('touchMove', from + ((to - from) * i) / 10); await page.waitForTimeout(16); }
+  return () => send('touchEnd');
+}
+const phone = { viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true };
+
+test('swipe for brightness and volume', async (page, t) => {
+  await t.link('/media/clip.mp4');
+  await t.until((s) => s.started && !s.controlsVisible);
+  const lp = page.locator('lumen-player');
+  let lift = await drag(page, 200, 120, 300);
+  assert.equal(await lp.locator('.rail.left').evaluate((e) => getComputedStyle(e).visibility), 'visible');
+  await t.shot('swipe-brightness');
+  await lift();
+  let s = await t.state();
+  assert.ok(s.brightness > 0.2 && s.brightness < 0.6, `brightness ${s.brightness}`);
+  assert.ok(Number(await lp.locator('.shade').evaluate((e) => e.style.opacity)) > 0.3);
+  assert.equal(s.controlsVisible, false, 'a swipe should not count as a tap');
+  await (await drag(page, 650, 120, 250))();
+  s = await t.state();
+  assert.ok(s.volume < 0.8 && s.volume > 0.3, `volume ${s.volume}`);
+  await (await drag(page, 200, 300, 60))();
+  assert.equal((await t.state()).brightness, 1);
+  assert.equal(await lp.locator('.shade').isVisible(), false);
+}, phone);
+
+test('swipes in a small player are left to the page', async (page, t) => {
+  await page.evaluate(() => { document.querySelector('#stage').style.cssText = 'flex:none;width:100%;height:220px'; });
+  await t.do((p) => p.load('/media/clip.mp4'));
+  await t.until(playing);
+  await (await drag(page, 80, 60, 180))();
+  assert.equal((await t.state()).brightness, 1);
+}, { ...phone, viewport: { width: 390, height: 844 } });
+
+test('buttons at the bottom, sliders at the sides', async (page, t) => {
+  await t.link('/media/clip.mp4');
+  await t.until(playing);
+  const lp = page.locator('lumen-player');
+  await page.mouse.move(600, 300);
+  assert.equal(await lp.locator('.bar .step').count(), 2);
+  await lp.locator('.bar button[aria-label="Forward 10 seconds"]').click();
+  await t.until((s) => s.currentTime >= 10);
+  const left = await lp.locator('.rail.left .groove').boundingBox(), right = await lp.locator('.rail.right .groove').boundingBox();
+  assert.ok(left.x < 100 && right.x > 1180);
+  await page.mouse.click(left.x + 2, left.y + left.height / 2);
+  await page.mouse.click(right.x + 2, right.y + right.height * 0.75);
+  const s = await t.state();
+  assert.ok(Math.abs(s.brightness - 0.5) < 0.05 && Math.abs(s.volume - 0.25) < 0.05, `${s.brightness} ${s.volume}`);
+  assert.ok(!s.paused, 'using a slider paused the video');
+  await t.shot('sliders');
+});
+
+test('mark an intro, skip it next time', async (page, t) => {
+  await t.link('/media/clip.mp4');
+  await t.until(playing);
+  const lp = page.locator('lumen-player');
+  await t.do((p) => { p.pause(); p.seek(15); });
+  await page.mouse.move(600, 300);
+  await lp.locator('button[aria-label="Settings"]').click();
+  await lp.getByText('Intro and outro').click();
+  await lp.getByText('Intro ends here').click();
+  await t.do((p) => p.seek(35));
+  await lp.getByText('Outro starts here').click();
+  await t.shot('markers');
+  await lp.getByText('Skip automatically').click();
+  assert.ok(await lp.locator('.menu').isVisible(), 'changing an option closed the menu');
+  await page.keyboard.press('Escape');
+  await page.reload();
+  await t.link('/media/clip.mp4');
+  await t.do((p) => p.seek(0));
+  await t.until((s) => !s.paused);
+  assert.deepEqual((await t.state()).markers.map((m) => [m.kind, Math.round(m.start), Math.round(m.end)]), [['intro', 0, 15], ['credits', 35, 40]]);
+  await t.do((p) => p.configure({ autoSkip: false }));
+  await lp.getByText('Skip intro').click();
+  await t.until((s) => s.currentTime >= 15);
+});
+
+test('library: folders, order, dubbed audio, where it stopped, reload', async (page, t) => {
+  // The browser's own folder dialog cannot be driven, so hand it a folder from the page's private disk.
+  await page.addInitScript(() => { window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('show'); });
+  await page.reload();
+  await page.evaluate(async () => {
+    const show = await (await navigator.storage.getDirectory()).getDirectoryHandle('show', { create: true });
+    const extras = await show.getDirectoryHandle('Extras', { create: true });
+    const put = async (dir, name, from = name) => {
+      const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
+      await w.write(await (await fetch(`/media/show/${from}`)).blob());
+      await w.close();
+    };
+    for (const n of ['Episode 1.mp4', 'Episode 2.mp4', 'Episode 10.mp4', 'Episode 2.am.mp3', 'Episode 2.en.srt', 'notes.txt']) await put(show, n);
+    await put(extras, 'Making.mp4', 'Extras/Making.mp4');
+  });
+  const rows = () => page.locator('#library .rows b').allTextContents();
+  await page.click('#addFolder');
+  await page.locator('#library .crumbs').waitFor();
+  assert.deepEqual(await rows(), ['Extras', 'Episode 1.mp4', 'Episode 2.mp4', 'Episode 10.mp4']);
+  await page.getByText('Episode 2.mp4').click();
+  await t.until((s) => !s.paused && s.audioTracks.length === 2);
+  let s = await t.state();
+  assert.deepEqual([s.index, s.playlist.length, s.textTracks.map((x) => x.label), s.audioTracks.map((x) => x.label)], [1, 3, ['Episode 2.en'], ['Original audio', 'Episode 2.am']]);
+  await t.do((p) => { p.setAudioTrack('ext:0'); p.seek(20); });
+  await t.until((s) => s.currentTime > 21);
+  assert.equal(await page.evaluate(() => document.querySelector('lumen-player').shadowRoot.querySelector('video').muted), true);
+  await t.do((p) => p.unload());
+  await page.locator('#library .seen').waitFor();
+  assert.match(await page.locator('#library .seen').textContent(), /Stopped at 0:2\d of 0:40, now/);
+  await page.locator('#library').scrollIntoViewIfNeeded();
+  await t.shot('library');
+  await page.reload();
+  assert.match(await page.locator('#recent .seen').textContent(), /Stopped at 0:2\d/);
+  await page.locator('#recent .rows button').first().click();
+  await t.until((s) => !s.paused && s.currentTime >= 20 && s.index === 1);
+  await t.do((p) => p.unload());
+  await page.locator('#recent .x').click();
+  await page.locator('#recent').waitFor({ state: 'hidden' });
+  await page.getByText('Library', { exact: true }).click();
+  assert.deepEqual(await rows(), ['show']);
+});
+
+test('library in browsers without a folder dialog', async (page, t) => {
+  await page.setInputFiles('#folder', `${media}/show`);
+  await page.getByText('Extras').click();
+  await page.getByText('Making.mp4').click();
+  await t.until(playing);
+});
+
+test('audio file picked together with a video', async (page, t) => {
+  await page.setInputFiles('#files', [`${media}/clip.mp4`, `${media}/show/Episode 2.am.mp3`]);
+  await t.until((s) => !s.paused && s.audioTracks.length === 2);
+  await page.mouse.move(600, 300);
+  const lp = page.locator('lumen-player');
+  await lp.locator('button[aria-label="Audio"]').click();
+  await lp.getByText('Episode 2.am').click();
+  await t.until((s) => s.audioTrackId === 'ext:0');
+  await page.waitForTimeout(1500);
+  await t.shot('audio');
+  // Listen to what really comes out: only the added file is audible, and it runs along with the picture.
+  const drift = await page.evaluate(() => new Promise((ok) => {
+    const p = document.querySelector('lumen-player').player, c = p.companion, v = document.querySelector('lumen-player').shadowRoot.querySelector('video');
+    setTimeout(() => ok({ off: Math.abs(c.time() - v.currentTime), at: c.time(), muted: v.muted }), 1500);
+  }));
+  assert.ok(drift.off < 0.3 && drift.at > 2 && drift.muted, JSON.stringify(drift));
+});
+
+test('find, use and save subtitles', async (page, t) => {
+  const asked = [];
+  await page.route('https://api.opensubtitles.com/**', (route) => {
+    const r = route.request(), headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+    if (r.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    asked.push([r.url(), r.headers()['api-key']]);
+    if (r.headers()['api-key'] !== 'good') return route.fulfill({ status: 403, headers, body: '{}' });
+    if (r.url().endsWith('/download')) return route.fulfill({ headers, json: { link: 'https://api.opensubtitles.com/api/v1/file' } });
+    return route.fulfill({ headers, json: { data: [{ attributes: { language: 'am', release: 'The.Clip.Release', download_count: 1200, files: [{ file_id: 5 }] } }] } });
+  });
+  await page.route('**/api/v1/file', (route) => route.fulfill({ headers: { 'access-control-allow-origin': '*' }, body: '1\n00:00:00,500 --> 00:00:39,000\nFound subtitle\n' }));
+  await t.link('/media/clip.mp4');
+  await t.until(playing);
+  const lp = page.locator('lumen-player');
+  await page.mouse.move(600, 300);
+  await lp.locator('button[aria-label="Subtitles"]').click();
+  await lp.getByText('Find subtitles online').click();
+  for (const key of ['bad', 'good']) {
+    await lp.getByLabel('OpenSubtitles API key').fill(key);
+    await lp.getByText('Save key').click();
+    if (key === 'bad') await lp.getByText('did not accept the key').waitFor();
+  }
+  await lp.getByText('The.Clip.Release').waitFor();
+  await lp.locator('.menu').getByText('Language').click();
+  await lp.getByText('አማርኛ').click();
+  await lp.getByText('The.Clip.Release').waitFor();
+  assert.match(asked.at(-1)[0], /languages=am&order_by=download_count&query=clip$/);
+  await lp.getByRole('textbox', { name: 'Title' }).fill('Another film 2010');
+  await page.waitForTimeout(1200); // playback goes on; what is being typed must stay
+  assert.equal(await lp.getByRole('textbox', { name: 'Title' }).inputValue(), 'Another film 2010');
+  await lp.getByText('Search', { exact: true }).click();
+  await lp.getByText('The.Clip.Release').waitFor();
+  assert.match(asked.at(-1)[0], /query=another\+film&year=2010/);
+  await t.shot('subtitle-search');
+  await lp.getByText('The.Clip.Release').click();
+  await t.until((s) => s.cues[0] === 'Found subtitle');
+  await lp.locator('button[aria-label="Back"]').click();
+  const [download] = await Promise.all([page.waitForEvent('download'), lp.getByText('Save subtitle file').click()]);
+  assert.equal(download.suggestedFilename(), 'clip.am.srt');
+  await page.reload();
+  await t.link('/media/clip.mp4');
+  await t.until((s) => s.cues[0] === 'Found subtitle');
+});
+
+test('comes back by itself after the connection drops', async (page, t) => {
+  await t.link('/media/hls/main.m3u8');
+  await t.until((s) => s.currentTime > 1);
+  await t.do((p) => p.configure({ power: { bufferSeconds: 4 } }));
+  await t.do((p) => p.engine.sink.error({ code: 'network' }));
+  assert.equal((await t.state()).reconnecting, true);
+  await page.context().setOffline(true);
+  await page.waitForTimeout(1800);
+  assert.equal((await t.state()).status, 'loading');
+  await page.context().setOffline(false);
+  await t.until((s) => s.status === 'ready' && !s.paused && !s.reconnecting && s.currentTime > 1.5);
+});
+
+test('settings are kept, and reset', async (page, t) => {
+  page.on('dialog', (d) => d.accept());
+  await page.click('#settings');
+  await page.getByLabel('Skip buttons').selectOption({ label: 'In the middle' });
+  await page.getByLabel('Skip intros and outros automatically').check();
+  await t.shot('settings');
+  await page.reload();
+  assert.deepEqual(await t.do((p) => [p.config.layout.seekButtons, p.config.autoSkip]), ['center', true]);
+  await page.click('#settings');
+  await Promise.all([page.waitForEvent('load'), page.click('#reset')]);
+  assert.deepEqual(await t.do((p) => [p.config.layout.seekButtons, p.config.autoSkip]), ['bottom', false]);
+});
 
 test('embed: iframe control, and foreign pages refused', async (page) => {
   const host = (origin, src) => page.evaluate(([origin, src]) => new Promise((ok) => {

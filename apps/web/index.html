@@ -13,7 +13,10 @@
   <main id="stage">
     <section id="start">
       <div class="inner">
-        <p class="brand"><img src="./icon.svg" alt="" width="34" height="34">Lumen</p>
+        <header class="between">
+          <p class="brand"><img src="./icon.svg" alt="" width="34" height="34">Lumen</p>
+          <button id="settings" class="text" type="button">Settings</button>
+        </header>
         <h1>What are you watching?</h1>
         <form id="open">
           <input id="link" type="text" inputmode="url" autocomplete="off" spellcheck="false" aria-label="Video link" placeholder="Paste a video link">
@@ -21,22 +24,31 @@
         </form>
         <p id="problem" role="alert"></p>
         <button id="pick" type="button">Open files from this device</button>
-        <p class="hint">Or drop a video here. Add its .srt or .vtt file at the same time for subtitles.</p>
+        <p class="hint">Or drop a video here. Pick its subtitle (.srt, .vtt) and audio files at the same time to use them together.</p>
         <section id="recent" hidden>
-          <div class="between"><h2>Recent links</h2><button id="clear" type="button">Clear</button></div>
-          <ul></ul>
+          <div class="between"><h2>Continue watching</h2><button id="clear" class="text" type="button">Clear history</button></div>
+          <ul class="rows"></ul>
+          <button id="more" class="text" type="button" hidden></button>
+        </section>
+        <section id="library" aria-label="Library"></section>
+        <section>
+          <h2>Try a sample</h2>
+          <ul class="rows" id="samples"></ul>
         </section>
       </div>
     </section>
     <div id="drop" hidden>Drop to play</div>
   </main>
-  <aside id="panel" hidden aria-label="Customise">
-    <div class="between"><h2>Customise</h2><button id="closePanel" type="button" aria-label="Close">Done</button></div>
+  <aside id="panel" hidden aria-label="Settings">
+    <div class="between"><h2>Settings</h2><button id="closePanel" class="text" type="button">Done</button></div>
     <form id="custom"></form>
-    <div class="between"><h2>Your config</h2><button id="copy" type="button">Copy</button></div>
-    <pre id="config" tabindex="0"></pre>
+    <details>
+      <summary>For developers: these settings as JSON</summary>
+      <button id="copy" class="text" type="button">Copy</button>
+      <pre id="config" tabindex="0"></pre>
+    </details>
   </aside>
-  <input id="files" type="file" multiple hidden accept="video/*,audio/*,.mkv,.srt,.vtt">
+  <input id="files" type="file" multiple hidden accept="video/*,audio/*,.mkv,.mka,.srt,.vtt">
   <script type="module" src="./src/main.ts"></script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-import type { ErrorCode, PlayerState, StorageAdapter } from './types';
+import type { ErrorCode, FileAdapter, PlayerState, StorageAdapter, SubtitleErrorCode, SubtitleProvider } from './types';
 import type { PlayerPlugin } from './player';
 
 export interface Theme {
@@ -35,6 +35,12 @@ export interface ControlFlags {
   lock: boolean;
   playlist: boolean;
   skipMarkers: boolean;
+  /** Lets viewers mark where an intro and outro are. */
+  editMarkers: boolean;
+  /** Brightness on the left and volume on the right, shown with the controls. */
+  sideSliders: boolean;
+  brightness: boolean;
+  sleep: boolean;
 }
 
 export interface Labels {
@@ -47,6 +53,12 @@ export interface Labels {
   skipIntro: string; skipRecap: string; skipCredits: string; nextEpisode: string;
   batterySaver: string; subtitleDelay: string; subtitleSize: string;
   live: string; retry: string; close: string; backToMenu: string; upTo: string;
+  brightness: string; audioDelay: string; originalAudio: string; addAudio: string; addSubtitles: string;
+  saveSubtitles: string; findSubtitles: string; search: string; title: string; language: string; searching: string; noSubtitles: string;
+  subtitlesAdded: string; subtitlesSaved: string; notSaved: string; fileUnreadable: string; audioFailed: string; save: string; saveKey: string;
+  markers: string; autoSkip: string; introStart: string; introEnd: string; outroStart: string; clearMarkers: string; skipped: string; markersHint: string;
+  sleep: string; minutes: string; endOfVideo: string; sleeping: string; reconnecting: string;
+  subtitleErrors: Record<SubtitleErrorCode, string>;
   errors: Record<ErrorCode, string>;
 }
 
@@ -61,17 +73,30 @@ export interface PlayerConfig {
   seekStep: number;
   fit: PlayerState['fit'];
   autoNext: boolean;
+  /** Skip intros, recaps and credits without asking. */
+  autoSkip: boolean;
+  /** Times to reconnect by itself when the network drops during playback. */
+  reconnect: number;
   /** BCP-47 codes, matched on the language part. */
   preferredAudioLanguage: string | null;
   preferredTextLanguage: string | null;
-  remember: { position: boolean; preferences: boolean };
+  remember: {
+    position: boolean; preferences: boolean;
+    /** What was watched and where it stopped, for lists like "Continue watching". */
+    history: boolean;
+  };
   /** Keep playing with the app in the background (native only). */
   background: boolean;
   controls: ControlFlags;
   /** Milliseconds without input before the controls hide. */
   hideDelay: number;
   /** Set `longPressRate` to 0 to turn hold-to-speed-up off. */
-  gestures: { doubleTapSeek: boolean; longPressRate: number };
+  gestures: {
+    doubleTapSeek: boolean; longPressRate: number;
+    /** Swipe up and down on the left (brightness) and right (volume) of a full-screen player. */
+    brightness: boolean; volume: boolean;
+  };
+  layout: { seekButtons: 'bottom' | 'center' };
   keyboard: boolean;
   theme: Theme;
   subtitles: { color: string; background: string; scale: number };
@@ -87,11 +112,13 @@ export interface PlayerConfig {
     bufferSeconds: number;
   };
   storage: StorageAdapter | null;
+  files: FileAdapter | null;
+  subtitleProvider: SubtitleProvider | null;
   plugins: PlayerPlugin[];
 }
 
 export type DeepPartial<T> = {
-  [K in keyof T]?: T[K] extends unknown[] | StorageAdapter | null | ((...a: never[]) => unknown)
+  [K in keyof T]?: T[K] extends unknown[] | StorageAdapter | FileAdapter | SubtitleProvider | null | ((...a: never[]) => unknown)
     ? T[K]
     : T[K] extends object ? DeepPartial<T[K]> : T[K];
 };
@@ -104,9 +131,23 @@ export const defaultLabels: Labels = {
   speed: 'Speed', normal: 'Normal', audio: 'Audio', pip: 'Picture in picture', airplay: 'AirPlay',
   fullscreen: 'Full screen', exitFullscreen: 'Exit full screen', fill: 'Fill screen', fitScreen: 'Fit to screen',
   lock: 'Lock controls', unlock: 'Unlock controls', next: 'Next', previous: 'Previous',
-  skipIntro: 'Skip intro', skipRecap: 'Skip recap', skipCredits: 'Skip credits', nextEpisode: 'Next episode',
+  skipIntro: 'Skip intro', skipRecap: 'Skip recap', skipCredits: 'Skip outro', nextEpisode: 'Next episode',
   batterySaver: 'Battery saver', subtitleDelay: 'Delay', subtitleSize: 'Size',
   live: 'Live', retry: 'Try again', close: 'Close', backToMenu: 'Back', upTo: 'Up to {n}',
+  brightness: 'Brightness', audioDelay: 'Delay', originalAudio: 'Original audio', addAudio: 'Add audio file', addSubtitles: 'Add subtitle file',
+  saveSubtitles: 'Save subtitle file', findSubtitles: 'Find subtitles online', search: 'Search', title: 'Title', language: 'Language',
+  searching: 'Searching…', noSubtitles: 'No subtitles found. Try a shorter title or another language.',
+  subtitlesAdded: 'Subtitles added', subtitlesSaved: 'Subtitle file saved', notSaved: 'The file could not be saved',
+  fileUnreadable: 'That file could not be read', audioFailed: 'That audio file could not be played', save: 'Save', saveKey: 'Save key',
+  markers: 'Intro and outro', autoSkip: 'Skip automatically', introStart: 'Intro starts here', introEnd: 'Intro ends here',
+  outroStart: 'Outro starts here', clearMarkers: 'Remove my marks', skipped: 'Skipped',
+  markersHint: 'Move to the right moment, then mark it. Marks are kept for every video in the same folder or series.',
+  sleep: 'Sleep timer', minutes: '{n} minutes', endOfVideo: 'End of this video', sleeping: 'Paused by the sleep timer', reconnecting: 'Connection lost. Reconnecting…',
+  subtitleErrors: {
+    key: 'The service did not accept the key. Check it and save it again.',
+    limit: 'The download limit for today has been reached.',
+    network: 'The subtitle service could not be reached.',
+  },
   errors: {
     network: 'The video could not be reached. Check the link or your connection.',
     unsupported: 'This device cannot play this video format.',
@@ -119,17 +160,18 @@ export const defaultLabels: Labels = {
 export const defaultConfig: PlayerConfig = {
   autoplay: false, loop: false, muted: false, volume: 1, rate: 1,
   rates: [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2],
-  seekStep: 10, fit: 'contain', autoNext: true,
+  seekStep: 10, fit: 'contain', autoNext: true, autoSkip: false, reconnect: 4,
   preferredAudioLanguage: null, preferredTextLanguage: null,
-  remember: { position: true, preferences: true },
+  remember: { position: true, preferences: true, history: true },
   background: false,
   controls: {
     title: true, seekButtons: true, volume: true, time: true, subtitles: true, settings: true, speed: true,
     quality: true, audio: true, pip: true, airplay: true, fullscreen: true, fit: true, lock: true,
-    playlist: true, skipMarkers: true,
+    playlist: true, skipMarkers: true, editMarkers: true, sideSliders: true, brightness: true, sleep: true,
   },
   hideDelay: 3000,
-  gestures: { doubleTapSeek: true, longPressRate: 2 },
+  gestures: { doubleTapSeek: true, longPressRate: 2, brightness: true, volume: true },
+  layout: { seekButtons: 'bottom' },
   keyboard: true,
   theme: {
     accent: '#ffb23e', onAccent: '#1d1203', foreground: '#ffffff', surface: '#17181c', backdrop: '#000000',
@@ -139,18 +181,22 @@ export const defaultConfig: PlayerConfig = {
   labels: defaultLabels,
   power: { saver: 'auto', maxHeight: null, saverMaxHeight: 720, capToPlayerSize: true, bufferSeconds: 30 },
   storage: null,
+  files: null,
+  subtitleProvider: null,
   plugins: [],
 };
 
 const isPlain = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && Object.getPrototypeOf(v) === Object.prototype;
 
+const ADAPTERS = ['storage', 'files', 'subtitleProvider'];
+
 /** Merges plain objects deeply. Arrays, class instances and functions are replaced. */
 export function mergeConfig<T extends object>(base: T, patch: DeepPartial<T> | undefined): T {
   const out = { ...base } as Record<string, unknown>;
   for (const [key, value] of Object.entries(patch ?? {})) {
     if (value === undefined || key === '__proto__') continue;
-    out[key] = key !== 'storage' && isPlain(value) && isPlain(out[key]) ? mergeConfig(out[key] as object, value) : value;
+    out[key] = !ADAPTERS.includes(key) && isPlain(value) && isPlain(out[key]) ? mergeConfig(out[key] as object, value) : value;
   }
   return out as T;
 }

@@ -1,4 +1,4 @@
-import type { ExternalTextTrack, MediaItem, Player, StorageAdapter } from '@lumen-player/core';
+import type { ExternalAudioTrack, ExternalTextTrack, FileAdapter, PickedFile, MediaItem, Player, StorageAdapter } from '@lumen-player/core';
 
 export const localStorageAdapter: StorageAdapter = {
   get: (k) => localStorage.getItem(k),
@@ -68,27 +68,67 @@ export function mediaSession(player: Player): () => void {
   };
 }
 
+/** Saves when the page goes away, and reconnects as soon as the device is online. */
+export function watchPage(player: Player): () => void {
+  const abort = new AbortController(), { signal } = abort;
+  addEventListener('pagehide', () => player.save(), { signal });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) player.save(); }, { signal });
+  addEventListener('online', () => player.reconnectNow(), { signal });
+  return () => abort.abort();
+}
+
 const SUBTITLE = /\.(srt|vtt)$/i;
+const AUDIO = /\.(mp3|m4a|aac|flac|ogg|oga|opus|wav|mka)$/i;
 const VIDEO = /\.(mp4|m4v|mov|webm|mkv|ogv|avi|3gp|ts|mp3|m4a)$/i;
 const base = (name: string) => name.replace(/\.[^.]+$/, '');
 
-async function readSubtitle(file: File): Promise<ExternalTextTrack> {
+export const isSubtitle = (name: string) => SUBTITLE.test(name);
+export const isAudio = (name: string) => AUDIO.test(name);
+export const isVideo = (name: string) => VIDEO.test(name) && !AUDIO.test(name);
+const languageOf = (name: string) => /\.([a-z]{2,3})$/i.exec(name)?.[1]?.toLowerCase();
+
+export async function readSubtitle(file: File): Promise<ExternalTextTrack> {
   const bytes = await file.arrayBuffer();
   let content: string;
   try { content = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
   catch { content = new TextDecoder('windows-1252').decode(bytes); } // common for older .srt files
-  const language = /\.([a-z]{2,3})$/i.exec(base(file.name))?.[1]?.toLowerCase();
-  return { label: base(file.name), language, content, default: true };
+  return { label: base(file.name), language: languageOf(base(file.name)), content, default: true };
 }
+
+/** Pass as `files` to let viewers add subtitle and audio files from the player's menus, and save subtitles. */
+export const browserFiles: FileAdapter = {
+  pick: (kind) => new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.multiple = true;
+    input.accept = kind === 'audio' ? 'audio/*,.mka,.flac,.opus' : '.srt,.vtt';
+    input.addEventListener('cancel', () => resolve([]));
+    input.addEventListener('change', () => resolve(Promise.all([...(input.files ?? [])].map(async (f): Promise<PickedFile> =>
+      kind === 'audio' ? { name: f.name, src: URL.createObjectURL(f) } : { name: f.name, content: (await readSubtitle(f)).content }))));
+    input.click();
+  }),
+  save(name, text) {
+    const a = document.createElement('a'), url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+    a.href = url;
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  },
+};
+
+/** The files that belong to `video`: same name to begin with, or simply all of them when it is the only video. */
+export const belongs = (video: string, name: string, only: boolean) => only || base(name).toLowerCase().startsWith(base(video).toLowerCase());
 
 /**
  * Plays files picked or dropped by the viewer. They are streamed from disk, never read into memory.
- * Subtitle files with a matching name go with their video; a lone subtitle file is added to the current one.
+ * Subtitle and audio files with a matching name go with their video; without a video, subtitles are added to the current one.
  * Returns false when nothing in the list was usable.
  */
 export async function openFiles(player: Player, files: Iterable<File>): Promise<boolean> {
   const all = [...files];
-  const videos = all.filter((f) => !SUBTITLE.test(f.name) && (/^(video|audio)\//.test(f.type) || VIDEO.test(f.name)));
+  let videos = all.filter((f) => !SUBTITLE.test(f.name) && !AUDIO.test(f.name) && (/^video\//.test(f.type) || VIDEO.test(f.name)));
+  let audio = all.filter((f) => AUDIO.test(f.name) || /^audio\//.test(f.type));
+  if (!videos.length) { videos = audio; audio = []; } // music is fine on its own
   const subs = await Promise.all(all.filter((f) => SUBTITLE.test(f.name)).map(async (f) => ({ name: base(f.name), track: await readSubtitle(f) })));
   if (!videos.length) {
     if (!subs.length || !player.getState().item) return false;
@@ -102,7 +142,12 @@ export async function openFiles(player: Player, files: Iterable<File>): Promise<
     const name = base(file.name);
     return {
       src, type: 'file', title: name, id: `file:${file.name}:${file.size}:${file.lastModified}`,
-      textTracks: subs.filter((s) => videos.length === 1 || s.name.startsWith(name)).map((s) => s.track),
+      textTracks: subs.filter((s) => belongs(file.name, `${s.name}.srt`, videos.length === 1)).map((s) => s.track),
+      audioTracks: audio.filter((a) => belongs(file.name, a.name, videos.length === 1)).map((a): ExternalAudioTrack => {
+        const url = URL.createObjectURL(a);
+        urls.push(url);
+        return { label: base(a.name), language: languageOf(base(a.name)), src: url };
+      }),
     };
   });
   const release = () => { urls.forEach((u) => URL.revokeObjectURL(u)); offs.forEach((f) => f()); };
