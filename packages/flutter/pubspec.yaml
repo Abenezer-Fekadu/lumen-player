@@ -12,6 +12,8 @@ dependencies:
   flutter:
     sdk: flutter
   material_ui: ^1.14.0
+  http: ^1.6.0
+  screen_brightness: ^2.1.7
   video_player: ^2.14.1
 
 dev_dependencies:

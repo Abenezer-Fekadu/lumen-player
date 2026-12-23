@@ -783,7 +783,8 @@ export class Player {
     if (!item || !started || ended || isLive || !(duration > 0)) return;
     this.lastSaved = time;
     this.emit('progress', { item, time, duration });
-    if (!routine || Date.now() - this.historyAt >= HISTORY_EVERY) this.recordHistory();
+    // Opening something by mistake is not watching it.
+    if (time >= 5 && (!routine || Date.now() - this.historyAt >= HISTORY_EVERY)) this.recordHistory();
     if (!this._config.remember.position) return;
     if (time < 10 || time > duration * 0.95) this.forgetPosition(item);
     else void this.store('set', this.positionKey(item), JSON.stringify([Math.floor(time), Math.floor(duration)]));

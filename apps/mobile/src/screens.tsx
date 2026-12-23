@@ -1,12 +1,15 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, AppState, BackHandler, FlatList, Platform, ScrollView, Text, TextInput, View } from 'react-native';
-import { historyLabel, type HistoryEntry, type MediaItem } from '@lumen-player/react-native';
+import { formatTime, historyLabel, type HistoryEntry, type MediaItem } from '@lumen-player/react-native';
 import { access, albums, allVideos, open, openSettings, pickFolder, type Access } from './device';
-import { FileList, type Play, type Seen } from './FileList';
+import { FileList, VideoRow, type Play, type Seen } from './FileList';
+import { fromHistory, fromLink } from './files';
 import type { Entry, Listing, Place } from './model';
+import type { Playlists } from './playlists';
 import { samples } from './samples';
-import { Bar, c, Heading, Option, Primary, Row, Sheet, TextButton, ui, IconButton } from './ui';
+import { useShown, useTools } from './tools';
+import { Ask, Bar, c, Chip, Heading, IconButton, Option, Primary, Row, Sheet, TextButton, ui } from './ui';
 
 // ---- what is on the phone, shared by the two file screens ----
 export interface Phone { access: Access | null; videos: Entry[]; albums: Place[]; load: (ask?: boolean) => Promise<void>; problem: boolean }
@@ -55,21 +58,22 @@ const Allow = ({ phone }: { phone: Phone }) => (
 const Busy = () => <ActivityIndicator color={c.accent} style={{ margin: 40 }} />;
 const FAILED = 'The videos on this phone could not be listed. Pull down to try again.';
 
-interface FileScreen { phone: Phone; seen: Seen; play: Play; forget: (key: string) => void }
+interface FileScreen { phone: Phone; seen: Seen; play: Play; forget: (key: string) => void; addTo: (entry: Entry) => void }
 
-export function Videos({ phone, seen, play, forget }: FileScreen) {
+export function Videos({ phone, ...rest }: FileScreen) {
+  const tools = useTools();
   return (
     <>
-      <Bar title="Videos" />
+      <Bar title="Videos" search={tools.search} filter={{ on: tools.filtered, open: tools.open }} />
       {phone.access === null ? <Busy /> : phone.access !== 'granted' ? <Allow phone={phone} /> : (
-        <FileList entries={phone.videos} seen={seen} play={play} forget={forget} refresh={phone.load} empty={phone.problem ? FAILED : 'There are no videos on this phone yet. Add a folder, or play a link under Network.'} />
+        <FileList entries={phone.videos} tools={tools} {...rest} refresh={phone.load} empty={phone.problem ? FAILED : 'There are no videos on this phone yet. Add a folder, or play a link under Network.'} />
       )}
     </>
   );
 }
 
 const FOLDERS = 'lumen:folders';
-export function Folders({ phone, seen, play, forget, active, onFiles }: FileScreen & { active: boolean; onFiles: () => void }) {
+export function Folders({ phone, active, onFiles, ...rest }: FileScreen & { active: boolean; onFiles: () => void }) {
   const [path, setPath] = useState<Place[]>([]), [added, setAdded] = useState<Place[]>([]);
   const [listing, setListing] = useState<Listing | null>(null), [problem, setProblem] = useState('');
   const turn = useRef(0), here = path.at(-1);
@@ -102,24 +106,17 @@ export function Folders({ phone, seen, play, forget, active, onFiles }: FileScre
     go([place]);
   };
 
-  if (here) return (
-    <>
-      <Bar title={here.name} onBack={() => go(path.slice(0, -1))} />
-      {!listing ? <Busy /> : (
-        <FileList key={here.id} {...listing} place={here} seen={seen} play={play} forget={forget} onPlace={(p) => go([...path, p])} refresh={() => read(here)} empty="No videos in this folder."
-          header={path.length > 1 ? <Text numberOfLines={2} style={[ui.text, { paddingBottom: 8 }]}>{path.map((p) => p.name).join(' / ')}</Text> : undefined} />
-      )}
-    </>
-  );
+  const find = useTools();
+  if (here) return <Inside key={here.id} path={path} listing={listing} go={go} refresh={() => read(here)} {...rest} />;
   return (
     <>
-      <Bar title="Folders"><IconButton icon="plus" label="Add folder" color={c.ink} onPress={() => void add()} /></Bar>
+      <Bar title="Folders" search={find.search}><View style={{ marginRight: -6 }}><IconButton icon="plus" label="Add folder" color={c.ink} onPress={() => void add()} /></View></Bar>
       {!!problem && <Text accessibilityRole="alert" style={ui.problem}>{problem}</Text>}
       <ScrollView contentContainerStyle={ui.list}>
-        {phone.access === 'granted' && phone.albums.map((p) => <Row key={p.id} icon="folder" title={p.name} detail={`${p.count} video${p.count === 1 ? '' : 's'}`} onPress={() => go([p])} />)}
+        {phone.access === 'granted' && phone.albums.filter((p) => find.match(p.name)).map((p) => <Row key={p.id} icon="folder" title={p.name} detail={`${p.count} video${p.count === 1 ? '' : 's'}`} onPress={() => go([p])} />)}
         {(phone.access === 'ask' || phone.access === 'settings') && <Allow phone={phone} />}
         {added.length > 0 && <Heading title="Added by you" />}
-        {added.map((p) => <Row key={p.id} icon="folder" title={p.name} onPress={() => go([p])} action={{ icon: 'close', label: `Remove ${p.name} from this list`, run: () => save(added.filter((f) => f !== p)) }} />)}
+        {added.filter((p) => find.match(p.name)).map((p) => <Row key={p.id} icon="folder" title={p.name} onPress={() => go([p])} action={{ icon: 'close', label: `Remove ${p.name} from this list`, run: () => save(added.filter((f) => f !== p)) }} />)}
         <Heading title="Other places" />
         <Row icon="plus" title="Add a folder" detail="Its subtitle and audio files are used too" onPress={() => void add()} />
         <Row icon="file" title="Open single files" detail="Pick a video, with subtitles or audio if you like" onPress={onFiles} />
@@ -128,10 +125,112 @@ export function Folders({ phone, seen, play, forget, active, onFiles }: FileScre
   );
 }
 
-export function Network({ history, again, forget, onLink, onSample, problem }: {
-  history: HistoryEntry[]; again: (e: HistoryEntry) => void; forget: (key: string) => void; onLink: (link: string) => void; onSample: (item: MediaItem) => void; problem: string;
+function Inside({ path, listing, go, refresh, ...rest }: Omit<FileScreen, 'phone'> & { path: Place[]; listing: Listing | null; go: (p: Place[]) => void; refresh: () => Promise<void> }) {
+  const here = path.at(-1)!, tools = useTools(here.kind === 'folder' ? 'name' : 'modified');
+  return (
+    <>
+      <Bar title={here.name} onBack={() => go(path.slice(0, -1))} search={tools.search} filter={{ on: tools.filtered, open: tools.open }} />
+      {!listing ? <Busy /> : (
+        <FileList {...listing} place={here} tools={tools} {...rest} onPlace={(p) => go([...path, p])} refresh={refresh} empty="No videos in this folder."
+          header={path.length > 1 ? <Text numberOfLines={2} style={[ui.text, { paddingBottom: 8 }]}>{path.map((p) => p.name).join(' / ')}</Text> : undefined} />
+      )}
+    </>
+  );
+}
+
+// ---- playlists ----
+export function PlaylistsScreen({ phone, lists, active, ...rest }: FileScreen & { lists: Playlists; active: boolean }) {
+  const [at, setAt] = useState<string | null>(null), [ask, setAsk] = useState<'new' | 'rename' | 'menu' | 'pick' | null>(null);
+  const find = useTools(), tools = useTools('added');
+  const here = lists.all.find((p) => p.id === at);
+  const close = () => setAsk(null);
+  useBack(active && (!!here || ask === 'pick'), () => { if (ask === 'pick') close(); else setAt(null); });
+
+  if (here && ask === 'pick') return <Picker phone={phone} have={here.entries} seen={rest.seen} onClose={close} onAdd={(entries) => { lists.add(here.id, entries); close(); }} />;
+  if (here) return (
+    <>
+      <Bar title={here.name} onBack={() => { setAt(null); tools.clear(); }} search={tools.search} filter={{ on: tools.filtered, open: tools.open }} />
+      <FileList entries={here.entries} tools={tools} {...rest} empty="This playlist is empty. Add videos from this phone, or use “Add to playlist” in a file's details."
+        header={(
+          <View style={{ flexDirection: 'row', gap: 10, paddingBottom: 14 }}>
+            {here.entries.length > 0 && <Chip icon="play" label="Play all" main onPress={() => rest.play(here.entries, here.entries[0])} />}
+            <Chip icon="plus" label="Add videos" onPress={() => setAsk('pick')} />
+            <Chip icon="more" label="More" onPress={() => setAsk('menu')} />
+          </View>
+        )}
+        extra={(entry, done) => (
+          <>
+            {tools.sort === 'added' && here.entries[0].id !== entry.id && <Option icon="up" label="Move up" onPress={() => lists.move(here.id, entry.id, -1)} />}
+            {tools.sort === 'added' && here.entries.at(-1)!.id !== entry.id && <Option icon="down" label="Move down" onPress={() => lists.move(here.id, entry.id, 1)} />}
+            <Option icon="minus" label="Remove from this playlist" onPress={() => { lists.drop(here.id, entry.id); done(); }} />
+          </>
+        )} />
+      {ask === 'menu' && (
+        <Sheet title={here.name} onClose={close}>
+          {here.entries.length > 1 && <Option icon="shuffle" label="Play in random order" onPress={() => { close(); const mixed = shuffle(here.entries); rest.play(mixed, mixed[0]); }} />}
+          <Option icon="edit" label="Rename" onPress={() => setAsk('rename')} />
+          <Option icon="close" label="Delete playlist" onPress={() => { close(); confirm(`Delete “${here.name}”?`, 'The videos themselves stay on your phone.', 'Delete', () => { setAt(null); lists.remove(here.id); }); }} />
+        </Sheet>
+      )}
+      {ask === 'rename' && <Sheet title="Rename playlist" onClose={close}><Ask label="Name" button="Save" value={here.name} onSubmit={(name) => { lists.rename(here.id, name); close(); }} /></Sheet>}
+    </>
+  );
+  const shown = lists.all.filter((p) => find.match(p.name));
+  return (
+    <>
+      <Bar title="Playlists" search={lists.all.length ? find.search : undefined} />
+      <ScrollView contentContainerStyle={ui.list} keyboardShouldPersistTaps="handled">
+        <Row icon="plus" title="New playlist" onPress={() => setAsk('new')} />
+        {shown.map((p) => {
+          const total = p.entries.reduce((n, e) => n + (e.duration ?? 0), 0);
+          return <Row key={p.id} icon="list" thumb={p.entries[0]?.thumb ?? ''} title={p.name} detail={`${p.entries.length} video${p.entries.length === 1 ? '' : 's'}${total ? `, ${formatTime(total)}` : ''}`} onPress={() => setAt(p.id)} />;
+        })}
+        {!shown.length && <Text style={[ui.text, { paddingTop: 8 }]}>{lists.all.length ? 'Nothing here matches.' : 'Put videos and links together to play them one after another.'}</Text>}
+      </ScrollView>
+      {ask === 'new' && <Sheet title="New playlist" onClose={close}><Ask label="Name" button="Create" onSubmit={(name) => { setAt(lists.create(name)); close(); }} /></Sheet>}
+    </>
+  );
+}
+const shuffle = <T,>(list: T[]) => {
+  const mixed = [...list];
+  for (let i = mixed.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [mixed[i], mixed[j]] = [mixed[j], mixed[i]]; }
+  return mixed;
+};
+
+/** Choosing several videos at once. */
+function Picker({ phone, have, seen, onAdd, onClose }: { phone: Phone; have: Entry[]; seen: Seen; onAdd: (list: Entry[]) => void; onClose: () => void }) {
+  const [picked, setPicked] = useState<Entry[]>([]), tools = useTools();
+  const shown = useShown(phone.videos, tools, seen);
+  if (phone.access !== 'granted') return <><Bar title="Add videos" onBack={onClose} /><Allow phone={phone} /></>;
+  return (
+    <>
+      <Bar title="Add videos" onBack={onClose} search={tools.search} filter={{ on: tools.filtered, open: tools.open }} />
+      <FlatList data={shown} keyExtractor={(e) => e.id} contentContainerStyle={ui.list} keyboardShouldPersistTaps="handled" initialNumToRender={10} windowSize={7} ListEmptyComponent={<Text style={ui.text}>Nothing here matches.</Text>}
+        renderItem={({ item }) => {
+          const there = have.some((e) => e.id === item.id), on = picked.includes(item);
+          return <VideoRow entry={item} checked={there || on} onPress={() => { if (!there) setPicked(on ? picked.filter((e) => e !== item) : [...picked, item]); }} />;
+        }} />
+      <View style={{ padding: 14 }}><Primary label={picked.length ? `Add ${picked.length} video${picked.length === 1 ? '' : 's'}` : 'Choose videos to add'} onPress={() => { if (picked.length) onAdd(picked); }} /></View>
+      {tools.sheet}
+    </>
+  );
+}
+
+/** Asks which playlist a video should go to. */
+export function AddTo({ entry, lists, onClose }: { entry: Entry; lists: Playlists; onClose: () => void }) {
+  const [naming, setNaming] = useState(!lists.all.length);
+  return (
+    <Sheet title={`Add “${entry.name}” to`} onClose={onClose}>
+      {naming ? <Ask label="Name of the new playlist" button="Create" onSubmit={(name) => { lists.create(name, [entry]); onClose(); }} /> : <Option icon="plus" label="New playlist" onPress={() => setNaming(true)} />}
+      {lists.all.map((p) => <Option key={p.id} icon="list" label={p.name} selected={p.entries.some((e) => e.id === entry.id)} onPress={() => { lists.add(p.id, [entry]); onClose(); }} />)}
+    </Sheet>
+  );
+}
+
+export function Network({ history, again, forget, onLink, onSample, problem, addTo }: {
+  history: HistoryEntry[]; again: (e: HistoryEntry) => void; forget: (key: string) => void; onLink: (link: string) => void; onSample: (item: MediaItem) => void; problem: string; addTo: (entry: Entry) => void;
 }) {
-  const [link, setLink] = useState('');
+  const [link, setLink] = useState(''), [about, setAbout] = useState<HistoryEntry | null>(null);
   const go = () => { if (link.trim()) onLink(link.trim()); };
   const links = history.filter((e) => /^https?:/.test(e.ref ?? '')).slice(0, 10);
   return (
@@ -146,31 +245,39 @@ export function Network({ history, again, forget, onLink, onSample, problem }: {
         {!!problem && <Text style={[ui.problem, { paddingHorizontal: 0 }]} accessibilityRole="alert">{problem}</Text>}
         <Text style={[ui.text, { paddingTop: 10 }]}>Direct links to video files (.mp4, .mkv) and streams (.m3u8, .mpd).</Text>
         {links.length > 0 && <Heading title="Recent links" />}
-        {links.map((e) => <Row key={e.key} icon="globe" title={e.title ?? e.ref!} detail={historyLabel(e)} entry={e} onPress={() => again(e)} action={{ icon: 'close', label: `Forget ${e.title ?? 'this link'}`, run: () => forget(e.key) }} />)}
+        {links.map((e) => <Row key={e.key} icon="globe" title={e.title ?? e.ref!} detail={historyLabel(e)} entry={e} onPress={() => again(e)} action={{ icon: 'more', label: `Options for ${e.title ?? 'this link'}`, run: () => setAbout(e) }} />)}
         <Heading title="Try a sample" />
-        {samples.filter(({ item }) => Platform.OS !== 'ios' || !item.src.endsWith('.mpd')).map(({ note, item }) => <Row key={item.src} icon="play" title={item.title!} detail={note} onPress={() => onSample(item)} />)}
+        {samples.filter(({ item }) => Platform.OS !== 'ios' || !item.src.endsWith('.mpd')).map(({ note, item }) => <Row key={item.src} icon="play" title={item.title!} detail={note} onPress={() => onSample(item)} action={{ icon: 'list', label: `Add ${item.title} to a playlist`, run: () => addTo(fromLink(item.src, item.title!)) }} />)}
       </ScrollView>
+      {about && <Past entry={about} {...{ again, forget, addTo }} onClose={() => setAbout(null)} />}
     </>
   );
 }
 
-export function History({ history, again, forget }: { history: HistoryEntry[]; again: (e: HistoryEntry) => void; forget: (key?: string) => void }) {
-  const [about, setAbout] = useState<HistoryEntry | null>(null);
+/** What can be done with something watched earlier. */
+function Past({ entry, again, forget, addTo, onClose }: { entry: HistoryEntry; again: (e: HistoryEntry) => void; forget: (key: string) => void; addTo: (entry: Entry) => void; onClose: () => void }) {
+  const item = fromHistory(entry);
+  return (
+    <Sheet title={entry.title ?? 'Video'} onClose={onClose}>
+      {/^https?:/.test(entry.ref ?? '') && <Text selectable style={[ui.text, { paddingHorizontal: 14, paddingBottom: 8 }]}>{entry.ref}</Text>}
+      <Option icon="play" label={entry.finished ? 'Play again' : 'Continue'} onPress={() => { onClose(); again(entry); }} />
+      {item && <Option icon="list" label="Add to playlist" onPress={() => { onClose(); addTo(item); }} />}
+      <Option icon="close" label="Forget this video" onPress={() => { onClose(); forget(entry.key); }} />
+    </Sheet>
+  );
+}
+
+export function History({ history, again, forget, addTo }: { history: HistoryEntry[]; again: (e: HistoryEntry) => void; forget: (key?: string) => void; addTo: (entry: Entry) => void }) {
+  const [about, setAbout] = useState<HistoryEntry | null>(null), tools = useTools();
   return (
     <>
-      <Bar title="History">{history.length > 0 && <TextButton label="Clear" onPress={() => confirm('Clear watch history?', 'This also forgets where every video stopped.', 'Clear', () => forget())} />}</Bar>
-      <FlatList data={history} keyExtractor={(e) => e.key} contentContainerStyle={ui.list}
-        ListEmptyComponent={<Text style={ui.text}>Videos you watch show up here, with the place where you stopped.</Text>}
+      <Bar title="History" search={history.length ? tools.search : undefined}>{history.length > 0 && <TextButton label="Clear" onPress={() => confirm('Clear watch history?', 'This also forgets where every video stopped.', 'Clear', () => forget())} />}</Bar>
+      <FlatList data={history.filter((e) => tools.match(e.title ?? ''))} keyExtractor={(e) => e.key} contentContainerStyle={ui.list} keyboardShouldPersistTaps="handled"
+        ListEmptyComponent={<Text style={ui.text}>{history.length ? 'Nothing here matches.' : 'Videos you watch show up here, with the place where you stopped.'}</Text>}
         renderItem={({ item: e }) => (
-          <Row icon={/^https?:/.test(e.ref ?? '') ? 'globe' : 'file'} title={e.title ?? 'Video'} detail={historyLabel(e)} entry={e} onPress={() => again(e)} action={{ icon: 'more', label: `Options for ${e.title ?? 'this video'}`, run: () => setAbout(e) }} />
+          <Row icon={/^https?:/.test(e.ref ?? '') ? 'globe' : 'file'} thumb={fromHistory(e)?.thumb ?? ''} title={e.title ?? 'Video'} detail={historyLabel(e)} entry={e} onPress={() => again(e)} action={{ icon: 'more', label: `Options for ${e.title ?? 'this video'}`, run: () => setAbout(e) }} />
         )} />
-      {about && (
-        <Sheet title={about.title ?? 'Video'} onClose={() => setAbout(null)}>
-          {/^https?:/.test(about.ref ?? '') && <Text selectable style={[ui.text, { paddingHorizontal: 14, paddingBottom: 8 }]}>{about.ref}</Text>}
-          <Option icon="play" label={about.finished ? 'Play again' : 'Continue'} onPress={() => { setAbout(null); again(about); }} />
-          <Option icon="close" label="Forget this video" onPress={() => { setAbout(null); forget(about.key); }} />
-        </Sheet>
-      )}
+      {about && <Past entry={about} {...{ again, forget, addTo }} onClose={() => setAbout(null)} />}
     </>
   );
 }

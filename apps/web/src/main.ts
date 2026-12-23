@@ -127,7 +127,7 @@ function change(path: string, value: unknown) {
 }
 
 function drawSettings() {
-  $('custom').replaceChildren(...settingGroups.map(({ title, fields }) => el('fieldset', {}, el('legend', {}, title), ...fields.map((f) => {
+  $('custom').replaceChildren(...settingGroups.map(({ title, about, icon, fields }) => el('details', { name: 'settings' }, el('summary', {}, glyph(icon), el('span', {}, el('b', {}, title), el('small', {}, about))), ...fields.map((f) => {
     const now = getSetting(player.config, f.path);
     let input: HTMLElement;
     if (f.type === 'select') {

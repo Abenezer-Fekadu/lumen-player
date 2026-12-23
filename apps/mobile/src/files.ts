@@ -1,4 +1,5 @@
 import type { ExternalAudioTrack, ExternalTextTrack, FileAdapter, MediaItem, PlayerPlugin } from '@lumen-player/react-native';
+import { historyKey } from '@lumen-player/react-native';
 import { addressOf, nameOf, open, pickFiles, readText, saveText } from './device';
 import { base, byName, isAudio, isSubtitle, type Entry, type Near, type Place } from './model';
 
@@ -34,22 +35,33 @@ export async function pickVideos(): Promise<MediaItem[] | null> {
 }
 
 // Real addresses are looked up when a video plays, so a list of hundreds opens quickly.
-const waiting = new Map<string, { entry: Entry; near: Near[]; only: boolean }>();
-export function toItems(entries: Entry[], near: Near[] = [], place?: Place): MediaItem[] {
+const waiting = new Map<string, { entry: Entry; near?: Near[]; only: boolean }>();
+const folderOf = (ref: string) => (ref.startsWith('folder:') ? (JSON.parse(ref.slice(7)) as [Place, string])[0] : undefined);
+export function toItems(entries: Entry[], near?: Near[], place?: Place): MediaItem[] {
   waiting.clear();
   return entries.map((entry) => {
-    const src = `lumen-file:${entry.id}`;
-    waiting.set(src, { entry, near, only: entries.length === 1 });
-    return { src, id: entry.id, ref: entry.ref, title: base(entry.name), series: place && `${place.kind}:${place.id}` };
+    if (/^https?:/.test(entry.ref)) return { src: entry.ref, ref: entry.ref, title: entry.name };
+    const src = `lumen-file:${entry.id}`, from = place ?? folderOf(entry.ref);
+    waiting.set(src, { entry, near, only: entries.length === 1 && !!near });
+    return { src, id: entry.id, ref: entry.ref, title: base(entry.name), series: from && `${from.kind}:${from.id}` };
   });
 }
 export const libraryPlugin: PlayerPlugin = {
   name: 'library-files',
   setup: ({ transformItem }) => transformItem(async (item) => {
     const found = waiting.get(item.src);
-    return found ? { ...item, src: await addressOf(found.entry), type: 'file', ...(await sidecars(found.entry.name, found.near, found.only)) } : item;
+    if (!found) return item;
+    // From a playlist: look in the file's own folder for what belongs to it.
+    const folder = found.near ? undefined : folderOf(found.entry.ref);
+    const near = found.near ?? (folder ? await open(folder).then((l) => l.near, () => []) : []);
+    return { ...item, src: await addressOf(found.entry), type: 'file', ...(await sidecars(found.entry.name, near, found.only)) };
   }),
 };
+
+/** A history entry as something a playlist can hold. Null for files that cannot be found again. */
+export const fromHistory = (e: { key: string; ref?: string; title?: string; duration: number }): Entry | null =>
+  (e.ref ? { id: e.key, ref: e.ref, name: e.title ?? 'Video', duration: e.duration, thumb: e.ref.startsWith('media:') ? e.ref.slice(6) : e.ref.startsWith('folder:') ? e.key.slice(5) : '', ...(e.ref.startsWith('folder:') && { uri: e.key.slice(5) }) } : null);
+export const fromLink = (src: string, name: string): Entry => ({ id: historyKey({ src }), ref: src, name, thumb: '' });
 
 /** The videos to continue with from a history entry, or null when they are gone or no longer allowed. */
 export async function reopen(ref: string): Promise<{ items: MediaItem[]; index: number } | null> {

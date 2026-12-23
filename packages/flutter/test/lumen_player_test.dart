@@ -187,7 +187,7 @@ void main() {
       ],
     });
     expect(
-      [m.resolvedType, m.markers.single.start, m.textTracks.single.isDefault],
+      [m.resolvedType, m.markers!.single.start, m.textTracks.single.isDefault],
       [SourceType.dash, const Duration(milliseconds: 1500), true],
     );
   });

@@ -1,15 +1,18 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:battery_plus/battery_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
+import 'package:screen_brightness/screen_brightness.dart';
 import 'package:video_player/video_player.dart';
 
 import 'config.dart';
 import 'media.dart';
 import 'open.dart' if (dart.library.io) 'open_io.dart';
+import 'subtitle_search.dart';
 import 'subtitles.dart';
 
 enum LumenStatus { idle, loading, ready, error }
@@ -33,6 +36,10 @@ class LumenController extends ChangeNotifier {
     this.transformItem,
     this.onProgress,
     this.onEnded,
+    this.subtitleProvider,
+    this.pickSubtitles,
+    this.pickAudio,
+    this.saveSubtitles,
   }) : _config = config,
        _fit = config.fit,
        _muted = config.muted {
@@ -51,11 +58,29 @@ class LumenController extends ChangeNotifier {
   final void Function(MediaItem item, Duration position, Duration duration)? onProgress;
   final void Function(MediaItem item)? onEnded;
 
+  /// Turns on searching for subtitles in the menu, for example [OpenSubtitles].
+  final SubtitleProvider? subtitleProvider;
+
+  /// These add menu entries for the viewer's own files. The player has no file picker of its own.
+  final Future<List<TextTrack>> Function()? pickSubtitles;
+  final Future<List<AudioFile>> Function()? pickAudio;
+  final Future<void> Function(String name, String text)? saveSubtitles;
+
   /// Moves only while the controls are visible.
   final ValueNotifier<Duration> position = ValueNotifier(Duration.zero);
   final ValueNotifier<List<String>> cues = ValueNotifier(const []);
   final ValueNotifier<bool> controlsVisible = ValueNotifier(true);
   final ValueNotifier<SkipMarker?> marker = ValueNotifier(null);
+
+  /// 0 to 1. These are the player's own volume, up to the level of the device, and the screen while the player is open.
+  final ValueNotifier<double> volume = ValueNotifier(1);
+  final ValueNotifier<double> brightness = ValueNotifier(1);
+
+  /// A short message to show, such as "Paused by the sleep timer".
+  final ValueNotifier<String?> notice = ValueNotifier(null);
+
+  /// Changes whenever [history] does.
+  final ValueNotifier<int> historyChanged = ValueNotifier(0);
 
   LumenConfig _config;
   LumenConfig get config => _config;
@@ -122,6 +147,40 @@ class LumenController extends ChangeNotifier {
   List<TextTrack> get textTracks => _textTracks;
   TextTrack? _textTrack;
   TextTrack? get textTrack => _textTrack;
+  List<AudioFile> _audioFiles = const [];
+
+  /// Separate audio files that can be played instead of the video's own sound.
+  List<AudioFile> get audioFiles => _audioFiles;
+  AudioFile? _audioFile;
+  AudioFile? get audioFile => _audioFile;
+  Duration _audioOffset = Duration.zero;
+  Duration get audioOffset => _audioOffset;
+  VideoPlayerController? _sound;
+  bool _soundReady = false, _soundBusy = false;
+
+  Marks _marks = const Marks();
+  Marks get marks => _marks;
+  List<SkipMarker> _markers = const [];
+  List<SkipMarker> get markers => _markers;
+  SkipMarker? _skipped;
+
+  /// How long until playback pauses; [sleepAtEnd] waits for the end of the video.
+  Duration? _sleep;
+  Duration? get sleep => _sleep;
+  bool _sleepAtEnd = false;
+  bool get sleepAtEnd => _sleepAtEnd;
+  bool _reconnecting = false;
+  bool get reconnecting => _reconnecting;
+  int _reconnects = 0;
+  Duration _resumeAt = Duration.zero;
+
+  /// False until the device has said how bright it is; some platforms never do.
+  bool _canDim = false, _dimmed = false;
+  bool get canDim => _canDim;
+
+  SubtitleSearch _search = const SubtitleSearch();
+  SubtitleSearch get subtitleSearch => _search;
+
   Duration _textOffset = Duration.zero;
   Duration get textOffset => _textOffset;
   double _textScale = 1;
@@ -139,7 +198,7 @@ class LumenController extends ChangeNotifier {
   bool _disposed = false, _endHandled = false;
   List<Cue> _cueList = const [];
   Duration _lastSaved = Duration.zero;
-  Timer? _hideTimer, _batteryTimer;
+  Timer? _hideTimer, _batteryTimer, _sleepTimer, _retryTimer;
   final Set<String> _holds = {};
   StreamSubscription<BatteryState>? _batterySub;
 
@@ -147,7 +206,34 @@ class LumenController extends ChangeNotifier {
 
   Future<void> open(MediaItem item, {bool? autoplay}) => openAll([item], autoplay: autoplay);
 
-  Future<void> openAll(List<MediaItem> items, {int index = 0, bool? autoplay, Duration? startTime}) async {
+  Future<void> openAll(List<MediaItem> items, {int index = 0, bool? autoplay, Duration? startTime}) {
+    _reconnects = 0;
+    return _openAll(items, index: index, autoplay: autoplay, startTime: startTime);
+  }
+
+  /// Opens the same item again, with the tracks the viewer added and chose.
+  Future<void> _reopen() async {
+    final texts = _textTracks, text = _textTrack, textOffset = _textOffset, files = _audioFiles, file = _audioFile, offset = _audioOffset;
+    final at = _resumeAt;
+    final open = _openAll(_playlist, index: _index, autoplay: true, startTime: at);
+    final token = _token;
+    await open;
+    if (token != _token) return;
+    _textTracks = texts;
+    _textOffset = textOffset;
+    _audioFiles = files;
+    _audioOffset = offset;
+    // Still not reachable: keep the choices for the next try.
+    if (_status != LumenStatus.ready) {
+      _textTrack = text;
+      _audioFile = file;
+      return;
+    }
+    unawaited(setTextTrack(text));
+    if (file != null) unawaited(setAudioFile(file, offset: offset));
+  }
+
+  Future<void> _openAll(List<MediaItem> items, {required int index, bool? autoplay, Duration? startTime}) async {
     if (items.isEmpty) return close();
     _save();
     final token = ++_token;
@@ -158,6 +244,8 @@ class LumenController extends ChangeNotifier {
     _item = _playlist[_index];
     _status = LumenStatus.loading;
     _wantsPlay = autoplay ?? _config.autoplay;
+    _reconnecting = _reconnects > 0;
+    unawaited(_readBrightness());
     poke();
     notifyListeners();
     unawaited(_release(previous));
@@ -166,19 +254,26 @@ class LumenController extends ChangeNotifier {
       var item = _item!;
       if (transformItem != null) item = await transformItem!(item);
       final start = startTime ?? item.startTime ?? await _recall(item);
+      final marks = await _readMarks(item), found = await _recallSubtitles(item);
       if (token != _token) return;
       _item = item;
-      _textTracks = item.textTracks;
+      _marks = marks;
+      _resumeAt = start;
+      _textTracks = [...item.textTracks, ...found];
+      _audioFiles = item.audioTracks;
       _pickText();
       video = _open(item);
       _video = video;
       await video.initialize();
       if (token != _token) return;
-      await video.setVolume(_muted ? 0 : 1);
+      _video = video;
+      await _applyVolume();
       if (start > Duration.zero) await video.seekTo(start);
       if (token != _token) return;
       video.addListener(_onVideo);
       _status = LumenStatus.ready;
+      _reconnecting = false;
+      _markers = findMarkers(item, video.value.duration, _marks);
       position.value = start;
       notifyListeners();
       poke();
@@ -189,8 +284,8 @@ class LumenController extends ChangeNotifier {
     }
   }
 
-  VideoPlayerController _open(MediaItem item) {
-    final options = VideoPlayerOptions(allowBackgroundPlayback: _config.background);
+  VideoPlayerController _open(MediaItem item, {bool mix = false}) {
+    final options = VideoPlayerOptions(allowBackgroundPlayback: _config.background, mixWithOthers: mix);
     final src = item.src, uri = Uri.tryParse(item.src);
     if (src.startsWith('asset:')) {
       return VideoPlayerController.asset(src.substring(6), videoPlayerOptions: options, viewType: viewType);
@@ -226,13 +321,16 @@ class LumenController extends ChangeNotifier {
     _index = -1;
     _item = null;
     _status = LumenStatus.idle;
+    _reconnects = 0;
+    setSleep(null);
+    _restoreBrightness();
     controlsVisible.value = true;
     notifyListeners();
     unawaited(_release(previous));
   }
 
   void retry() {
-    if (_index >= 0) unawaited(openAll(_playlist, index: _index, autoplay: true, startTime: _lastSaved));
+    if (_index >= 0) unawaited(_reopen());
   }
 
   void next() {
@@ -246,6 +344,15 @@ class LumenController extends ChangeNotifier {
   void _reset() {
     _video?.removeListener(_onVideo);
     _video = null;
+    _retryTimer?.cancel();
+    _dropSound();
+    _audioFiles = const [];
+    _audioOffset = Duration.zero;
+    _marks = const Marks();
+    _markers = const [];
+    _skipped = null;
+    _reconnecting = false;
+    _search = const SubtitleSearch();
     _error = null;
     _errorDetail = null;
     _wantsPlay = _started = _ended = _buffering = _endHandled = false;
@@ -288,6 +395,7 @@ class LumenController extends ChangeNotifier {
     _wantsPlay = false;
     notifyListeners();
     poke();
+    _syncSound();
     await _video?.pause();
     _save();
   }
@@ -304,6 +412,7 @@ class LumenController extends ChangeNotifier {
     notifyListeners();
     _seekingTo = to;
     try {
+      if (_soundReady) unawaited(_sound!.seekTo(_soundTime(to)));
       await _video?.seekTo(to);
     } finally {
       if (_seekingTo == to) _seekingTo = null;
@@ -319,15 +428,337 @@ class LumenController extends ChangeNotifier {
     _rate = rate;
     notifyListeners();
     await _video?.setPlaybackSpeed(rate);
+    if (_soundReady) await _sound!.setPlaybackSpeed(rate);
   }
 
   /// Temporary speed for press-and-hold; null returns to the chosen speed.
-  void boost(double? rate) => unawaited(_video?.setPlaybackSpeed(rate ?? _rate) ?? Future<void>.value());
+  void boost(double? rate) {
+    unawaited(_video?.setPlaybackSpeed(rate ?? _rate));
+    if (_soundReady) unawaited(_sound!.setPlaybackSpeed(rate ?? _rate));
+  }
 
   Future<void> setMuted(bool muted) async {
     _muted = muted;
     notifyListeners();
-    await _video?.setVolume(muted ? 0 : 1);
+    await _applyVolume();
+  }
+
+  void setVolume(double value) {
+    volume.value = value.clamp(0, 1);
+    if (_muted) {
+      _muted = false;
+      notifyListeners();
+    }
+    unawaited(_applyVolume());
+  }
+
+  Future<void> _applyVolume() async {
+    final level = _muted ? 0.0 : volume.value;
+    await _video?.setVolume(_soundReady ? 0 : level);
+    if (_soundReady) await _sound!.setVolume(level);
+  }
+
+  // ---- brightness ----
+
+  Future<void> _readBrightness() async {
+    if (_canDim) return;
+    try {
+      final now = await ScreenBrightness.instance.application;
+      if (_disposed) return;
+      brightness.value = now.clamp(0, 1);
+      _canDim = true;
+      notifyListeners();
+    } catch (_) {
+      // Not offered here, so the slider stays away.
+    }
+  }
+
+  void setBrightness(double value) {
+    if (!_canDim) return;
+    _dimmed = true;
+    brightness.value = value.clamp(0, 1);
+    unawaited(ScreenBrightness.instance.setApplicationScreenBrightness(brightness.value).catchError((_) {}));
+  }
+
+  void _restoreBrightness() {
+    if (!_dimmed) return;
+    _dimmed = _canDim = false;
+    unawaited(ScreenBrightness.instance.resetApplicationScreenBrightness().catchError((_) {}));
+  }
+
+  // ---- separate audio files ----
+
+  void addAudioFile(AudioFile file, {bool select = true}) {
+    _audioFiles = [..._audioFiles, file];
+    notifyListeners();
+    if (select) unawaited(setAudioFile(file));
+  }
+
+  /// Null returns to the video's own sound.
+  Future<void> setAudioFile(AudioFile? file, {Duration? offset}) async {
+    _dropSound();
+    _audioFile = file;
+    _audioOffset = offset ?? file?.offset ?? Duration.zero;
+    notifyListeners();
+    await _applyVolume();
+    if (file == null) return;
+    // Mixed, so that the system does not pause the picture when the sound starts.
+    final sound = _open(MediaItem(file.src, headers: file.headers, type: SourceType.file), mix: true);
+    _sound = sound;
+    try {
+      await sound.initialize();
+      if (_sound != sound) return;
+      _soundReady = true;
+      await sound.setPlaybackSpeed(_rate);
+      await sound.seekTo(_soundTime(_video?.value.position ?? Duration.zero));
+      await _applyVolume();
+      _syncSound();
+    } catch (_) {
+      if (_sound != sound) return;
+      _dropSound();
+      notice.value = _config.label('audioFailed');
+      notifyListeners();
+      await _applyVolume();
+    }
+  }
+
+  void setAudioOffset(Duration offset) {
+    _audioOffset = offset;
+    notifyListeners();
+    if (_soundReady) unawaited(_sound!.seekTo(_soundTime(_video?.value.position ?? Duration.zero)));
+  }
+
+  Duration _soundTime(Duration at) => at - _audioOffset < Duration.zero ? Duration.zero : at - _audioOffset;
+
+  void _dropSound() {
+    final old = _sound;
+    _sound = null;
+    _audioFile = null;
+    _soundReady = _soundBusy = false;
+    if (old != null) unawaited(_release(old));
+  }
+
+  /// Follows the picture: runs only while it does, and jumps when the two are audibly apart.
+  void _syncSound() {
+    final sound = _sound, v = _video?.value;
+    if (sound == null || v == null || !_soundReady) return;
+    final s = sound.value, at = v.position - _audioOffset;
+    final go = _wantsPlay && v.isPlaying && !v.isBuffering && at >= Duration.zero && (s.duration <= Duration.zero || at < s.duration);
+    if (go != s.isPlaying) unawaited(go ? sound.play() : sound.pause());
+    if (!go || _soundBusy || _seekingTo != null || (s.position - at).abs() < const Duration(milliseconds: 250)) return;
+    _soundBusy = true;
+    unawaited(
+      sound.seekTo(at).whenComplete(() async {
+        // The reported time needs a moment to follow.
+        await Future<void>.delayed(const Duration(seconds: 1));
+        if (_sound == sound) _soundBusy = false;
+      }),
+    );
+  }
+
+  // ---- intro and outro ----
+
+  String _marksKey(MediaItem item) => 'lumen:marks:${_hash(item.series ?? item.id ?? item.src)}';
+
+  Future<Marks> _readMarks(MediaItem item) async {
+    final j = await _json(_marksKey(item));
+    if (j is! Map) return const Marks();
+    Duration? read(String k) => j[k] is num ? seconds(j[k] as num) : null;
+    return Marks(introStart: read('introStart'), introEnd: read('introEnd'), outro: read('outro'));
+  }
+
+  Duration get _now => _seekingTo ?? _video?.value.position ?? position.value;
+  void markIntroStart() =>
+      _mark(Marks(introStart: _now, introEnd: (_marks.introEnd ?? Duration.zero) > _now ? _marks.introEnd : null, outro: _marks.outro));
+  void markIntroEnd() =>
+      _mark(Marks(introStart: (_marks.introStart ?? _now) < _now ? _marks.introStart : null, introEnd: _now, outro: _marks.outro));
+  void markOutro() => _mark(Marks(introStart: _marks.introStart, introEnd: _marks.introEnd, outro: duration - _now));
+  void clearMarks() => _mark(const Marks());
+
+  void _mark(Marks marks) {
+    final item = _item;
+    if (item == null || duration <= Duration.zero) return;
+    _marks = marks;
+    _markers = findMarkers(item, duration, marks);
+    double? s(Duration? d) => d == null ? null : d.inMilliseconds / 1000;
+    final json = jsonEncode({'introStart': ?s(marks.introStart), 'introEnd': ?s(marks.introEnd), 'outro': ?s(marks.outro)});
+    unawaited(_store((x) => marks.isEmpty ? x.remove(_marksKey(item)) : x.set(_marksKey(item), json)));
+    // Do not jump away from the moment that was just marked.
+    _skipped = _markers.where((m) => _now >= m.start && _now <= m.end).firstOrNull;
+    _refresh(_now);
+    notifyListeners();
+  }
+
+  /// Jumps past the current intro or outro.
+  void skipMarker() {
+    final m = marker.value;
+    if (m == null) return;
+    if (m.kind == MarkerKind.credits && hasNext) return next();
+    unawaited(seek(m.end));
+  }
+
+  bool? _autoSkipChoice;
+  bool get autoSkip => _autoSkipChoice ?? _config.autoSkip;
+
+  /// The viewer's own choice; it wins over [LumenConfig.autoSkip].
+  void setAutoSkip(bool on) {
+    _autoSkipChoice = on;
+    _skipped = marker.value;
+    notifyListeners();
+  }
+
+  // ---- sleep timer ----
+
+  /// Pauses after a while, or at the end of the video. Null and false turn it off.
+  void setSleep(Duration? after, {bool atEnd = false}) {
+    _sleepTimer?.cancel();
+    _sleep = after;
+    _sleepAtEnd = atEnd;
+    if (after != null) {
+      _sleepTimer = Timer(after, () {
+        _sleep = null;
+        notice.value = _config.label('slept');
+        unawaited(pause());
+      });
+    }
+    notifyListeners();
+  }
+
+  // ---- finding subtitles ----
+
+  /// Without a title, searches for the item that is playing.
+  Future<void> searchSubtitles({String? title, String? language}) async {
+    final provider = subtitleProvider, token = _token;
+    if (provider == null) return;
+    final lang = language ?? _search.language ?? _config.preferredTextLanguage ?? 'en';
+    final text = title ?? _search.title ?? [_item?.title, if (_item?.subtitle != null) _item!.subtitle].nonNulls.join(' ');
+    void show(SubtitleSearch s) {
+      if (token != _token || _disposed) return;
+      _search = s;
+      notifyListeners();
+    }
+
+    if (provider.needsKey && !await provider.hasKey()) {
+      return show(SubtitleSearch(status: SearchStatus.needsKey, title: text, language: lang));
+    }
+    if (text.trim().isEmpty) return show(SubtitleSearch(language: lang));
+    final busy = SubtitleSearch(status: SearchStatus.searching, title: text, language: lang);
+    show(busy);
+    var next = busy;
+    try {
+      next = SubtitleSearch(status: SearchStatus.done, title: text, language: lang, results: await provider.search(parseTitle(text, lang)));
+    } catch (e) {
+      final problem = e is SubtitleException ? e.problem : SubtitleProblem.network;
+      next = SubtitleSearch(
+        status: provider.needsKey && problem == SubtitleProblem.key ? SearchStatus.needsKey : SearchStatus.failed,
+        title: text,
+        language: lang,
+        problem: problem,
+      );
+    }
+    if (identical(_search, busy)) show(next);
+  }
+
+  Future<void> saveSubtitleKey(String key) async {
+    await subtitleProvider?.saveKey(key);
+    await searchSubtitles();
+  }
+
+  /// Downloads a result, shows it, and keeps it for the next time this video plays.
+  Future<void> downloadSubtitle(SubtitleResult result) async {
+    final provider = subtitleProvider, token = _token, item = _item;
+    if (provider == null || item == null || _search.busy != null) return;
+    _search = _search.copy(busy: result.id);
+    notifyListeners();
+    SubtitleProblem? problem;
+    try {
+      final track = TextTrack(label: result.label, language: result.language ?? _search.language, content: await provider.download(result));
+      if (token != _token || _disposed) return;
+      addTextTrack(track);
+      final all = [
+        for (final e in await _savedSubtitles())
+          if (e['item'] != _id(item) || e['label'] != track.label) e,
+      ];
+      all.insert(0, {'item': _id(item), 'label': track.label, 'language': track.language, 'content': track.content});
+      await _store((s) => s.set('lumen:subs', jsonEncode(all.take(20).toList())));
+    } catch (e) {
+      problem = e is SubtitleException ? e.problem : SubtitleProblem.network;
+    }
+    if (token != _token || _disposed) return;
+    _search = _search.copy(problem: problem);
+    notifyListeners();
+  }
+
+  Future<List<Map<String, dynamic>>> _savedSubtitles() async {
+    final list = await _json('lumen:subs');
+    return [
+      for (final e in list is List ? list : const <Object?>[])
+        if (e is Map) e.cast<String, dynamic>(),
+    ];
+  }
+
+  Future<List<TextTrack>> _recallSubtitles(MediaItem item) async => [
+    for (final e in await _savedSubtitles())
+      if (e['item'] == _id(item))
+        TextTrack(label: '${e['label']}', language: e['language'] as String?, content: '${e['content']}', isDefault: true),
+  ];
+
+  /// Hands the shown subtitles to [saveSubtitles].
+  Future<void> exportSubtitle() async {
+    final track = _textTrack;
+    if (track == null || saveSubtitles == null) return;
+    try {
+      final text = track.content ?? await _fetch(track.src!);
+      final name = [_item?.title ?? track.label, ?track.language].join('.');
+      await saveSubtitles!('$name.${text.trimLeft().startsWith('WEBVTT') ? 'vtt' : 'srt'}', text);
+    } catch (_) {
+      notice.value = _config.label('subtitleError.network');
+    }
+  }
+
+  // ---- history ----
+
+  /// What was watched, latest first. Use [readHistory] when there is no player yet.
+  Future<List<HistoryEntry>> history() => readHistory(storage);
+
+  static Future<List<HistoryEntry>> readHistory(LumenStorage? storage) async {
+    try {
+      final list = jsonDecode(await storage?.get('lumen:history') ?? '[]') as List;
+      return [for (final e in list) HistoryEntry.fromJson((e as Map).cast<String, dynamic>())];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Forgets one video, or all of them, and where they stopped.
+  Future<void> clearHistory([String? key]) => _change((list) async {
+    for (final e in list.where((e) => key == null || e.key == key)) {
+      await storage!.remove('lumen:pos:${e.key}');
+    }
+    return [...list.where((e) => key != null && e.key != key)];
+  });
+
+  // One change at a time: each one reads the list, then writes it.
+  Future<void> _writing = Future.value();
+  Future<void> _change(FutureOr<List<HistoryEntry>> Function(List<HistoryEntry>) change) => _writing = _writing.then((_) async {
+    await _store((s) async => s.set('lumen:history', jsonEncode((await change(await history())).take(100).toList())));
+    if (!_disposed) historyChanged.value++;
+  });
+
+  void _note(MediaItem item, Duration at, Duration total, {bool finished = false}) {
+    if (!_config.rememberHistory || storage == null) return;
+    final e = HistoryEntry(
+      key: _id(item),
+      time: at,
+      duration: total,
+      at: DateTime.now(),
+      title: item.title,
+      subtitle: item.subtitle,
+      poster: item.poster,
+      ref: item.ref,
+      finished: finished,
+    );
+    unawaited(_change((list) => [e, ...list.where((x) => x.key != e.key)]));
   }
 
   void setFit(BoxFit fit) {
@@ -488,10 +919,15 @@ class LumenController extends ChangeNotifier {
     _lastPlaying = v.isPlaying;
     if (v.isCompleted && !_endHandled) return _onEnded();
     if (_seekingTo == null) {
+      _resumeAt = v.position;
       if (controlsVisible.value) position.value = v.position;
       _refresh(v.position);
     }
-    if (v.isPlaying && (v.position - _lastSaved).abs() >= const Duration(seconds: 5)) _save();
+    _syncSound();
+    if (v.isPlaying && (v.position - _lastSaved).abs() >= const Duration(seconds: 5)) {
+      _reconnects = 0; // it works again
+      _save();
+    }
     if (changed) notifyListeners();
   }
 
@@ -501,9 +937,18 @@ class LumenController extends ChangeNotifier {
     final item = _item!;
     _endHandled = true;
     unawaited(_store((s) => s.remove(_key(item))));
+    _note(item, duration, duration, finished: true);
+    _syncSound();
     onEnded?.call(item);
     if (!identical(item, _item)) return;
-    if (_config.loop) {
+    if (_sleepAtEnd) {
+      setSleep(null);
+      notice.value = _config.label('slept');
+      _ended = true;
+      _wantsPlay = false;
+      notifyListeners();
+      poke();
+    } else if (_config.loop) {
       unawaited(seek(Duration.zero).then((_) => play()));
     } else if (_config.autoNext && hasNext) {
       next();
@@ -524,6 +969,20 @@ class LumenController extends ChangeNotifier {
         ? LumenError.unsupported
         : LumenError.unknown;
     _errorDetail = text;
+    // A link that never worked is an error; one that did is worth another try.
+    if (_error == LumenError.network && (_status == LumenStatus.ready || _reconnects > 0) && _reconnects < _config.reconnect) {
+      final wait = const [1, 3, 8, 15][_reconnects.clamp(0, 3)];
+      _reconnects++;
+      _reconnecting = true;
+      _error = null;
+      _status = LumenStatus.loading;
+      _retryTimer?.cancel();
+      _retryTimer = Timer(Duration(seconds: wait), () => unawaited(_reopen()));
+      _syncSound();
+      notifyListeners();
+      return;
+    }
+    _reconnecting = false;
     _status = LumenStatus.error;
     _wantsPlay = _buffering = false;
     cues.value = const [];
@@ -532,7 +991,13 @@ class LumenController extends ChangeNotifier {
   }
 
   void _refresh(Duration time) {
-    marker.value = _item?.markers.where((m) => time >= m.start && time < m.end).firstOrNull;
+    final now = _markers.where((m) => time >= m.start && time < m.end).firstOrNull;
+    if (now != marker.value) marker.value = now;
+    // Once for each marker, so going back into an intro on purpose stays possible.
+    if (now != null && autoSkip && _wantsPlay && _started && _seekingTo == null && _skipped != now) {
+      _skipped = now;
+      scheduleMicrotask(skipMarker);
+    }
     if (_cueList.isEmpty) return;
     final at = time - _textOffset;
     final lines = [
@@ -545,12 +1010,25 @@ class LumenController extends ChangeNotifier {
   // ---- memory ----
 
   // Dart's String.hashCode may differ between runs, so use a fixed hash. It also keeps signed URLs out of storage.
-  String _key(MediaItem item) {
+  static String _hash(String text) {
     var h = 0x811c9dc5;
-    for (final c in (item.id ?? item.src).codeUnits) {
+    for (final c in text.codeUnits) {
       h = ((h ^ c) * 0x01000193) & 0xffffffff;
     }
-    return 'lumen:pos:${item.id ?? h.toRadixString(36)}';
+    return h.toRadixString(36);
+  }
+
+  static String _id(MediaItem item) => item.id ?? _hash(item.src);
+  String _key(MediaItem item) => 'lumen:pos:${_id(item)}';
+
+  Future<Object?> _json(String key) async {
+    String? text;
+    await _store((s) async => text = await s.get(key));
+    try {
+      return text == null ? null : jsonDecode(text!);
+    } catch (_) {
+      return null;
+    }
   }
 
   void _save() {
@@ -558,6 +1036,7 @@ class LumenController extends ChangeNotifier {
     if (item == null || v == null || !_started || _ended || v.duration <= Duration.zero) return;
     _lastSaved = v.position;
     onProgress?.call(item, v.position, v.duration);
+    if (v.position.inSeconds >= 5) _note(item, v.position, v.duration, finished: v.position >= v.duration * 0.95);
     if (!_config.rememberPosition) return;
     final worth = v.position.inSeconds >= 10 && v.position < v.duration * 0.95;
     unawaited(_store((s) => worth ? s.set(_key(item), '${v.position.inSeconds}') : s.remove(_key(item))));
@@ -617,12 +1096,16 @@ class LumenController extends ChangeNotifier {
     _token++;
     _hideTimer?.cancel();
     _batteryTimer?.cancel();
+    _sleepTimer?.cancel();
+    _retryTimer?.cancel();
+    _dropSound();
+    _restoreBrightness();
     unawaited(_batterySub?.cancel());
     _video?.removeListener(_onVideo);
     unawaited(_release(_video));
     _video = null;
     _disposed = true;
-    for (final n in [position, cues, controlsVisible, marker]) {
+    for (final n in <ChangeNotifier>[position, cues, controlsVisible, marker, volume, brightness, notice, historyChanged]) {
       n.dispose();
     }
     super.dispose();
@@ -632,6 +1115,21 @@ class LumenController extends ChangeNotifier {
   void notifyListeners() {
     if (!_disposed) super.notifyListeners();
   }
+}
+
+enum SearchStatus { idle, needsKey, searching, done, failed }
+
+class SubtitleSearch {
+  const SubtitleSearch({this.status = SearchStatus.idle, this.title, this.language, this.results = const [], this.problem, this.busy});
+  final SearchStatus status;
+  final String? title, language;
+  final List<SubtitleResult> results;
+  final SubtitleProblem? problem;
+
+  /// The result being downloaded.
+  final String? busy;
+  SubtitleSearch copy({String? busy, SubtitleProblem? problem}) =>
+      SubtitleSearch(status: status, title: title, language: language, results: results, busy: busy, problem: problem);
 }
 
 bool _sameLanguage(String? a, String? b) => a != null && b != null && a.toLowerCase().split('-').first == b.toLowerCase().split('-').first;

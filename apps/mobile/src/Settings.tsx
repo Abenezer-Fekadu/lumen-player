@@ -1,16 +1,17 @@
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { getSetting, settingGroups, type Player, type SettingField, type SubtitleProvider } from '@lumen-player/react-native';
-import { confirm } from './screens';
-import { Bar, c, Glyph, Heading, Option, Sheet, TextButton, ui } from './ui';
+import { confirm, useBack } from './screens';
+import { c, Glyph, Heading, IconButton, Option, Pills, Row, Sheet, TextButton, ui } from './ui';
+import { fields, layouts, useView } from './view';
 
 /** Draws the settings that the player describes as data, so new ones show up here by themselves. */
-export function Settings({ player, subtitles, onChange, onReset }: {
-  player: Player; subtitles: SubtitleProvider; onChange: (path: string, value: unknown) => void; onReset: () => void;
+export function Settings({ player, subtitles, onChange, onReset, onClose, active }: {
+  player: Player; subtitles: SubtitleProvider; onChange: (path: string, value: unknown) => void; onReset: () => void; onClose: () => void; active: boolean;
 }) {
   const [, redraw] = useState(0);
   const [choosing, setChoosing] = useState<Extract<SettingField, { type: 'select' }> | null>(null);
-  const [key, setKey] = useState('');
+  const [key, setKey] = useState(''), [section, setSection] = useState<string | null>(null), view = useView();
   const set = (path: string, value: unknown) => { onChange(path, value); redraw((n) => n + 1); };
   const saveKey = async () => { await subtitles.setup!.save(key); setKey(''); redraw((n) => n + 1); };
 
@@ -43,31 +44,48 @@ export function Settings({ player, subtitles, onChange, onReset }: {
     }
   };
 
+  const page = settingGroups.find((g) => g.title === section);
+  const back = () => { if (page) setSection(null); else onClose(); };
+  useBack(active, back);
   return (
     <>
-      <Bar title="Settings" />
-      <ScrollView contentContainerStyle={ui.list} keyboardShouldPersistTaps="handled">
-        {settingGroups.map((g) => (
-          <View key={g.title}>
-            <Heading title={g.title} />
-            {g.fields.map((f) => <View key={f.path} style={s.row}><Text style={s.label}>{f.label}</Text>{control(f)}</View>)}
-            {g.title === 'Subtitles' && subtitles.setup && (
-              <View style={{ gap: 8, paddingVertical: 12 }}>
-                <Text style={s.label}>{subtitles.setup.label}</Text>
-                <View style={{ flexDirection: 'row', gap: 8 }}>
-                  <TextInput value={key} onChangeText={setKey} secureTextEntry autoCapitalize="none" autoCorrect={false} placeholder={subtitles.setup.ready() ? 'Key saved' : 'Paste your key'} placeholderTextColor={c.dim} accessibilityLabel={subtitles.setup.label} style={s.input} />
-                  <Pressable accessibilityRole="button" onPress={() => void saveKey()} style={s.save}><Text style={{ color: c.onAccent, fontWeight: '700' }}>Save</Text></Pressable>
-                </View>
-                <Text style={s.hint}>{subtitles.setup.hint}</Text>
-              </View>
-            )}
+      <View style={ui.bar}>
+        <View style={{ marginLeft: -12 }}><IconButton icon="chevronLeft" label="Back" color={c.ink} size={26} onPress={back} /></View>
+        <Text accessibilityRole="header" style={ui.barTitle}>{page?.title ?? 'Settings'}</Text>
+      </View>
+      <ScrollView key={section} contentContainerStyle={ui.list} keyboardShouldPersistTaps="handled">
+        {!page && settingGroups.map((g) => <Row key={g.title} icon={g.icon} title={g.title} detail={g.about} onPress={() => setSection(g.title)} />)}
+        {!page && (
+          <View style={{ gap: 20, paddingTop: 24, alignItems: 'flex-start' }}>
+            <TextButton label="Reset all settings" onPress={() => confirm('Reset all settings?', 'Your history and playlists stay.', 'Reset', () => { onReset(); redraw((n) => n + 1); })} />
           </View>
-        ))}
-        <View style={{ gap: 20, paddingTop: 16, alignItems: 'flex-start' }}>
-          <TextButton label="Clear watch history" onPress={() => confirm('Clear watch history?', 'This also forgets where every video stopped.', 'Clear', () => void player.clearHistory())} />
-          <TextButton label="Reset all settings" onPress={() => confirm('Reset all settings?', 'Your history stays.', 'Reset', () => { onReset(); redraw((n) => n + 1); })} />
-          <Text style={s.hint}>History, settings and your subtitle key are stored only on this device.</Text>
-        </View>
+        )}
+        {page?.title === 'Appearance' && <Heading title="Player" />}
+        {page?.fields.map((f) => <View key={f.path} style={s.row}><Text style={s.label}>{f.label}</Text>{control(f)}</View>)}
+        {page?.title === 'Appearance' && (
+          <>
+            <Heading title="Lists of videos" />
+            <Pills options={layouts} on={(k) => view.layout === k} press={(layout) => view.set({ layout })} />
+            <Text style={[s.hint, { paddingVertical: 10 }]}>Details to show with each video</Text>
+            <Pills many options={fields} on={(k) => view.fields.includes(k)} press={(k) => view.set({ fields: view.fields.includes(k) ? view.fields.filter((f) => f !== k) : [...view.fields, k] })} />
+          </>
+        )}
+        {page?.title === 'Subtitles' && subtitles.setup && (
+          <View style={{ gap: 8, paddingVertical: 12 }}>
+            <Text style={s.label}>{subtitles.setup.label}</Text>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <TextInput value={key} onChangeText={setKey} secureTextEntry autoCapitalize="none" autoCorrect={false} placeholder={subtitles.setup.ready() ? 'Key saved' : 'Paste your key'} placeholderTextColor={c.dim} accessibilityLabel={subtitles.setup.label} style={ui.input} />
+              <Pressable accessibilityRole="button" onPress={() => void saveKey()} style={ui.small}><Text style={ui.primaryText}>Save</Text></Pressable>
+            </View>
+            <Text style={s.hint}>{subtitles.setup.hint}</Text>
+          </View>
+        )}
+        {page?.title === 'Privacy' && (
+          <View style={{ gap: 20, paddingTop: 18, alignItems: 'flex-start' }}>
+            <TextButton label="Clear watch history" onPress={() => confirm('Clear watch history?', 'This also forgets where every video stopped.', 'Clear', () => void player.clearHistory())} />
+            <Text style={s.hint}>History, playlists, settings and your subtitle key are stored only on this device.</Text>
+          </View>
+        )}
       </ScrollView>
       {choosing && (
         <Sheet title={choosing.label} onClose={() => setChoosing(null)}>
@@ -86,7 +104,5 @@ const s = StyleSheet.create({
   dot: { width: 24, height: 24, borderRadius: 12 },
   step: { width: 40, height: 40, borderRadius: 12, backgroundColor: c.panel, alignItems: 'center', justifyContent: 'center' },
   stepText: { color: c.ink, fontSize: 20 },
-  input: { flex: 1, color: c.ink, backgroundColor: c.panel, borderWidth: 1, borderColor: c.line, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10, fontSize: 16 },
-  save: { backgroundColor: c.accent, borderRadius: 12, paddingHorizontal: 18, justifyContent: 'center' },
   hint: { color: c.dim, fontSize: 14, lineHeight: 20 },
 });

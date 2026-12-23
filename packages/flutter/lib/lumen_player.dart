@@ -5,4 +5,5 @@ export 'src/config.dart';
 export 'src/controller.dart';
 export 'src/media.dart';
 export 'src/player.dart';
+export 'src/subtitle_search.dart';
 export 'src/subtitles.dart' show Cue, parseCues;

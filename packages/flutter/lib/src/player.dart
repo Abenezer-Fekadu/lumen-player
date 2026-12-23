@@ -6,6 +6,7 @@ import 'package:video_player/video_player.dart';
 
 import 'controller.dart';
 import 'media.dart';
+import 'subtitle_search.dart';
 
 /// The video with its controls.
 ///
@@ -158,7 +159,7 @@ class _Surface extends StatelessWidget {
                       children: [
                         _Cues(c),
                         if (widget.overlay != null) widget.overlay!,
-                        _Gestures(c),
+                        _Gestures(c, edge: edge, pad: pad),
                         if (c.buffering) Center(child: CircularProgressIndicator(color: t.accent, strokeWidth: 4)),
                         if (c.status == LumenStatus.error)
                           _Error(widget, pad)
@@ -172,10 +173,11 @@ class _Surface extends StatelessWidget {
                                   ? const SizedBox.shrink()
                                   : c.locked
                                   ? _Unlock(c, pad)
-                                  : _Controls(widget, pad: pad, full: full, onFull: onFull, onMenu: openMenu),
+                                  : _Controls(widget, edge: edge, pad: pad, full: full, onFull: onFull, onMenu: openMenu),
                             ),
                           ),
-                        if (!c.locked && c.status == LumenStatus.ready) _Skip(c, pad),
+                        _Notice(c, pad),
+                        if (!c.locked && c.status == LumenStatus.ready) _Skip(c, pad, edge),
                         if (page != null) ...[
                           GestureDetector(
                             onTap: closeMenu,
@@ -183,7 +185,10 @@ class _Surface extends StatelessWidget {
                           ),
                           Align(
                             alignment: Alignment.bottomCenter,
-                            child: _Menu(c, page, pad: pad, onClose: closeMenu, key: ValueKey(page)),
+                            child: Padding(
+                              padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+                              child: _Menu(c, page, pad: pad, onClose: closeMenu, key: ValueKey(page)),
+                            ),
                           ),
                         ],
                       ],
@@ -238,11 +243,11 @@ class LumenButton extends StatelessWidget {
 }
 
 class _Controls extends StatelessWidget {
-  const _Controls(this.widget, {required this.pad, required this.full, required this.onFull, required this.onMenu});
+  const _Controls(this.widget, {required this.edge, required this.pad, required this.full, required this.onFull, required this.onMenu});
   final void Function(String page) onMenu;
   final LumenPlayer widget;
   final EdgeInsets pad;
-  final bool full;
+  final bool full, edge;
   final VoidCallback onFull;
 
   @override
@@ -267,6 +272,14 @@ class _Controls extends StatelessWidget {
       30 => back ? Icons.replay_30_rounded : Icons.forward_30_rounded,
       _ => back ? Icons.fast_rewind_rounded : Icons.fast_forward_rounded,
     };
+    final low = cfg.seekButtonsAtBottom;
+    Widget skip(bool back, double size) => LumenButton(
+      c,
+      icon: skipIcon(back),
+      label: cfg.label(back ? 'back' : 'forward', cfg.seekStep),
+      size: size,
+      onPressed: () => c.seekBy(back ? -step : step),
+    );
     return Stack(
       children: [
         // Must not take taps: those belong to the gesture layer below.
@@ -337,8 +350,7 @@ class _Controls extends StatelessWidget {
                     size: 32,
                     onPressed: c.hasPrevious ? c.previous : null,
                   ),
-                if (on.seekButtons)
-                  LumenButton(c, icon: skipIcon(true), label: cfg.label('back', cfg.seekStep), size: 40, onPressed: () => c.seekBy(-step)),
+                if (on.seekButtons && !low) skip(true, 40),
                 Visibility.maintain(
                   visible: !c.buffering,
                   child: c.started
@@ -352,29 +364,26 @@ class _Controls extends StatelessWidget {
                           icon: Icon(playIcon),
                         ),
                 ),
-                if (on.seekButtons)
-                  LumenButton(
-                    c,
-                    icon: skipIcon(false),
-                    label: cfg.label('forward', cfg.seekStep),
-                    size: 40,
-                    onPressed: () => c.seekBy(step),
-                  ),
+                if (on.seekButtons && !low) skip(false, 40),
                 if (many)
                   LumenButton(c, icon: Icons.skip_next_rounded, label: cfg.label('next'), size: 32, onPressed: c.hasNext ? c.next : null),
               ],
             ),
           ),
         ),
+        if (edge && on.sideSliders) ...[_Rail(c, left: true, pad: pad), _Rail(c, left: false, pad: pad)],
         Positioned(
           left: pad.left + 8,
           right: pad.right + 8,
           bottom: pad.bottom + 2,
           child: _Timeline(
             c,
+            leading: [
+              if (on.seekButtons && low) ...[skip(true, 28), skip(false, 28)],
+            ],
             trailing: [
               ...widget.bottomActions,
-              if (on.subtitles && c.textTracks.isNotEmpty)
+              if (_offersSubtitles(c))
                 LumenButton(
                   c,
                   icon: Icons.subtitles_rounded,
@@ -382,6 +391,8 @@ class _Controls extends StatelessWidget {
                   active: c.textTrack != null,
                   onPressed: () => onMenu('subtitles'),
                 ),
+              if (_offersAudio(c))
+                LumenButton(c, icon: Icons.music_note_rounded, label: cfg.label('audio'), onPressed: () => onMenu('audio')),
               if (on.settings) LumenButton(c, icon: Icons.tune_rounded, label: cfg.label('settings'), onPressed: () => onMenu('settings')),
               if (on.fit && full)
                 LumenButton(
@@ -406,10 +417,148 @@ class _Controls extends StatelessWidget {
   }
 }
 
-class _Timeline extends StatefulWidget {
-  const _Timeline(this.c, {required this.trailing});
+bool _offersSubtitles(LumenController c) =>
+    c.config.controls.subtitles && (c.textTracks.isNotEmpty || c.subtitleProvider != null || c.pickSubtitles != null);
+bool _offersAudio(LumenController c) =>
+    c.config.controls.audio && (c.audioTracks.length > 1 || c.audioFiles.isNotEmpty || c.pickAudio != null);
+
+/// Brightness on the left, volume on the right.
+class _Rail extends StatelessWidget {
+  const _Rail(this.c, {required this.left, required this.pad});
   final LumenController c;
-  final List<Widget> trailing;
+  final bool left;
+  final EdgeInsets pad;
+
+  static bool offered(LumenController c, bool left) => left ? c.canDim && c.config.controls.brightness : c.config.controls.volume;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!offered(c, left)) return const SizedBox();
+    final t = c.config.theme, value = left ? c.brightness : c.volume;
+    void set(double v) => left ? c.setBrightness(v) : c.setVolume(v);
+    return Align(
+      alignment: Alignment(left ? -1 : 1, -.12),
+      child: Padding(
+        padding: EdgeInsets.only(left: pad.left + 6, right: pad.right + 6),
+        child: FractionallySizedBox(
+          heightFactor: .46,
+          child: LayoutBuilder(
+            builder: (context, box) {
+              final height = box.maxHeight.clamp(0.0, 210.0), groove = height - 34;
+              if (groove < 40) return const SizedBox();
+              return ValueListenableBuilder(
+                valueListenable: value,
+                builder: (context, raw, _) {
+                  final v = !left && c.muted ? 0.0 : raw;
+                  void to(double y) => set((1 - y / groove).clamp(0, 1).toDouble());
+                  return Semantics(
+                    slider: true,
+                    label: c.config.label(left ? 'brightness' : 'volume'),
+                    value: '${(v * 100).round()}%',
+                    increasedValue: '${((v + .1).clamp(0, 1) * 100).round()}%',
+                    decreasedValue: '${((v - .1).clamp(0, 1) * 100).round()}%',
+                    onIncrease: () => set(v + .1),
+                    onDecrease: () => set(v - .1),
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTapDown: (d) {
+                        c.poke();
+                        to(d.localPosition.dy);
+                      },
+                      onVerticalDragStart: (_) => c.hold('rail', true),
+                      onVerticalDragUpdate: (d) => to(d.localPosition.dy),
+                      onVerticalDragEnd: (_) => c.hold('rail', false),
+                      onVerticalDragCancel: () => c.hold('rail', false),
+                      child: SizedBox(
+                        width: 44,
+                        height: height,
+                        child: Column(
+                          children: [
+                            Container(
+                              width: 4,
+                              height: groove,
+                              clipBehavior: Clip.antiAlias,
+                              alignment: Alignment.bottomCenter,
+                              decoration: BoxDecoration(color: const Color(0x48ffffff), borderRadius: BorderRadius.circular(4)),
+                              child: SizedBox(
+                                width: 4,
+                                height: groove * v,
+                                child: ColoredBox(color: t.foreground),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            Icon(
+                              left
+                                  ? Icons.light_mode_rounded
+                                  : v == 0
+                                  ? Icons.volume_off_rounded
+                                  : Icons.volume_up_rounded,
+                              size: 22,
+                              color: t.foreground,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Short messages from the player.
+class _Notice extends StatefulWidget {
+  const _Notice(this.c, this.pad);
+  final LumenController c;
+  final EdgeInsets pad;
+  @override
+  State<_Notice> createState() => _NoticeState();
+}
+
+class _NoticeState extends State<_Notice> {
+  Timer? _timer;
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: widget.c.notice,
+    builder: (context, said, _) {
+      _timer?.cancel();
+      if (said != null) _timer = Timer(const Duration(milliseconds: 2400), () => widget.c.notice.value = null);
+      final text = widget.c.reconnecting ? widget.c.config.label('reconnecting') : said;
+      if (text == null) return const SizedBox();
+      return Align(
+        alignment: const Alignment(0, -.7),
+        child: Semantics(liveRegion: true, child: _Pill(text)),
+      );
+    },
+  );
+}
+
+class _Pill extends StatelessWidget {
+  const _Pill(this.text);
+  final String text;
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+    decoration: const ShapeDecoration(color: Color(0xb3000000), shape: StadiumBorder()),
+    child: Text(text, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+  );
+}
+
+class _Timeline extends StatefulWidget {
+  const _Timeline(this.c, {required this.leading, required this.trailing});
+  final LumenController c;
+  final List<Widget> leading, trailing;
   @override
   State<_Timeline> createState() => _TimelineState();
 }
@@ -444,9 +593,36 @@ class _TimelineState extends State<_Timeline> {
         final buffered = c.video?.value.buffered.where((r) => r.start <= position && r.end >= position).firstOrNull?.end ?? position;
         final chapters = c.item?.chapters ?? const <Chapter>[];
         final chapter = _drag == null ? null : chapters.where((x) => x.start <= at).lastOrNull;
+        final time = c.isLive
+            ? Row(
+                spacing: 7,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.circle, size: 8, color: Color(0xffff4d4d)),
+                  Text(c.config.label('live'), style: const TextStyle(fontWeight: FontWeight.w700)),
+                ],
+              )
+            : Text.rich(
+                TextSpan(
+                  text: formatTime(at, hours: long),
+                  children: [
+                    TextSpan(
+                      text: ' / ${formatTime(total, hours: long)}',
+                      style: TextStyle(color: t.foreground.withValues(alpha: .65)),
+                    ),
+                  ],
+                ),
+                style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()]),
+              );
+        final above = widget.leading.isNotEmpty;
         return Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (above && c.config.controls.time)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Padding(padding: const EdgeInsets.only(left: 2), child: time),
+              ),
             if (_drag != null)
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -498,30 +674,18 @@ class _TimelineState extends State<_Timeline> {
             ),
             Row(
               children: [
-                const SizedBox(width: 8),
-                if (c.config.controls.time)
-                  c.isLive
-                      ? Row(
-                          spacing: 7,
-                          children: [
-                            const Icon(Icons.circle, size: 8, color: Color(0xffff4d4d)),
-                            Text(c.config.label('live'), style: const TextStyle(fontWeight: FontWeight.w700)),
-                          ],
-                        )
-                      : Text.rich(
-                          TextSpan(
-                            text: formatTime(at, hours: long),
-                            children: [
-                              TextSpan(
-                                text: ' / ${formatTime(total, hours: long)}',
-                                style: TextStyle(color: t.foreground.withValues(alpha: .65)),
-                              ),
-                            ],
-                          ),
-                          style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()]),
-                        ),
-                const Spacer(),
-                ...widget.trailing,
+                ...widget.leading,
+                if (!above && c.config.controls.time) time,
+                // Shrinks rather than overflows when an app adds many buttons.
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(mainAxisSize: MainAxisSize.min, children: widget.trailing),
+                    ),
+                  ),
+                ),
               ],
             ),
           ],
@@ -563,7 +727,9 @@ class _TrackPainter extends CustomPainter {
 
 /// Tap for controls, double-tap a side to skip, hold to speed up.
 class _Gestures extends StatefulWidget {
-  const _Gestures(this.c);
+  const _Gestures(this.c, {required this.edge, required this.pad});
+  final bool edge;
+  final EdgeInsets pad;
   final LumenController c;
   @override
   State<_Gestures> createState() => _GesturesState();
@@ -575,6 +741,8 @@ class _GesturesState extends State<_Gestures> {
   DateTime _last = DateTime(0);
   int _taps = 0;
   bool _boosting = false;
+  bool? _left;
+  double _from = 0;
   Timer? _timer;
   LumenController get c => widget.c;
 
@@ -609,6 +777,34 @@ class _GesturesState extends State<_Gestures> {
     }
   }
 
+  /// Only while the player fills the screen: inside a page, swipes scroll. The edges belong to the system.
+  bool _maySwipe(DragStartDetails d) {
+    final size = context.size ?? Size.zero, y = d.localPosition.dy / size.height, left = d.localPosition.dx < size.width / 2;
+    if (c.locked || y < .08 || y > .94 || !_Rail.offered(c, left)) return false;
+    return left ? c.config.swipeBrightness : c.config.swipeVolume;
+  }
+
+  void _swipeStart(DragStartDetails d) {
+    if (!_maySwipe(d)) return;
+    final left = d.localPosition.dx < context.size!.width / 2;
+    _from = left
+        ? c.brightness.value
+        : c.muted
+        ? 0
+        : c.volume.value;
+    setState(() => _left = left);
+  }
+
+  void _swipe(DragUpdateDetails d) {
+    if (_left == null) return;
+    _from = (_from - d.primaryDelta! / (context.size!.height * .7)).clamp(0, 1);
+    _left! ? c.setBrightness(_from) : c.setVolume(_from);
+  }
+
+  void _swipeEnd() {
+    if (_left != null) setState(() => _left = null);
+  }
+
   void _hold(bool on) {
     final rate = c.config.longPressRate;
     if (on && (rate <= 0 || !c.wantsPlay || c.locked)) return;
@@ -629,16 +825,15 @@ class _GesturesState extends State<_Gestures> {
     onLongPressStart: (_) => _hold(true),
     onLongPressEnd: (_) => _hold(false),
     onLongPressCancel: () => _hold(false),
-    child: _hint == null
+    onVerticalDragStart: widget.edge ? _swipeStart : null,
+    onVerticalDragUpdate: widget.edge ? _swipe : null,
+    onVerticalDragEnd: widget.edge ? (_) => _swipeEnd() : null,
+    onVerticalDragCancel: widget.edge ? _swipeEnd : null,
+    child: _left != null
+        ? _Rail(c, left: _left!, pad: widget.pad)
+        : _hint == null
         ? null
-        : Align(
-            alignment: _side,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
-              decoration: const ShapeDecoration(color: Color(0x99000000), shape: StadiumBorder()),
-              child: Text(_hint!, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-            ),
-          ),
+        : Align(alignment: _side, child: _Pill(_hint!)),
   );
 }
 
@@ -654,7 +849,7 @@ class _Cues extends StatelessWidget {
         if (c.cues.value.isEmpty) return const SizedBox();
         final t = c.config.theme, raised = c.controlsVisible.value && !c.locked;
         return Padding(
-          padding: EdgeInsets.fromLTRB(box.maxWidth * .06, 0, box.maxWidth * .06, raised ? 92 * t.scale : box.maxHeight * .05),
+          padding: EdgeInsets.fromLTRB(box.maxWidth * .06, 0, box.maxWidth * .06, raised ? 108 * t.scale : box.maxHeight * .05),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.end,
             spacing: 3,
@@ -683,9 +878,10 @@ class _Cues extends StatelessWidget {
 }
 
 class _Skip extends StatelessWidget {
-  const _Skip(this.c, this.pad);
+  const _Skip(this.c, this.pad, this.edge);
   final LumenController c;
   final EdgeInsets pad;
+  final bool edge;
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder(
@@ -703,14 +899,17 @@ class _Skip extends StatelessWidget {
       return Align(
         alignment: Alignment.bottomRight,
         child: Padding(
-          padding: EdgeInsets.only(right: pad.right + 16, bottom: pad.bottom + 92 * t.scale),
+          padding: EdgeInsets.only(
+            right: pad.right + (edge && c.config.controls.sideSliders ? 60 : 16),
+            bottom: pad.bottom + 104 * t.scale,
+          ),
           child: FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: t.foreground,
               foregroundColor: const Color(0xff111111),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(t.radius)),
             ),
-            onPressed: next ? c.next : () => unawaited(c.seek(marker.end)),
+            onPressed: c.skipMarker,
             child: Text(c.config.label(label)),
           ),
         ),
@@ -803,6 +1002,79 @@ class _Menu extends StatefulWidget {
 
 class _MenuState extends State<_Menu> {
   late String page = widget.opener;
+  final _text = TextEditingController();
+  bool _askingKey = false;
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  /// The page that Back leads to.
+  String get _parent => switch (page) {
+    'subtitleSearch' => 'subtitles',
+    'subtitleLanguage' => 'subtitleSearch',
+    _ => 'settings',
+  };
+
+  void _go(String to) {
+    setState(() => page = to);
+    if (to == 'subtitleSearch' && widget.c.subtitleSearch.status == SearchStatus.idle)
+      unawaited(widget.c.searchSubtitles().then((_) => _fill()));
+  }
+
+  void _fill() {
+    if (!mounted) return;
+    _askingKey = widget.c.subtitleSearch.status == SearchStatus.needsKey;
+    _text.text = _askingKey ? '' : widget.c.subtitleSearch.title ?? '';
+  }
+
+  Future<void> _submit() async {
+    final text = _text.text.trim();
+    if (text.isEmpty) return;
+    await (_askingKey ? widget.c.saveSubtitleKey(text) : widget.c.searchSubtitles(title: text));
+    _fill();
+  }
+
+  Widget _field(BuildContext context, String label, String button) {
+    final c = widget.c, t = c.config.theme;
+    final field = Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: Row(
+        spacing: 8,
+        children: [
+          Expanded(
+            child: TextField(
+              controller: _text,
+              autocorrect: false,
+              textInputAction: TextInputAction.search,
+              onSubmitted: (_) => _submit(),
+              style: TextStyle(color: t.foreground, fontSize: 15),
+              cursorColor: t.accent,
+              decoration: InputDecoration(
+                isDense: true,
+                filled: true,
+                fillColor: const Color(0x1affffff),
+                labelText: label,
+                labelStyle: TextStyle(color: t.foreground.withValues(alpha: .62)),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(t.radius * .7), borderSide: BorderSide.none),
+              ),
+            ),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: t.accent, foregroundColor: t.onAccent),
+            onPressed: _submit,
+            child: Text(button),
+          ),
+        ],
+      ),
+    );
+    // Text fields need these; apps not built on Material may lack them.
+    return Localizations.of<MaterialLocalizations>(context, MaterialLocalizations) != null
+        ? field
+        : Localizations.override(context: context, delegates: const [DefaultMaterialLocalizations.delegate], child: field);
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -813,6 +1085,31 @@ class _MenuState extends State<_Menu> {
       String audio(VideoAudioTrack a) => a.label ?? a.language ?? a.id;
       final dim = t.foreground.withValues(alpha: .62);
 
+      Widget action(String text, VoidCallback run, [String value = '']) => ListTile(
+        title: Text(text),
+        trailing: value.isEmpty ? null : Text(value, style: TextStyle(color: dim, fontSize: 14)),
+        onTap: run,
+      );
+      Widget note(String text) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+        child: Semantics(
+          liveRegion: true,
+          child: Text(text, style: TextStyle(color: dim, fontSize: 13.5, height: 1.4)),
+        ),
+      );
+      Widget toggle(String text, bool value, ValueChanged<bool> change) => SwitchListTile(
+        title: Text(text),
+        value: value,
+        activeThumbColor: t.onAccent,
+        activeTrackColor: t.accent,
+        inactiveThumbColor: Colors.white,
+        inactiveTrackColor: const Color(0x40ffffff),
+        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+        onChanged: change,
+      );
+      String at(Duration? d) => d == null ? '' : formatTime(d);
+      String language(String? code) => subtitleLanguages[code] ?? code ?? '';
+      final find = c.subtitleSearch;
       Widget link(String to, String value) => ListTile(
         title: Text(cfg.label(to)),
         trailing: Row(
@@ -822,7 +1119,7 @@ class _MenuState extends State<_Menu> {
             const Icon(Icons.chevron_right_rounded),
           ],
         ),
-        onTap: () => setState(() => page = to),
+        onTap: () => _go(to),
       );
       Widget choice(String text, bool selected, VoidCallback pick, [String? detail]) => ListTile(
         selected: selected,
@@ -855,13 +1152,84 @@ class _MenuState extends State<_Menu> {
             ),
         ],
         'speed' => [for (final r in cfg.rates) choice(speed(r), c.rate == r, () => c.setRate(r))],
-        'audio' => [for (final a in c.audioTracks) choice(audio(a), a.id == c.audioTrackId, () => c.setAudioTrack(a.id))],
+        'audio' => [
+          if (c.audioTracks.length > 1)
+            for (final a in c.audioTracks)
+              choice(audio(a), c.audioFile == null && a.id == c.audioTrackId, () {
+                if (c.audioFile != null) unawaited(c.setAudioFile(null));
+                unawaited(c.setAudioTrack(a.id));
+              })
+          else
+            choice(cfg.label('originalAudio'), c.audioFile == null, () => c.setAudioFile(null)),
+          for (final f in c.audioFiles) choice(f.label, identical(f, c.audioFile), () => c.setAudioFile(f)),
+          if (c.audioFile != null)
+            stepper(
+              cfg.label('delay'),
+              '${(c.audioOffset.inMilliseconds / 1000).toStringAsFixed(2)} s',
+              () => c.setAudioOffset(c.audioOffset - const Duration(milliseconds: 50)),
+              () => c.setAudioOffset(c.audioOffset + const Duration(milliseconds: 50)),
+            ),
+          if (c.pickAudio != null)
+            action(cfg.label('addAudio'), () async {
+              final files = await c.pickAudio!();
+              for (final (i, f) in files.indexed) {
+                c.addAudioFile(f, select: i == 0);
+              }
+            }),
+        ],
+        'markers' => [
+          toggle(cfg.label('autoSkip'), c.autoSkip, c.setAutoSkip),
+          action(cfg.label('introStart'), c.markIntroStart, at(c.marks.introStart)),
+          action(cfg.label('introEnd'), c.markIntroEnd, at(c.marks.introEnd)),
+          action(cfg.label('outroStart'), c.markOutro, c.marks.outro == null ? '' : at(c.duration - c.marks.outro!)),
+          if (!c.marks.isEmpty) action(cfg.label('clearMarks'), c.clearMarks),
+          note(cfg.label('markersHint')),
+        ],
+        'sleep' => [
+          choice(cfg.label('off'), c.sleep == null && !c.sleepAtEnd, () => c.setSleep(null)),
+          for (final m in const [15, 30, 45, 60])
+            choice(cfg.label('minutes', m), c.sleep?.inMinutes == m, () => c.setSleep(Duration(minutes: m))),
+          choice(cfg.label('sleepEnd'), c.sleepAtEnd, () => c.setSleep(null, atEnd: true)),
+        ],
+        'subtitleLanguage' => [
+          for (final e in subtitleLanguages.entries)
+            choice(e.value, find.language == e.key, () {
+              setState(() => page = 'subtitleSearch');
+              unawaited(c.searchSubtitles(language: e.key));
+            }),
+        ],
+        'subtitleSearch' => [
+          if (find.status == SearchStatus.needsKey) ...[
+            _field(context, c.subtitleProvider!.keyLabel, cfg.label('saveKey')),
+            note(find.problem == null ? c.subtitleProvider!.keyHint : cfg.label('subtitleError.${find.problem!.name}')),
+          ] else ...[
+            _field(context, cfg.label('title'), cfg.label('search')),
+            link('subtitleLanguage', language(find.language)),
+            if (find.status == SearchStatus.searching) note(cfg.label('searching')),
+            if (find.problem != null) note(cfg.label('subtitleError.${find.problem!.name}')),
+            if (find.status == SearchStatus.done && find.results.isEmpty) note(cfg.label('noSubtitles')),
+            for (final r in find.results)
+              ListTile(
+                leading: SizedBox(
+                  width: 22,
+                  child: find.busy == r.id
+                      ? SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: t.accent))
+                      : c.textTrack?.label == r.label
+                      ? Icon(Icons.check_rounded, color: t.accent)
+                      : null,
+                ),
+                title: Text(r.label),
+                subtitle: r.detail.isEmpty ? null : Text(r.detail, style: TextStyle(color: dim)),
+                onTap: () => c.downloadSubtitle(r),
+              ),
+          ],
+        ],
         'subtitles' => [
           choice(cfg.label('off'), c.textTrack == null, () => c.setTextTrack(null)),
           for (final s in c.textTracks) choice(s.label, identical(s, c.textTrack), () => c.setTextTrack(s)),
           if (c.textTrack != null) ...[
             stepper(
-              cfg.label('subtitleDelay'),
+              cfg.label('delay'),
               '${(c.textOffset.inMilliseconds / 1000).toStringAsFixed(2)} s',
               () => c.setTextOffset(c.textOffset - const Duration(milliseconds: 250)),
               () => c.setTextOffset(c.textOffset + const Duration(milliseconds: 250)),
@@ -873,23 +1241,32 @@ class _MenuState extends State<_Menu> {
               () => c.setTextScale(c.textScale + .25),
             ),
           ],
+          if (c.subtitleProvider != null) link('subtitleSearch', ''),
+          if (c.pickSubtitles != null)
+            action(cfg.label('addSubtitles'), () async {
+              for (final t in await c.pickSubtitles!()) {
+                c.addTextTrack(t);
+              }
+            }),
+          if (c.saveSubtitles != null && c.textTrack != null) action(cfg.label('saveSubtitles'), c.exportSubtitle),
         ],
         _ => [
           if (on.quality && c.qualities.length > 1) link('quality', c.quality == null ? cfg.label('auto') : '${c.quality!.height}p'),
           if (on.speed) link('speed', speed(c.rate)),
-          if (on.audio && c.audioTracks.length > 1)
-            link('audio', audio(c.audioTracks.firstWhere((a) => a.id == c.audioTrackId, orElse: () => c.audioTracks.first))),
-          if (on.subtitles && c.textTracks.isNotEmpty) link('subtitles', c.textTrack?.label ?? cfg.label('off')),
-          SwitchListTile(
-            title: Text(cfg.label('batterySaver')),
-            value: c.powerSave,
-            activeThumbColor: t.onAccent,
-            activeTrackColor: t.accent,
-            inactiveThumbColor: Colors.white,
-            inactiveTrackColor: const Color(0x40ffffff),
-            trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
-            onChanged: c.setBatterySaver,
-          ),
+          if (_offersAudio(c))
+            link('audio', c.audioFile?.label ?? c.audioTracks.where((a) => a.id == c.audioTrackId).map(audio).firstOrNull ?? ''),
+          if (_offersSubtitles(c)) link('subtitles', c.textTrack?.label ?? cfg.label('off')),
+          if (on.editMarkers && !c.isLive) link('markers', ''),
+          if (on.sleep)
+            link(
+              'sleep',
+              c.sleepAtEnd
+                  ? cfg.label('sleepEnd')
+                  : c.sleep == null
+                  ? cfg.label('off')
+                  : cfg.label('minutes', c.sleep!.inMinutes),
+            ),
+          toggle(cfg.label('batterySaver'), c.powerSave, c.setBatterySaver),
         ],
       };
       return ListTileTheme(
@@ -922,7 +1299,7 @@ class _MenuState extends State<_Menu> {
                             color: t.foreground,
                             tooltip: cfg.label('backToMenu'),
                             icon: const Icon(Icons.arrow_back_rounded),
-                            onPressed: () => setState(() => page = widget.opener),
+                            onPressed: () => setState(() => page = _parent),
                           ),
                         Expanded(
                           child: Text(cfg.label(page), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),

@@ -13,7 +13,9 @@ const web = await serve({ '/media/': media, '/embed/': embed, '/': dist });
 const other = await serve({ '/': media });
 const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
 let failed = 0;
-const only = process.argv[2];
+const only = process.argv[2]?.startsWith('shard=') ? undefined : process.argv[2];
+/** `shard=1/3` runs every third test, for running parts side by side. */
+const [part, parts] = /^shard=(\d)\/(\d)$/.exec(process.argv[2] ?? '')?.slice(1).map(Number) ?? [1, 1];
 
 const queue = [];
 const test = (name, fn, options) => { if (!only || name.includes(only)) queue.push([name, fn, options]); };
@@ -211,8 +213,12 @@ test('customise panel changes the player live', async (page, t) => {
   await t.until(playing);
   await page.mouse.move(500, 300);
   await page.locator('lumen-player').locator('button[aria-label="App settings"]').click();
+  const open = (name) => page.locator('#custom summary', { hasText: name }).click();
+  await open('Appearance');
   await page.getByLabel('Accent').fill('#6fd3ff');
+  await open('What the player shows');
   await page.getByRole('checkbox', { name: 'Volume', exact: true }).uncheck();
+  await open('Skipping, resuming');
   await page.getByLabel('Skip by').selectOption({ label: '30 seconds' });
   await page.waitForTimeout(3500);
   assert.ok((await t.state()).controlsVisible, 'controls hid while being customised');
@@ -454,7 +460,9 @@ test('comes back by itself after the connection drops', async (page, t) => {
 test('settings are kept, and reset', async (page, t) => {
   page.on('dialog', (d) => d.accept());
   await page.click('#settings');
+  await page.locator('#custom summary', { hasText: 'Appearance' }).click();
   await page.getByLabel('Skip buttons').selectOption({ label: 'In the middle' });
+  await page.locator('#custom summary', { hasText: 'Playback' }).click();
   await page.getByLabel('Skip intros and outros automatically').check();
   await t.shot('settings');
   await page.reload();
@@ -508,6 +516,7 @@ test('removing the player releases everything', async (page, t) => {
   assert.deepEqual(r, { paused: true, src: null });
 });
 
+queue.splice(0, queue.length, ...queue.filter((_, i) => i % parts === part - 1));
 const total = queue.length;
 await Promise.all([1, 2, 3].map(async () => { for (let job; (job = queue.shift());) await run(...job); }));
 await browser.close();

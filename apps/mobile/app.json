@@ -13,7 +13,7 @@
     "android": {
       "package": "app.lumen.player",
       "adaptiveIcon": { "foregroundImage": "./assets/icon-foreground.png", "backgroundColor": "#ffb23e" },
-      "blockedPermissions": ["android.permission.WRITE_EXTERNAL_STORAGE", "android.permission.SYSTEM_ALERT_WINDOW"],
+      "blockedPermissions": ["android.permission.WRITE_EXTERNAL_STORAGE", "android.permission.SYSTEM_ALERT_WINDOW", "android.permission.WRITE_SETTINGS"],
       "intentFilters": [
         { "action": "VIEW", "category": ["DEFAULT", "BROWSABLE"], "data": [{ "scheme": "content", "mimeType": "video/*" }, { "scheme": "file", "mimeType": "video/*" }] },
         { "action": "VIEW", "category": ["DEFAULT", "BROWSABLE"], "data": [

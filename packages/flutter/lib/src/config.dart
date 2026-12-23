@@ -16,6 +16,12 @@ class LumenConfig {
     this.preferredAudioLanguage,
     this.preferredTextLanguage,
     this.rememberPosition = true,
+    this.rememberHistory = true,
+    this.autoSkip = false,
+    this.reconnect = 4,
+    this.swipeBrightness = true,
+    this.swipeVolume = true,
+    this.seekButtonsAtBottom = true,
     this.background = false,
     this.hideDelay = const Duration(seconds: 3),
     this.doubleTapSeek = true,
@@ -43,6 +49,12 @@ class LumenConfig {
       preferredAudioLanguage: j['preferredAudioLanguage'] as String?,
       preferredTextLanguage: j['preferredTextLanguage'] as String?,
       rememberPosition: group('remember')['position'] as bool? ?? d.rememberPosition,
+      rememberHistory: group('remember')['history'] as bool? ?? d.rememberHistory,
+      autoSkip: j['autoSkip'] as bool? ?? d.autoSkip,
+      reconnect: (j['reconnect'] as num?)?.toInt() ?? d.reconnect,
+      swipeBrightness: gestures['brightness'] as bool? ?? d.swipeBrightness,
+      swipeVolume: gestures['volume'] as bool? ?? d.swipeVolume,
+      seekButtonsAtBottom: group('layout')['seekButtons'] != 'center',
       background: j['background'] as bool? ?? d.background,
       hideDelay: Duration(milliseconds: (j['hideDelay'] as num?)?.toInt() ?? d.hideDelay.inMilliseconds),
       doubleTapSeek: gestures['doubleTapSeek'] as bool? ?? d.doubleTapSeek,
@@ -60,7 +72,19 @@ class LumenConfig {
     );
   }
 
-  final bool autoplay, loop, muted, autoNext, rememberPosition, background, doubleTapSeek;
+  final bool autoplay, loop, muted, autoNext, rememberPosition, rememberHistory, background, doubleTapSeek;
+
+  /// Skips intros and outros without asking. Viewers can change it in the menu.
+  final bool autoSkip;
+
+  /// How often to try again after the connection drops during playback.
+  final int reconnect;
+
+  /// Swiping up and down on the left and right half, when the player fills the screen.
+  final bool swipeBrightness, swipeVolume;
+
+  /// False puts the skip buttons next to the play button in the middle.
+  final bool seekButtonsAtBottom;
   final List<double> rates;
   final int seekStep;
   final BoxFit fit;
@@ -106,10 +130,39 @@ class LumenConfig {
     'previous': 'Previous',
     'skipIntro': 'Skip intro',
     'skipRecap': 'Skip recap',
-    'skipCredits': 'Skip credits',
+    'skipCredits': 'Skip outro',
     'nextEpisode': 'Next episode',
     'batterySaver': 'Battery saver',
-    'subtitleDelay': 'Delay',
+    'brightness': 'Brightness',
+    'volume': 'Volume',
+    'delay': 'Delay',
+    'originalAudio': 'Original audio',
+    'addAudio': 'Add audio file',
+    'audioFailed': 'That audio file could not be played.',
+    'markers': 'Intro and outro',
+    'autoSkip': 'Skip automatically',
+    'introStart': 'Intro starts here',
+    'introEnd': 'Intro ends here',
+    'outroStart': 'Outro starts here',
+    'clearMarks': 'Remove my marks',
+    'markersHint': 'Move to the right moment, then mark it. Marks are kept for every video in the same folder or series.',
+    'sleep': 'Sleep timer',
+    'sleepEnd': 'End of this video',
+    'minutes': '{n} minutes',
+    'slept': 'Paused by the sleep timer',
+    'reconnecting': 'Connection lost. Trying again…',
+    'subtitleSearch': 'Find subtitles online',
+    'addSubtitles': 'Add subtitle file',
+    'saveSubtitles': 'Save subtitle file',
+    'subtitleLanguage': 'Language',
+    'title': 'Title',
+    'search': 'Search',
+    'searching': 'Searching…',
+    'noSubtitles': 'Nothing found. Try a shorter title or another language.',
+    'saveKey': 'Save key',
+    'subtitleError.key': 'The subtitle service did not accept the key. Check it and try again.',
+    'subtitleError.limit': 'The daily download limit is reached. Try again tomorrow.',
+    'subtitleError.network': 'The subtitle service could not be reached.',
     'subtitleSize': 'Size',
     'live': 'Live',
     'retry': 'Try again',
@@ -137,6 +190,11 @@ class LumenControls {
     this.lock = true,
     this.playlist = true,
     this.skipMarkers = true,
+    this.editMarkers = true,
+    this.sideSliders = true,
+    this.brightness = true,
+    this.volume = true,
+    this.sleep = true,
   });
   factory LumenControls.fromJson(Map<String, dynamic> j) {
     bool on(String k) => j[k] as bool? ?? true;
@@ -154,9 +212,15 @@ class LumenControls {
       lock: on('lock'),
       playlist: on('playlist'),
       skipMarkers: on('skipMarkers'),
+      editMarkers: on('editMarkers'),
+      sideSliders: on('sideSliders'),
+      brightness: on('brightness'),
+      volume: on('volume'),
+      sleep: on('sleep'),
     );
   }
   final bool title, seekButtons, time, subtitles, settings, speed, quality, audio, fullscreen, fit, lock, playlist, skipMarkers;
+  final bool editMarkers, sideSliders, brightness, volume, sleep;
 }
 
 class LumenTheme {

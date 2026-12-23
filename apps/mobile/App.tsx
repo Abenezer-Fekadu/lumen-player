@@ -10,11 +10,13 @@ import {
 } from '@lumen-player/react-native';
 import type { Play } from './src/FileList';
 import { deviceFiles, libraryPlugin, pickVideos, reopen, toItems } from './src/files';
-import { base } from './src/model';
+import { base, type Entry } from './src/model';
+import { usePlaylists } from './src/playlists';
 import { samples } from './src/samples';
-import { Folders, History, Network, useBack, usePhone, Videos } from './src/screens';
+import { Folders, History, AddTo, Network, PlaylistsScreen, useBack, usePhone, Videos } from './src/screens';
 import { Settings } from './src/Settings';
-import { c, Option, Sheet, TabBar, type Tab } from './src/ui';
+import { ViewProvider } from './src/view';
+import { c, OpenSettings, Option, Sheet, TabBar, type Tab } from './src/ui';
 
 const storage: StorageAdapter = {
   get: (k) => AsyncStorage.getItem(k), set: (k, v) => AsyncStorage.setItem(k, v), remove: (k) => AsyncStorage.removeItem(k),
@@ -33,7 +35,7 @@ function titleOf(url: string) {
 export default function Root() {
   const [custom, setCustom] = useState<PlayerOptions | null>(null);
   useEffect(() => { AsyncStorage.getItem(CUSTOM).then((v) => setCustom(v ? JSON.parse(v) as PlayerOptions : {})).catch(() => setCustom({})); }, []);
-  return <SafeAreaProvider initialMetrics={initialWindowMetrics}><StatusBar style="light" />{custom ? <App saved={custom} /> : <View style={{ flex: 1, backgroundColor: c.bg }} />}</SafeAreaProvider>;
+  return <SafeAreaProvider initialMetrics={initialWindowMetrics}><StatusBar style="light" />{custom ? <ViewProvider><App saved={custom} /></ViewProvider> : <View style={{ flex: 1, backgroundColor: c.bg }} />}</SafeAreaProvider>;
 }
 
 function App({ saved }: { saved: PlayerOptions }) {
@@ -46,7 +48,9 @@ function App({ saved }: { saved: PlayerOptions }) {
   const [problem, setProblem] = useState<{ text: string; again?: () => void } | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const seen = useMemo(() => new Map(history.map((e) => [e.key, e])), [history]);
-  const phone = usePhone(playing);
+  const phone = usePhone(playing), lists = usePlaylists();
+  const [settings, setSettings] = useState(false), [adding, setAdding] = useState<Entry | null>(null);
+  const openSettings = useCallback(() => setSettings(true), []);
 
   // The lists behind a playing video are left alone, which saves battery.
   useEffect(() => {
@@ -109,13 +113,13 @@ function App({ saved }: { saved: PlayerOptions }) {
     return () => sub.remove();
   }, [incoming]);
 
-  const files = { phone, seen, play, forget };
+  const files = { phone, seen, play, forget, addTo: setAdding };
   const screens: Record<Tab, ReactNode> = {
     videos: <Videos {...files} />,
-    folders: <Folders {...files} active={!playing && tab === 'folders'} onFiles={() => void openFiles()} />,
-    network: <Network history={history} again={(e) => void again(e)} forget={forget} onLink={openLink} problem={linkProblem} onSample={(item) => { setLinkProblem(''); void player.load({ ...item, ref: item.src }); }} />,
-    history: <History history={history} again={(e) => void again(e)} forget={forget} />,
-    settings: <Settings player={player} subtitles={subtitles} onChange={change} onReset={reset} />,
+    folders: <Folders {...files} active={!playing && !settings && tab === 'folders'} onFiles={() => void openFiles()} />,
+    network: <Network history={history} again={(e) => void again(e)} forget={forget} addTo={setAdding} onLink={openLink} problem={linkProblem} onSample={(item) => { setLinkProblem(''); void player.load({ ...item, ref: item.src }); }} />,
+    playlists: <PlaylistsScreen {...files} lists={lists} active={!playing && !settings && tab === 'playlists'} />,
+    history: <History history={history} again={(e) => void again(e)} forget={forget} addTo={setAdding} />,
   };
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
@@ -123,12 +127,16 @@ function App({ saved }: { saved: PlayerOptions }) {
       <View style={[{ flex: 1 }, playing && { display: 'none' }]}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
           <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1 }}>
-            {visited.map((id) => <View key={id} style={[{ flex: 1 }, tab !== id && { display: 'none' }]}>{screens[id]}</View>)}
+            <OpenSettings.Provider value={openSettings}>
+              {visited.map((id) => <View key={id} style={[{ flex: 1 }, (settings || tab !== id) && { display: 'none' }]}>{screens[id]}</View>)}
+            </OpenSettings.Provider>
+            {settings && <Settings player={player} subtitles={subtitles} onChange={change} onReset={reset} active={!playing} onClose={() => setSettings(false)} />}
           </SafeAreaView>
         </KeyboardAvoidingView>
-        <TabBar tab={tab} onTab={show} />
+        {!settings && <TabBar tab={tab} onTab={show} />}
       </View>
       {playing && <View style={StyleSheet.absoluteFill}><VideoPlayer player={player} presentation="screen" onClose={() => { player.setFullscreen(false); player.unload(); }} /></View>}
+      {adding && !playing && <AddTo entry={adding} lists={lists} onClose={() => setAdding(null)} />}
       {problem && !playing && (
         <Sheet title={problem.text} onClose={() => setProblem(null)}>
           {problem.again && <Option icon="file" label="Choose the file" onPress={() => { const run = problem.again!; setProblem(null); run(); }} />}
