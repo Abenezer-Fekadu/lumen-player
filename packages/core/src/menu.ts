@@ -1,7 +1,7 @@
 import type { Player } from './player';
 import type { PlayerState } from './types';
-import { subtitleLanguages } from './opensubtitles';
-import { fill, formatTime, sameLanguage } from './util';
+import { languageName, subtitleLanguages } from './languages';
+import { fill, formatTime } from './util';
 
 /** Menus are described here once; each interface only decides how rows look. */
 export type MenuPage = 'root' | 'quality' | 'speed' | 'subtitles' | 'audio' | 'markers' | 'sleep' | 'subtitleSearch' | 'subtitleLanguage';
@@ -28,7 +28,6 @@ export const offersSubtitles = (player: Player) =>
   player.config.controls.subtitles && (player.getState().textTracks.length > 0 || !!player.config.files?.pick || !!player.config.subtitleProvider);
 export const offersAudio = (player: Player) => player.config.controls.audio && (player.getState().audioTracks.length > 1 || player.canAddAudio);
 
-const languageName = (code: string) => subtitleLanguages.find(([c]) => c === code)?.[1] ?? subtitleLanguages.find(([c]) => sameLanguage(c, code))?.[1] ?? code;
 const signed = (n: number) => `${n > 0 ? '+' : ''}${n.toFixed(2)} s`;
 
 const speedLabel = (player: Player, rate: number) => (rate === 1 ? player.labels.normal : `${rate}×`);

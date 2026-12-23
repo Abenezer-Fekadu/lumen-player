@@ -1,7 +1,8 @@
 import { createVideoPlayer, isPictureInPictureSupported, type VideoPlayer as NativePlayer, type VideoView } from 'expo-video';
+import * as Brightness from 'expo-brightness';
 import { Platform } from 'react-native';
 import type { AudioTrack, SubtitleTrack, VideoTrack } from 'expo-video';
-import type { EngineSink, ErrorCode, MediaEngine, MediaItem, MediaTrack, PlayerConfig, Quality, SourceType } from '@lumen-player/core';
+import type { AudioCompanion, EngineSink, ErrorCode, ExternalAudioTrack, MediaEngine, MediaItem, MediaTrack, PlayerConfig, Quality, SourceType } from '@lumen-player/core';
 
 const canPip = () => { try { return isPictureInPictureSupported(); } catch { return false; } };
 const name = (t: AudioTrack | SubtitleTrack, i: number): MediaTrack =>
@@ -10,7 +11,7 @@ const name = (t: AudioTrack | SubtitleTrack, i: number): MediaTrack =>
 /** AVPlayer on iOS and Media3 ExoPlayer on Android, both decoding in hardware. */
 export class ExpoVideoEngine implements MediaEngine {
   readonly name = 'expo-video';
-  readonly features = { pip: canPip(), volume: false };
+  readonly features = { pip: canPip(), volume: true, brightness: Platform.OS !== 'web' };
   readonly native: NativePlayer;
   /** Set by the component that is showing the picture. */
   view: VideoView | null = null;
@@ -131,6 +132,40 @@ export class ExpoVideoEngine implements MediaEngine {
   }
 
   setAudioTrack(id: string) { this.native.audioTrack = this.native.availableAudioTracks[Number(id)] ?? null; }
+  /** A second native player. It is only sound, so it costs little next to the video. */
+  openAudio(track: ExternalAudioTrack, onError: () => void): AudioCompanion {
+    const p = createVideoPlayer(null);
+    let gone = false, wanted = false, start: number | null = 0;
+    p.showNowPlayingNotification = false;
+    p.preservesPitch = true;
+    const sub = p.addListener('statusChange', ({ status, error }) => {
+      if (gone) return;
+      if (status === 'error') { console.warn('lumen: audio file', error?.message); onError(); }
+      // A position set before the file is open is lost, so set it now.
+      if (status === 'readyToPlay' && start !== null) { p.currentTime = start; start = null; }
+    });
+    p.replaceAsync({ uri: track.src }).then(() => { if (!gone && wanted) p.play(); }, () => { if (!gone) onError(); });
+    return {
+      time: () => start ?? p.currentTime,
+      play: () => { if (!wanted) { wanted = true; p.play(); } },
+      pause: () => { if (wanted) { wanted = false; p.pause(); } },
+      seek: (t) => { if (start !== null) start = t; else p.currentTime = t; },
+      setRate: (r) => { p.playbackRate = r; },
+      setVolume: (volume, muted) => { p.volume = volume; p.muted = muted; },
+      destroy: () => { gone = true; sub.remove(); p.release(); },
+    };
+  }
+
+  private deviceBrightness = 1;
+  async getBrightness() {
+    if (!this.features.brightness) return 1;
+    return (this.deviceBrightness = await Brightness.getBrightnessAsync());
+  }
+  setBrightness(value: number | null) {
+    if (!this.features.brightness) return;
+    // On Android this only affects the app's own window, and needs no permission.
+    void (value === null && Platform.OS === 'android' ? Brightness.restoreSystemBrightnessAsync() : Brightness.setBrightnessAsync(value ?? this.deviceBrightness)).catch(() => {});
+  }
   setTextTrack(id: string | null) {
     this.native.subtitleTrack = id === null ? null : this.native.availableSubtitleTracks[Number(id)] ?? null;
   }

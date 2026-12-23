@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  Player, SubtitleError, getSetting, defaultConfig, menuRows, openSubtitles, parseTitle, settingGroups, withSetting,
+  Player, SubtitleError, getSetting, historyLabel, defaultConfig, menuRows, openSubtitles, parseTitle, settingGroups, withSetting,
   type AudioCompanion, type EngineSink, type MediaEngine, type MediaItem, type PlayerOptions, type StorageAdapter, type SubtitleProvider,
 } from '../src';
 
@@ -96,6 +96,27 @@ describe('audio files', () => {
     t.failAudio();
     expect([t.state().audioTrackId, notices.length]).toEqual(['main', 1]);
     expect(t.engine.setVolume).toHaveBeenLastCalledWith(1, false);
+  });
+});
+
+describe('track names', () => {
+  it('shows languages instead of technical names', async () => {
+    const t = setup();
+    await t.start('a');
+    t.sink.update({ audioTracks: [{ id: '0', label: 'stream_5', language: 'en' }, { id: '1', label: 'fr', language: 'fr' }, { id: '2', label: 'stream_6', language: 'en' }, { id: '3', label: 'Commentary', language: 'en' }, { id: '4', label: '5' }] });
+    expect(t.state().audioTracks.map((a) => a.label)).toEqual(['English', 'Français', 'English 2', 'Commentary', '5']);
+  });
+});
+
+describe('history label', () => {
+  const now = new Date(2026, 4, 10, 15, 0).getTime(), min = 60_000;
+  const at = (ago: number, finished = false) => historyLabel({ key: 'k', time: 1390, duration: 6120, at: now - ago, finished } as never, now);
+  it('says where and when', () => {
+    expect(at(0)).toBe('Stopped at 0:23:10 of 1:42:00, just now');
+    expect(at(min)).toMatch(/, 1 minute ago$/);
+    expect(at(120 * min)).toMatch(/, 2 hours ago$/);
+    expect(at(16 * 60 * min)).toMatch(/, yesterday$/);
+    expect(at(3 * 1440 * min, true)).toBe('Watched 3 days ago');
   });
 });
 

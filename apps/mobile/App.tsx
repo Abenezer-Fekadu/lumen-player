@@ -1,70 +1,106 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as DocumentPicker from 'expo-document-picker';
-import { File } from 'expo-file-system';
 import * as Linking from 'expo-linking';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { VideoPlayer, usePlayer, usePlayerState, type ExternalTextTrack, type MediaItem, type StorageAdapter } from '@lumen-player/react-native';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
+import { initialWindowMetrics, SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import {
+  defaultConfig, getSetting, openSubtitles, settingGroups, usePlayer, usePlayerState, VideoPlayer, withSetting,
+  type HistoryEntry, type PlayerOptions, type StorageAdapter,
+} from '@lumen-player/react-native';
+import type { Play } from './src/FileList';
+import { deviceFiles, libraryPlugin, pickVideos, reopen, toItems } from './src/files';
+import { base } from './src/model';
+import { samples } from './src/samples';
+import { Folders, History, Network, useBack, usePhone, Videos } from './src/screens';
+import { Settings } from './src/Settings';
+import { c, Option, Sheet, TabBar, type Tab } from './src/ui';
 
 const storage: StorageAdapter = {
   get: (k) => AsyncStorage.getItem(k), set: (k, v) => AsyncStorage.setItem(k, v), remove: (k) => AsyncStorage.removeItem(k),
 };
-const RECENT = 'lumen:recent';
-const base = (name: string) => name.replace(/\.[^.]+$/, '');
-const isSubtitle = (name: string) => /\.(srt|vtt)$/i.test(name);
+const CUSTOM = 'lumen:custom';
+const subtitles = openSubtitles({ storage });
 
 function titleOf(url: string) {
-  const name = base(decodeURIComponent(url.split(/[?#]/)[0].split('/').pop() ?? ''));
-  return !name || /^(index|main|master|manifest|playlist|video|stream)$/i.test(name) ? url.split('/')[2] ?? '' : name;
+  let path = url.split(/[?#]/)[0];
+  try { path = decodeURIComponent(path); } catch { /* keep it as it is */ }
+  const name = base(path.split('/').pop() ?? '');
+  return !name || /^(index|main|master|manifest|playlist|video|stream|hls|dash)$/i.test(name) ? url.split('/')[2] ?? '' : name;
 }
 
-export default function App() {
-  const player = usePlayer({ storage, autoplay: true });
-  const open = usePlayerState(player, (s) => s.status !== 'idle');
-  const [link, setLink] = useState('');
-  const [problem, setProblem] = useState('');
-  const [recent, setRecent] = useState<string[]>([]);
+/** Settings are read first, so the player starts with them. */
+export default function Root() {
+  const [custom, setCustom] = useState<PlayerOptions | null>(null);
+  useEffect(() => { AsyncStorage.getItem(CUSTOM).then((v) => setCustom(v ? JSON.parse(v) as PlayerOptions : {})).catch(() => setCustom({})); }, []);
+  return <SafeAreaProvider initialMetrics={initialWindowMetrics}><StatusBar style="light" />{custom ? <App saved={custom} /> : <View style={{ flex: 1, backgroundColor: c.bg }} />}</SafeAreaProvider>;
+}
 
-  useEffect(() => { AsyncStorage.getItem(RECENT).then((v) => { if (v) setRecent(JSON.parse(v)); }).catch(() => {}); }, []);
-  const remember = (list: string[]) => { setRecent(list); void AsyncStorage.setItem(RECENT, JSON.stringify(list)).catch(() => {}); };
+function App({ saved }: { saved: PlayerOptions }) {
+  const player = usePlayer({ ...saved, storage, autoplay: true, files: deviceFiles, subtitleProvider: subtitles, plugins: [libraryPlugin] });
+  const playing = usePlayerState(player, (st) => st.status !== 'idle');
+  const [custom, setCustom] = useState(saved);
+  const [tab, setTab] = useState<Tab>('videos');
+  const [visited, setVisited] = useState<Tab[]>(['videos']);
+  const [linkProblem, setLinkProblem] = useState('');
+  const [problem, setProblem] = useState<{ text: string; again?: () => void } | null>(null);
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const seen = useMemo(() => new Map(history.map((e) => [e.key, e])), [history]);
+  const phone = usePhone(playing);
 
+  // The lists behind a playing video are left alone, which saves battery.
+  useEffect(() => {
+    if (playing) return;
+    const read = () => void player.history().then(setHistory);
+    read();
+    return player.on('historychange', read);
+  }, [player, playing]);
+
+  const show = (next: Tab) => { setTab(next); setVisited((v) => (v.includes(next) ? v : [...v, next])); };
+  useBack(!playing && tab !== 'videos', () => setTab('videos'));
+
+  const keep = useCallback((next: PlayerOptions) => { setCustom(next); void AsyncStorage.setItem(CUSTOM, JSON.stringify(next)).catch(() => {}); }, []);
+  const change = (path: string, value: unknown) => { player.configure(withSetting({}, path, value)); keep(withSetting(custom, path, value)); };
+  const reset = () => {
+    const paths = settingGroups.flatMap((g) => g.fields.map((f) => f.path));
+    player.configure(paths.reduce<PlayerOptions>((o, path) => withSetting(o, path, getSetting(defaultConfig, path)), {}));
+    keep({});
+  };
+  // The player's own menu can change this one too.
+  useEffect(() => player.on('configchange', (config) => { if (config.autoSkip !== !!custom.autoSkip) keep(withSetting(custom, 'autoSkip', config.autoSkip)); }), [player, custom, keep]);
+
+  const play: Play = (list, entry, { near, place, fromStart } = {}) => {
+    const items = toItems(list, near, place), index = Math.max(0, list.findIndex((e) => e.id === entry.id));
+    void player.load(items, { index, autoplay: true, ...(fromStart && { startTime: 0 }) });
+  };
   const openLink = (input: string) => {
     const url = /^[a-z][a-z\d+.-]*:/i.test(input) ? input : `https://${input}`;
-    if (!/^https?:\/\/[^/\s]+\.[^\s]+$/i.test(url)) return setProblem('Use a link that starts with http:// or https://');
+    if (!/^https?:\/\/[^/\s]+\.[^\s]+$/i.test(url)) return setLinkProblem('Use a link that starts with http:// or https://');
     if (/^https?:\/\/([^/]+\.)?(youtube\.com|youtu\.be|netflix\.com|vimeo\.com)(\/|$)/i.test(url))
-      return setProblem('That is a web page, not a video file. Use a direct link such as .mp4, .m3u8 or .mpd.');
-    setProblem('');
-    remember([url, ...recent.filter((u) => u !== url)].slice(0, 6));
-    void player.load({ src: url, title: titleOf(url) });
+      return setLinkProblem('That is a web page, not a video file. Use a direct link such as .mp4, .m3u8 or .mpd.');
+    setLinkProblem('');
+    void player.load({ src: url, ref: url, title: titleOf(url) });
   };
-
   const openFiles = async () => {
-    setProblem('');
-    const picked = await DocumentPicker.getDocumentAsync({
-      multiple: true, type: Platform.OS === 'ios' ? ['public.movie', 'public.audio', 'public.text', 'public.data'] : '*/*',
-      // Android can stream from where the file is. Copying a film first would be slow and need twice the space.
-      copyToCacheDirectory: Platform.OS === 'ios',
-    });
-    if (picked.canceled) return;
+    setProblem(null);
     try {
-      const subs = await Promise.all(picked.assets.filter((a) => isSubtitle(a.name)).map(async (a): Promise<ExternalTextTrack> => ({
-        label: base(a.name), language: /\.([a-z]{2,3})$/i.exec(base(a.name))?.[1]?.toLowerCase(), content: await new File(a.uri).text(), default: true,
-      })));
-      const items = picked.assets.filter((a) => !isSubtitle(a.name))
-        .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
-        .map((a, _i, all): MediaItem => ({
-          src: a.uri, type: 'file', title: base(a.name), id: `file:${a.name}:${a.size}`,
-          textTracks: subs.filter((s) => all.length === 1 || s.label.startsWith(base(a.name))),
-        }));
-      if (items.length) void player.load(items); else setProblem('Choose a video too. Subtitles need one to go with.');
-    } catch { setProblem('That file could not be read.'); }
+      const items = await pickVideos();
+      if (items?.length) void player.load(items); else if (items) setProblem({ text: 'Choose a video too. Subtitles need one to go with.', again: () => void openFiles() });
+    } catch { setProblem({ text: 'That file could not be read.' }); }
   };
+  const again = async (e: HistoryEntry) => {
+    const sample = samples.find((x) => x.item.src === e.ref);
+    if (sample) return void player.load({ ...sample.item, ref: e.ref });
+    if (e.ref && /^https?:/.test(e.ref)) return void player.load({ src: e.ref, ref: e.ref, title: e.title });
+    if (!e.ref) return setProblem({ text: `Choose "${e.title}" again to continue where you stopped.`, again: () => void openFiles() });
+    const found = await reopen(e.ref);
+    if (found) void player.load(found.items, { index: found.index }); else setProblem({ text: `"${e.title}" could not be opened. It may have been moved, or its folder has to be added again.` });
+  };
+  const forget = (key?: string) => void player.clearHistory(key);
 
   // Videos opened or shared from other apps ("Open with Lumen").
   const incoming = useCallback((url: string | null) => {
-    if (url && (/^(content|file):/.test(url) || /^https?:/.test(url))) void player.load({ src: url, title: /^content:/.test(url) ? 'Video' : titleOf(url) });
+    if (url && /^(content|file|https?):/.test(url)) void player.load({ src: url, ref: /^http/.test(url) ? url : undefined, title: /^content:/.test(url) ? 'Video' : titleOf(url) });
   }, [player]);
   useEffect(() => {
     if (Platform.OS === 'web') return; // there, this is the page's own address
@@ -73,64 +109,32 @@ export default function App() {
     return () => sub.remove();
   }, [incoming]);
 
-  const close = () => { player.setFullscreen(false); player.unload(); };
-
+  const files = { phone, seen, play, forget };
+  const screens: Record<Tab, ReactNode> = {
+    videos: <Videos {...files} />,
+    folders: <Folders {...files} active={!playing && tab === 'folders'} onFiles={() => void openFiles()} />,
+    network: <Network history={history} again={(e) => void again(e)} forget={forget} onLink={openLink} problem={linkProblem} onSample={(item) => { setLinkProblem(''); void player.load({ ...item, ref: item.src }); }} />,
+    history: <History history={history} again={(e) => void again(e)} forget={forget} />,
+    settings: <Settings player={player} subtitles={subtitles} onChange={change} onReset={reset} />,
+  };
   return (
-    <SafeAreaProvider>
-      <StatusBar style="light" />
-      {open ? <VideoPlayer player={player} presentation="screen" onClose={close} /> : (
-        <SafeAreaView style={s.page}>
-          <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
-            <ScrollView contentContainerStyle={s.inner} keyboardShouldPersistTaps="handled">
-              <Text style={s.brand}>Lumen</Text>
-              <Text style={s.heading} accessibilityRole="header">What are you watching?</Text>
-              <View style={s.field}>
-                <TextInput style={s.input} value={link} onChangeText={setLink} placeholder="Paste a video link" placeholderTextColor="#a09d96"
-                  accessibilityLabel="Video link" keyboardType="url" autoCapitalize="none" autoCorrect={false} returnKeyType="go" onSubmitEditing={() => link.trim() && openLink(link.trim())} />
-                <Pressable accessibilityRole="button" style={({ pressed }) => [s.primary, pressed && { opacity: 0.8 }]} onPress={() => link.trim() && openLink(link.trim())}>
-                  <Text style={s.primaryText}>Play link</Text>
-                </Pressable>
-              </View>
-              {!!problem && <Text style={s.problem} accessibilityRole="alert">{problem}</Text>}
-              <Pressable accessibilityRole="button" style={({ pressed }) => [s.secondary, pressed && { backgroundColor: '#17181c' }]} onPress={() => void openFiles()}>
-                <Text style={s.secondaryText}>Open files from this device</Text>
-              </Pressable>
-              <Text style={s.hint}>Pick the .srt or .vtt file together with the video for subtitles.</Text>
-              {recent.length > 0 && (
-                <View style={{ marginTop: 28 }}>
-                  <View style={s.between}>
-                    <Text style={s.section}>Recent links</Text>
-                    <Pressable accessibilityRole="button" hitSlop={12} onPress={() => remember([])}><Text style={{ color: '#a09d96' }}>Clear</Text></Pressable>
-                  </View>
-                  {recent.map((url) => (
-                    <Pressable key={url} accessibilityRole="button" style={s.recent} onPress={() => openLink(url)}>
-                      <Text numberOfLines={1} style={{ color: '#a09d96', fontSize: 15 }}>{url.replace(/^https?:\/\//, '')}</Text>
-                    </Pressable>
-                  ))}
-                </View>
-              )}
-            </ScrollView>
-          </KeyboardAvoidingView>
-        </SafeAreaView>
+    <View style={{ flex: 1, backgroundColor: c.bg }}>
+      {/* Kept while a video plays, so closing it returns to the same place in the list. */}
+      <View style={[{ flex: 1 }, playing && { display: 'none' }]}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+          <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1 }}>
+            {visited.map((id) => <View key={id} style={[{ flex: 1 }, tab !== id && { display: 'none' }]}>{screens[id]}</View>)}
+          </SafeAreaView>
+        </KeyboardAvoidingView>
+        <TabBar tab={tab} onTab={show} />
+      </View>
+      {playing && <View style={StyleSheet.absoluteFill}><VideoPlayer player={player} presentation="screen" onClose={() => { player.setFullscreen(false); player.unload(); }} /></View>}
+      {problem && !playing && (
+        <Sheet title={problem.text} onClose={() => setProblem(null)}>
+          {problem.again && <Option icon="file" label="Choose the file" onPress={() => { const run = problem.again!; setProblem(null); run(); }} />}
+          <Option icon="close" label="Close" onPress={() => setProblem(null)} />
+        </Sheet>
       )}
-    </SafeAreaProvider>
+    </View>
   );
 }
-
-const s = StyleSheet.create({
-  page: { flex: 1, backgroundColor: '#0c0d10' },
-  inner: { flexGrow: 1, justifyContent: 'center', padding: 24, width: '100%', maxWidth: 620, alignSelf: 'center' },
-  brand: { color: '#ffb23e', fontSize: 17, fontWeight: '700', marginBottom: 36 },
-  heading: { color: '#f3f1ec', fontSize: 38, lineHeight: 42, fontWeight: '700', letterSpacing: -1.2, marginBottom: 24 },
-  field: { borderWidth: 1, borderColor: '#2c2e35', borderRadius: 18, backgroundColor: '#17181c', padding: 7 },
-  input: { color: '#f3f1ec', fontSize: 16, paddingHorizontal: 12, paddingVertical: 14 },
-  primary: { backgroundColor: '#ffb23e', borderRadius: 12, alignItems: 'center', paddingVertical: 14 },
-  primaryText: { color: '#1d1203', fontWeight: '700', fontSize: 16 },
-  problem: { color: '#ff9d8a', padding: 12, fontSize: 15 },
-  secondary: { marginTop: 14, borderWidth: 1, borderColor: '#2c2e35', borderRadius: 18, alignItems: 'center', paddingVertical: 17 },
-  secondaryText: { color: '#f3f1ec', fontWeight: '600', fontSize: 16 },
-  hint: { color: '#a09d96', padding: 12, fontSize: 14, lineHeight: 20 },
-  between: { flexDirection: 'row', justifyContent: 'space-between', paddingBottom: 10 },
-  section: { color: '#f3f1ec', fontWeight: '700' },
-  recent: { borderTopWidth: 1, borderTopColor: '#2c2e35', paddingVertical: 14 },
-});

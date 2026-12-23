@@ -1,6 +1,7 @@
 import { Player, type PlayerOptions } from '@lumen-player/core';
 import * as Battery from 'expo-battery';
 import { useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import { ExpoVideoEngine } from './engine';
 
 export * from '@lumen-player/core';
@@ -16,6 +17,9 @@ export function createPlayer(options?: PlayerOptions): Player {
     const sub = Battery.addLowPowerModeListener(({ lowPowerMode }) => report(lowPowerMode));
     player.on('destroy', () => sub.remove());
   } catch { /* not offered on every platform */ }
+  // The system may end the app at any time once it is in the background.
+  const app = AppState.addEventListener('change', (state) => { if (state === 'active') player.reconnectNow(); else player.save(); });
+  player.on('destroy', () => app.remove());
   return player;
 }
 

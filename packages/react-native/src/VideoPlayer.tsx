@@ -1,12 +1,13 @@
 import {
-  clamp, fill, formatTime, icons, markerAction, menuRows, menuTitle, shallowEqual,
+  clamp, fill, formatTime, icons, markerAction, menuParent, menuRows, menuState, menuTitle, offersAudio, offersSubtitles, shallowEqual,
   type IconName, type MenuPage, type Player, type PlayerState,
 } from '@lumen-player/core';
 import * as Orientation from 'expo-screen-orientation';
 import { VideoAirPlayButton, VideoView } from 'expo-video';
 import { memo, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import {
-  Animated, BackHandler, Image, Modal, PanResponder, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, View,
+  ActivityIndicator, Animated, BackHandler, Image, KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text,
+  TextInput, View,
   type GestureResponderEvent, type StyleProp, type ViewStyle,
 } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -110,7 +111,7 @@ function Surface({ player, edge, onClose, children }: { player: Player; edge: bo
       {!s.pip && (
         <>
           <Cues player={player} raised={s.visible && !s.locked} />
-          <Gestures player={player} />
+          <Gestures player={player} edge={edge} pad={pad} />
           {children}
           {s.busy && <Spinner color={theme.accent} />}
           {s.status === 'error' && s.error
@@ -118,7 +119,8 @@ function Surface({ player, edge, onClose, children }: { player: Player; edge: bo
             : s.status !== 'idle' && (s.locked
               ? s.visible && <Unlock player={player} bottom={pad.bottom} />
               // Unmounted while hidden, so playing a film costs no rendering at all.
-              : s.visible && <Controls player={player} pad={pad} busy={s.busy} onMenu={open} onClose={onClose} />)}
+              : s.visible && <Controls player={player} edge={edge} pad={pad} busy={s.busy} onMenu={open} onClose={onClose} />)}
+          <Notice player={player} />
           {!s.locked && <Skip player={player} pad={pad} />}
           {menu && s.status !== 'error' && <Menu player={player} page={menu} opener={opener.current} pad={pad} onPage={setMenu} />}
         </>
@@ -149,13 +151,16 @@ function Button({ player, icon, label, onPress, size = 24, active, disabled, bad
 
 interface Pad { top: number; bottom: number; left: number; right: number }
 
-function Controls({ player, pad, busy, onMenu, onClose }: { player: Player; pad: Pad; busy: boolean; onMenu(p: MenuPage): void; onClose?: () => void }) {
+function Controls({ player, edge, pad, busy, onMenu, onClose }: { player: Player; edge: boolean; pad: Pad; busy: boolean; onMenu(p: MenuPage): void; onClose?: () => void }) {
   const s = usePlayerState(player, (x) => ({
-    item: x.item, on: x.wantsPlay, ended: x.ended, started: x.started, many: x.playlist.length > 1, index: x.index, texts: x.textTracks.length > 0,
+    item: x.item, on: x.wantsPlay, ended: x.ended, started: x.started, many: x.playlist.length > 1, index: x.index, texts: x.textTracks.length, audios: x.audioTracks.length,
     text: x.textTrackId !== null, fit: x.fit, full: x.fullscreen, custom: x.customControls,
   }));
   const { config, labels: l } = player;
-  const { theme, controls: c, seekStep } = config;
+  const { theme, controls: c, seekStep } = config, low = config.layout.seekButtons === 'bottom';
+  const step = (dir: 1 | -1, size: number) => (
+    <Button player={player} icon={dir < 0 ? icons.back : icons.forward} label={fill(dir < 0 ? l.back : l.forward, seekStep)} size={size} badge={String(seekStep)} onPress={() => player.seekBy(dir * seekStep)} />
+  );
   const color = { color: theme.foreground, fontFamily: theme.fontFamily ?? undefined };
   const opacity = useRef(new Animated.Value(0)).current;
   useEffect(() => { Animated.timing(opacity, { toValue: 1, duration: 140, useNativeDriver: true }).start(); }, [opacity]);
@@ -179,7 +184,7 @@ function Controls({ player, pad, busy, onMenu, onClose }: { player: Player; pad:
 
       <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, styles.middle]}>
         {c.playlist && s.many && <Button player={player} icon={icons.previous} label={l.previous} size={28} disabled={!player.hasPrevious} onPress={() => player.previous()} />}
-        {c.seekButtons && <Button player={player} icon={icons.back} label={fill(l.back, seekStep)} size={38} badge={String(seekStep)} onPress={() => player.seekBy(-seekStep)} />}
+        {c.seekButtons && !low && step(-1, 38)}
         <View style={busy && { opacity: 0 }} pointerEvents={busy ? 'none' : 'auto'}>
           {s.started
             ? <Button player={player} icon={icons[playIcon]} label={playLabel} size={54} onPress={() => player.toggle()} />
@@ -190,14 +195,17 @@ function Controls({ player, pad, busy, onMenu, onClose }: { player: Player; pad:
               </Pressable>
             )}
         </View>
-        {c.seekButtons && <Button player={player} icon={icons.forward} label={fill(l.forward, seekStep)} size={38} badge={String(seekStep)} onPress={() => player.seekBy(seekStep)} />}
+        {c.seekButtons && !low && step(1, 38)}
         {c.playlist && s.many && <Button player={player} icon={icons.next} label={l.next} size={28} disabled={!player.hasNext} onPress={() => player.next()} />}
       </View>
 
+      {edge && c.sideSliders && <><Rail player={player} side="left" pad={pad} /><Rail player={player} side="right" pad={pad} /></>}
+
       <View pointerEvents="box-none" style={[styles.bottom, { paddingBottom: pad.bottom + 4, paddingLeft: pad.left + 8, paddingRight: pad.right + 8 }]}>
-        <Timeline player={player}>
+        <Timeline player={player} start={c.seekButtons && low && <>{step(-1, 30)}{step(1, 30)}</>}>
           {custom('bottom')}
-          {c.subtitles && s.texts && <Button player={player} icon={icons.subtitles} label={l.subtitles} active={s.text} onPress={() => onMenu('subtitles')} />}
+          {offersSubtitles(player) && <Button player={player} icon={icons.subtitles} label={l.subtitles} active={s.text} onPress={() => onMenu('subtitles')} />}
+          {offersAudio(player) && <Button player={player} icon={icons.audio} label={l.audio} onPress={() => onMenu('audio')} />}
           {c.settings && <Button player={player} icon={icons.settings} label={l.settings} onPress={() => onMenu('root')} />}
           {c.fit && s.full && <Button player={player} icon={icons.fit} label={s.fit === 'cover' ? l.fitScreen : l.fill} active={s.fit === 'cover'} onPress={() => player.setFit(s.fit === 'cover' ? 'contain' : 'cover')} />}
           {c.pip && player.engine.features.pip && <Button player={player} icon={icons.pip} label={l.pip} onPress={() => void Promise.resolve(player.setPip(true)).catch(() => {})} />}
@@ -220,7 +228,34 @@ const Scrim = memo(() => (
   </Svg>
 ));
 
-function Timeline({ player, children }: { player: Player; children: ReactNode }) {
+/** Shows the level; the swipe that changes it is handled by `Gestures` underneath. */
+function Rail({ player, side, pad }: { player: Player; side: 'left' | 'right'; pad: Pad }) {
+  const value = usePlayerState(player, (s) => (side === 'left' ? s.brightness : s.muted ? 0 : s.volume));
+  const { theme, controls, labels } = player.config, { features } = player.engine;
+  if (side === 'left' ? !features.brightness || !controls.brightness : !features.volume) return null;
+  const set = (v: number) => (side === 'left' ? player.setBrightness(v) : player.setVolume(v));
+  return (
+    <View pointerEvents="none" style={[styles.rail, side === 'left' ? { left: pad.left + 14 } : { right: pad.right + 14 }]}
+      accessible accessibilityRole="adjustable" accessibilityLabel={side === 'left' ? labels.brightness : labels.volume} accessibilityValue={{ min: 0, max: 100, now: Math.round(value * 100) }}
+      accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]} onAccessibilityAction={(e) => set(value + (e.nativeEvent.actionName === 'increment' ? 0.1 : -0.1))}>
+      <View style={styles.groove}><View style={{ height: `${value * 100}%`, backgroundColor: theme.foreground }} /></View>
+      <Icon path={side === 'left' ? icons.sun : value === 0 ? icons.volumeOff : icons.volume} size={22 * theme.scale} color={theme.foreground} />
+    </View>
+  );
+}
+
+function Notice({ player }: { player: Player }) {
+  const [text, setText] = useState('');
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const off = player.on('notice', (t) => { setText(t); clearTimeout(timer); timer = setTimeout(() => setText(''), 2200); });
+    return () => { off(); clearTimeout(timer); };
+  }, [player]);
+  if (!text) return null;
+  return <View pointerEvents="none" accessibilityLiveRegion="polite" style={[styles.hint, { alignSelf: 'center', top: '14%' }]}><Text style={styles.hintText}>{text}</Text></View>;
+}
+
+function Timeline({ player, start, children }: { player: Player; start: ReactNode; children: ReactNode }) {
   const s = usePlayerState(player, (x) => ({ time: x.currentTime, duration: x.duration, buffered: x.bufferedEnd, live: x.isLive, chapters: x.item?.chapters }));
   const [drag, setDrag] = useState<number | null>(null);
   const width = useRef(1), origin = useRef(0), latest = useRef(0);
@@ -249,6 +284,7 @@ function Timeline({ player, children }: { player: Player; children: ReactNode })
   const text = { color: theme.foreground, fontSize: 13 * theme.scale, fontVariant: ['tabular-nums' as const], fontFamily: theme.fontFamily ?? undefined };
   return (
     <>
+      {controls.time && !!start && !s.live && <Text style={[text, styles.clock]}>{formatTime(at, long)}<Text style={{ opacity: 0.65 }}> / {formatTime(s.duration, long)}</Text></Text>}
       {drag !== null && (
         <Text style={[text, styles.bubble, { backgroundColor: theme.surface }]}>{chapter ? `${chapter.title} · ` : ''}{formatTime(drag, long)}</Text>
       )}
@@ -266,9 +302,10 @@ function Timeline({ player, children }: { player: Player; children: ReactNode })
         <View pointerEvents="none" style={[styles.knob, { left: pct(at), backgroundColor: theme.accent, transform: [{ scale: drag === null ? 1 : 1.4 }] }]} />
       </View>
       <View style={styles.row} pointerEvents="box-none">
+        {start}
         {controls.time && (s.live
           ? <View style={[styles.row, { gap: 7, paddingLeft: 8 }]}><View style={styles.live} /><Text style={[text, { fontWeight: '700' }]}>{player.labels.live}</Text></View>
-          : <Text style={[text, { paddingLeft: 8 }]}>{formatTime(at, long)}<Text style={{ opacity: 0.65 }}> / {formatTime(s.duration, long)}</Text></Text>)}
+          : !start && <Text style={[text, { paddingLeft: 8 }]}>{formatTime(at, long)}<Text style={{ opacity: 0.65 }}> / {formatTime(s.duration, long)}</Text></Text>)}
         <View style={styles.fill} pointerEvents="none" />
         {children}
       </View>
@@ -276,10 +313,30 @@ function Timeline({ player, children }: { player: Player; children: ReactNode })
   );
 }
 
-/** Tap for controls, double-tap a side to skip, hold to speed up. */
-function Gestures({ player }: { player: Player }) {
+/** Tap for controls, double-tap a side to skip, hold to speed up, swipe the sides for brightness and volume. */
+function Gestures({ player, edge, pad }: { player: Player; edge: boolean; pad: Pad }) {
   const [hint, setHint] = useState<{ text: string; side: 'left' | 'right' | 'mid' } | null>(null);
-  const width = useRef(1), last = useRef(0), taps = useRef(0);
+  const width = useRef(1), height = useRef(1), last = useRef(0), taps = useRef(0);
+  const [side, setSide] = useState<'left' | 'right' | null>(null);
+  const swipe = useMemo(() => {
+    let from = 0, at: 'left' | 'right' = 'left';
+    const end = () => setSide(null);
+    return PanResponder.create({
+      onMoveShouldSetPanResponder: (e, g) => {
+        const { gestures, controls } = player.config, s = player.getState(), y = g.y0 / height.current;
+        at = g.x0 < width.current / 2 ? 'left' : 'right';
+        const on = at === 'left' ? gestures.brightness && controls.brightness && !!player.engine.features.brightness : gestures.volume && player.engine.features.volume;
+        // Only when the player fills the screen: inside a page, swipes scroll. The edges belong to the system.
+        return edge && on && !s.locked && e.nativeEvent.touches.length === 1 && y > 0.08 && y < 0.94 && Math.abs(g.dy) > 12 && Math.abs(g.dy) > Math.abs(g.dx) * 1.5;
+      },
+      onPanResponderGrant: () => { const s = player.getState(); from = at === 'left' ? s.brightness : s.muted ? 0 : s.volume; setSide(at); },
+      onPanResponderMove: (_e, g) => {
+        const v = clamp(from - g.dy / (height.current * 0.7), 0, 1);
+        if (at === 'left') player.setBrightness(v); else player.setVolume(v);
+      },
+      onPanResponderRelease: end, onPanResponderTerminate: end,
+    });
+  }, [player, edge]);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => { clearTimeout(timer.current); player.boost(null); }, [player]);
 
@@ -307,9 +364,12 @@ function Gestures({ player }: { player: Player }) {
   };
   return (
     <>
-      <Pressable style={StyleSheet.absoluteFill} accessible={false} onLayout={(e) => { width.current = e.nativeEvent.layout.width || 1; }}
+      <View style={StyleSheet.absoluteFill} {...swipe.panHandlers} onLayout={(e) => { width.current = e.nativeEvent.layout.width || 1; height.current = e.nativeEvent.layout.height || 1; }}>
+      <Pressable style={StyleSheet.absoluteFill} accessible={false}
         onPress={press} onLongPress={boost} delayLongPress={450}
         onPressOut={() => { if (hint?.side === 'mid') { player.boost(null); setHint(null); } }} />
+      </View>
+      {side && <Rail player={player} side={side} pad={pad} />}
       {hint && (
         <View pointerEvents="none" style={[styles.hint, hint.side === 'left' ? { left: '12%', top: '44%' } : hint.side === 'right' ? { right: '12%', top: '44%' } : { alignSelf: 'center', top: '14%' }]}>
           <Text style={styles.hintText}>{hint.text}</Text>
@@ -340,7 +400,7 @@ function Skip({ player, pad }: { player: Player; pad: Pad }) {
   const { theme } = player.config;
   return (
     <Pressable accessibilityRole="button" onPress={action.run}
-      style={({ pressed }) => [styles.skip, { right: pad.right + 16, bottom: pad.bottom + 92 * theme.scale, borderRadius: theme.radius, backgroundColor: pressed ? theme.accent : theme.foreground }]}>
+      style={({ pressed }) => [styles.skip, { right: pad.right + (player.config.controls.sideSliders ? 68 : 16), bottom: pad.bottom + 92 * theme.scale, borderRadius: theme.radius, backgroundColor: pressed ? theme.accent : theme.foreground }]}>
       <Text style={styles.skipText}>{action.label}</Text>
     </Pressable>
   );
@@ -390,17 +450,18 @@ function ErrorCard({ player, message, pad, onClose }: { player: Player; message:
 }
 
 function Menu({ player, page, opener, pad, onPage }: { player: Player; page: MenuPage; opener: MenuPage; pad: Pad; onPage(p: MenuPage | null): void }) {
-  usePlayerState(player, (s) => [s.qualities, s.qualityId, s.activeHeight, s.rate, s.audioTracks, s.audioTrackId, s.textTracks, s.textTrackId, s.textOffset, s.textScale, s.powerSave]);
+  usePlayerState(player, menuState);
+  useEffect(() => { if (page === 'subtitleSearch' && player.getState().subtitleSearch.status === 'idle') void player.searchSubtitles(); }, [page, player]);
   const { theme } = player.config;
   const text = { color: theme.foreground, fontSize: 15, fontFamily: theme.fontFamily ?? undefined };
   const row = ({ pressed }: { pressed: boolean }) => [styles.item, pressed && styles.pressed];
-  const back = () => onPage(page === opener ? null : opener);
+  const back = () => onPage(page === opener ? null : menuParent(page));
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => { back(); return true; });
     return () => sub.remove();
   });
   return (
-    <View style={StyleSheet.absoluteFill}>
+    <KeyboardAvoidingView behavior="padding" style={[StyleSheet.absoluteFill, { justifyContent: 'flex-end' }]}>
       <Pressable style={[StyleSheet.absoluteFill, styles.dim]} accessibilityLabel={player.labels.close} onPress={() => onPage(null)} />
       <View style={[styles.sheet, { backgroundColor: theme.surface, borderTopLeftRadius: theme.radius * 1.4, borderTopRightRadius: theme.radius * 1.4, paddingBottom: pad.bottom + 6 }]}>
         <View style={styles.sheetHead}>
@@ -408,7 +469,7 @@ function Menu({ player, page, opener, pad, onPage }: { player: Player; page: Men
           <Text accessibilityRole="header" style={[text, { flex: 1, fontWeight: '700', paddingLeft: page === opener ? 14 : 0 }]}>{menuTitle(player, page)}</Text>
           <Button player={player} icon={icons.close} label={player.labels.close} size={20} onPress={() => onPage(null)} />
         </View>
-        <ScrollView bounces={false} contentContainerStyle={{ paddingHorizontal: 6 }}>
+        <ScrollView key={page} bounces={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 6 }}>
           {menuRows(player, page).map((r) => {
             switch (r.kind) {
               case 'link': return (
@@ -418,9 +479,9 @@ function Menu({ player, page, opener, pad, onPage }: { player: Player; page: Men
                 </Pressable>
               );
               case 'choice': return (
-                <Pressable key={r.id} accessibilityRole="radio" accessibilityState={{ checked: r.selected }} style={row} onPress={r.select}>
-                  <View style={{ width: 20 }}>{r.selected && <Icon path={icons.check} size={18} color={theme.accent} />}</View>
-                  <Text style={[text, styles.grow]}>{r.label}</Text>{r.detail && <Text style={[text, styles.value]}>{r.detail}</Text>}
+                <Pressable key={r.id} accessibilityRole="radio" accessibilityState={{ checked: r.selected }} style={row} onPress={() => { r.select(); if (r.page) onPage(r.page); }}>
+                  <View style={{ width: 20 }}>{r.busy ? <ActivityIndicator size="small" color={theme.accent} /> : r.selected && <Icon path={icons.check} size={18} color={theme.accent} />}</View>
+                  <Text numberOfLines={2} style={[text, styles.grow]}>{r.label}</Text>{!!r.detail && <Text style={[text, styles.value]}>{r.detail}</Text>}
                 </Pressable>
               );
               case 'toggle': return (
@@ -429,6 +490,13 @@ function Menu({ player, page, opener, pad, onPage }: { player: Player; page: Men
                   <View style={[styles.switch, { backgroundColor: r.on ? theme.accent : 'rgba(255,255,255,0.25)', alignItems: r.on ? 'flex-end' : 'flex-start' }]}><View style={styles.thumb} /></View>
                 </Pressable>
               );
+              case 'action': return (
+                <Pressable key={r.id} accessibilityRole="button" style={row} onPress={r.run}>
+                  <Text style={[text, styles.grow]}>{r.label}</Text>{!!r.value && <Text style={[text, styles.value]}>{r.value}</Text>}
+                </Pressable>
+              );
+              case 'note': return <Text key={r.id} style={[text, styles.note]}>{r.text}</Text>;
+              case 'input': return <Ask key={r.id} player={player} row={r} />;
               case 'stepper': return (
                 <View key={r.id} style={styles.item}>
                   <Text style={[text, styles.grow]}>{r.label}</Text>
@@ -441,6 +509,22 @@ function Menu({ player, page, opener, pad, onPage }: { player: Player; page: Men
           })}
         </ScrollView>
       </View>
+    </KeyboardAvoidingView>
+  );
+}
+
+function Ask({ player, row }: { player: Player; row: Extract<ReturnType<typeof menuRows>[number], { kind: 'input' }> }) {
+  const [value, setValue] = useState(row.value);
+  useEffect(() => setValue(row.value), [row.value]);
+  const { theme } = player.config;
+  const submit = () => { if (value.trim()) row.submit(value.trim()); };
+  return (
+    <View style={[styles.item, { paddingVertical: 6 }]}>
+      <TextInput value={value} onChangeText={setValue} onSubmitEditing={submit} accessibilityLabel={row.label} placeholder={row.label} placeholderTextColor="rgba(255,255,255,0.5)"
+        autoCorrect={false} autoCapitalize="none" returnKeyType="search" style={[styles.input, { color: theme.foreground, borderRadius: theme.radius * 0.7 }]} />
+      <Pressable accessibilityRole="button" onPress={submit} style={{ backgroundColor: theme.accent, borderRadius: theme.radius * 0.7, paddingHorizontal: 16, paddingVertical: 11 }}>
+        <Text style={{ color: theme.onAccent, fontWeight: '700' }}>{row.button}</Text>
+      </Pressable>
     </View>
   );
 }
@@ -477,10 +561,15 @@ const styles = StyleSheet.create({
   unlock: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
   unlockButton: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 18, paddingVertical: 12 },
   dim: { backgroundColor: 'rgba(0,0,0,0.45)' },
-  sheet: { position: 'absolute', bottom: 0, alignSelf: 'center', width: '100%', maxWidth: 460, maxHeight: '88%' },
+  sheet: { alignSelf: 'center', width: '100%', maxWidth: 460, maxHeight: '88%' },
   sheetHead: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, paddingTop: 4 },
   item: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 46, paddingHorizontal: 14, borderRadius: 10 },
   grow: { flex: 1 },
+  note: { opacity: 0.72, fontSize: 14, lineHeight: 20, paddingHorizontal: 14, paddingVertical: 8 },
+  input: { flex: 1, backgroundColor: 'rgba(255,255,255,0.1)', paddingHorizontal: 12, paddingVertical: 10, fontSize: 15 },
+  rail: { position: 'absolute', top: '22%', bottom: '32%', maxHeight: 220, width: 30, alignItems: 'center', gap: 10 },
+  groove: { flex: 1, width: 4, borderRadius: 4, overflow: 'hidden', justifyContent: 'flex-end', backgroundColor: 'rgba(255,255,255,0.28)' },
+  clock: { paddingLeft: 10 },
   value: { opacity: 0.62, maxWidth: '55%' },
   switch: { width: 40, height: 24, borderRadius: 12, padding: 3 },
   thumb: { width: 18, height: 18, borderRadius: 9, backgroundColor: '#fff' },

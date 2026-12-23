@@ -1,8 +1,8 @@
 import {
-  browserFiles, createPlayer, getSetting, icons, localStorageAdapter, openFiles, openSubtitles, settingGroups, withSetting,
+  browserFiles, createPlayer, getSetting, historyLabel, icons, localStorageAdapter, openFiles, openSubtitles, settingGroups, withSetting,
   type HistoryEntry, type PlayerOptions, type PlayerPlugin,
 } from '@lumen-player/web';
-import { createLibrary, el, glyph, progress, stopped } from './library';
+import { createLibrary, el, glyph, progress } from './library';
 import { samples } from './samples';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -100,7 +100,7 @@ async function renderHome() {
   $('recent').hidden = !list.length;
   $('recent').querySelector('ul')!.replaceChildren(...list.slice(0, allHistory ? undefined : short).map((e) => el('li', { class: 'file' },
     el('button', { type: 'button', title: e.title ?? '', onclick: () => void reopen(e) }, glyph(e.finished ? 'check' : 'play'),
-      el('span', { class: 'what' }, el('b', {}, e.title ?? 'Video'), el('small', { class: 'seen' }, stopped(e)), progress(e))),
+      el('span', { class: 'what' }, el('b', {}, e.title ?? 'Video'), el('small', { class: 'seen' }, historyLabel(e)), progress(e))),
     el('button', { type: 'button', class: 'x', 'aria-label': `Forget ${e.title ?? 'this video'}`, title: 'Forget', onclick: () => void player.clearHistory(e.key) }, glyph('close')))));
   $('more').hidden = list.length <= short;
   $('more').textContent = allHistory ? 'Show fewer' : `Show all ${list.length}`;

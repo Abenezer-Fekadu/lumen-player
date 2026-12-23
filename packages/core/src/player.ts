@@ -1,5 +1,6 @@
 import { defaultConfig, mergeConfig, type Labels, type PlayerConfig, type PlayerOptions } from './config';
 import { historyKey, readHistory, writeHistory } from './history';
+import { nameTracks } from './languages';
 import { findMarkers, type Marks } from './markers';
 import { parseTitle } from './opensubtitles';
 import { cuesAt, parseCues, type Cue } from './subtitles';
@@ -409,7 +410,7 @@ export class Player {
   private publishAudio() {
     const { tracks, id } = this.engineAudio;
     const external = this.engine.openAudio ? this.externalAudio : [];
-    const own = tracks.length || !external.length ? tracks : [{ id: 'main', label: this.labels.originalAudio }];
+    const own = tracks.length || !external.length ? nameTracks(tracks) : [{ id: 'main', label: this.labels.originalAudio }];
     this.set({
       audioTracks: [...own, ...external.map((t, i) => ({ id: `ext:${i}`, label: t.label, language: t.language }))],
       audioTrackId: this.companionId ?? id ?? own[0]?.id ?? null,
@@ -565,7 +566,7 @@ export class Player {
   private syncTextTracks() {
     const textTracks = [
       ...this.externalTracks.map((t, i) => ({ id: `ext:${i}`, label: t.label, language: t.language })),
-      ...this.state.engineTextTracks.map((t) => ({ ...t, id: `eng:${t.id}` })),
+      ...nameTracks(this.state.engineTextTracks).map((t) => ({ ...t, id: `eng:${t.id}` })),
     ];
     this.set({ textTracks });
     if (this.textDecided || !textTracks.length) return;

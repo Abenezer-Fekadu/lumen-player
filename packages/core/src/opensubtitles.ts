@@ -73,15 +73,6 @@ export function openSubtitles({ apiKey, storage, appName = 'LumenPlayer v0.1', b
   };
 }
 
-/** Code and own name, for the search page. */
-export const subtitleLanguages: [string, string][] = [
-  ['am', 'አማርኛ'], ['ar', 'العربية'], ['bn', 'বাংলা'], ['cs', 'Čeština'], ['da', 'Dansk'], ['de', 'Deutsch'], ['el', 'Ελληνικά'], ['en', 'English'],
-  ['es', 'Español'], ['fa', 'فارسی'], ['fi', 'Suomi'], ['fr', 'Français'], ['he', 'עברית'], ['hi', 'हिन्दी'], ['hu', 'Magyar'], ['id', 'Indonesia'],
-  ['it', 'Italiano'], ['ja', '日本語'], ['ko', '한국어'], ['nl', 'Nederlands'], ['no', 'Norsk'], ['pl', 'Polski'], ['pt-br', 'Português (Brasil)'],
-  ['pt-pt', 'Português'], ['ro', 'Română'], ['ru', 'Русский'], ['so', 'Soomaali'], ['sv', 'Svenska'], ['sw', 'Kiswahili'], ['th', 'ไทย'], ['tr', 'Türkçe'],
-  ['uk', 'Українська'], ['vi', 'Tiếng Việt'], ['zh-cn', '中文 (简体)'],
-];
-
 /** Reads what a release-style name is about: `Some.Show.S01E02.1080p.WEB` is "Some Show", season 1, episode 2. */
 export function parseTitle(name: string): { title: string; season?: number; episode?: number; year?: number } {
   const clean = name.replace(/\.(mkv|mp4|avi|mov|webm|m4v|ts)$/i, '').replace(/[._]+/g, ' ').replace(/\[[^\]]*\]/g, ' ').trim();

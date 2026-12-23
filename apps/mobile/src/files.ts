@@ -1,0 +1,62 @@
+import type { ExternalAudioTrack, ExternalTextTrack, FileAdapter, MediaItem, PlayerPlugin } from '@lumen-player/react-native';
+import { addressOf, nameOf, open, pickFiles, readText, saveText } from './device';
+import { base, byName, isAudio, isSubtitle, type Entry, type Near, type Place } from './model';
+
+const language = (name: string) => /\.([a-z]{2,3})$/i.exec(base(name))?.[1]?.toLowerCase();
+
+/** Subtitle and audio files that go with a video: same start of the name, or everything when it is the only video. */
+async function sidecars(video: string, near: Near[], only: boolean): Promise<{ textTracks: ExternalTextTrack[]; audioTracks: ExternalAudioTrack[] }> {
+  const mine = near.filter((f) => only || base(f.name).toLowerCase().startsWith(base(video).toLowerCase()));
+  const texts = await Promise.all(mine.filter((f) => isSubtitle(f.name)).map(async (f): Promise<ExternalTextTrack | null> => {
+    try { return { label: base(f.name), language: language(f.name), content: await readText(f.uri), default: true }; } catch { return null; }
+  }));
+  return { textTracks: texts.filter((t) => t !== null), audioTracks: mine.filter((f) => isAudio(f.name)).map((f) => ({ label: base(f.name), language: language(f.name), src: f.uri })) };
+}
+
+/** Lets viewers add subtitle and audio files from the player's menus, and save subtitles. */
+export const deviceFiles: FileAdapter = {
+  async pick(kind) {
+    const audio = kind === 'audio', right = ((await pickFiles(audio ? 'audio' : 'subtitles')) ?? []).filter((f) => (audio ? isAudio(f.name) : isSubtitle(f.name)));
+    return Promise.all(right.map(async (f) => (audio ? { name: f.name, src: f.uri } : { name: f.name, content: await readText(f.uri) })));
+  },
+  save: saveText,
+};
+
+/** Videos chosen in the system's file picker, with the subtitle and audio files chosen along with them. */
+export async function pickVideos(): Promise<MediaItem[] | null> {
+  const picked = await pickFiles('video');
+  if (!picked) return null;
+  let videos = picked.filter((a) => !isSubtitle(a.name) && !isAudio(a.name)), near = picked.filter((a) => !videos.includes(a));
+  if (!videos.length) { videos = near.filter((a) => isAudio(a.name)); near = near.filter((a) => isSubtitle(a.name)); } // music on its own
+  return Promise.all(videos.sort(byName).map(async (a): Promise<MediaItem> => ({
+    src: a.uri, type: 'file', title: base(a.name), id: `file:${a.name}:${a.size}`, ...(await sidecars(a.name, near, videos.length === 1)),
+  })));
+}
+
+// Real addresses are looked up when a video plays, so a list of hundreds opens quickly.
+const waiting = new Map<string, { entry: Entry; near: Near[]; only: boolean }>();
+export function toItems(entries: Entry[], near: Near[] = [], place?: Place): MediaItem[] {
+  waiting.clear();
+  return entries.map((entry) => {
+    const src = `lumen-file:${entry.id}`;
+    waiting.set(src, { entry, near, only: entries.length === 1 });
+    return { src, id: entry.id, ref: entry.ref, title: base(entry.name), series: place && `${place.kind}:${place.id}` };
+  });
+}
+export const libraryPlugin: PlayerPlugin = {
+  name: 'library-files',
+  setup: ({ transformItem }) => transformItem(async (item) => {
+    const found = waiting.get(item.src);
+    return found ? { ...item, src: await addressOf(found.entry), type: 'file', ...(await sidecars(found.entry.name, found.near, found.only)) } : item;
+  }),
+};
+
+/** The videos to continue with from a history entry, or null when they are gone or no longer allowed. */
+export async function reopen(ref: string): Promise<{ items: MediaItem[]; index: number } | null> {
+  try {
+    if (ref.startsWith('media:')) return { items: toItems([{ id: ref, ref, name: await nameOf(ref.slice(6)) }]), index: 0 };
+    const [place, name] = JSON.parse(ref.slice(7)) as [Place, string];
+    const { entries, near } = await open(place), index = entries.findIndex((e) => e.name === name);
+    return index < 0 ? null : { items: toItems(entries, near, place), index };
+  } catch { return null; }
+}

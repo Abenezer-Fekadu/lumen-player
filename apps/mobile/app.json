@@ -13,7 +13,7 @@
     "android": {
       "package": "app.lumen.player",
       "adaptiveIcon": { "foregroundImage": "./assets/icon-foreground.png", "backgroundColor": "#ffb23e" },
-      "blockedPermissions": ["android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE", "android.permission.SYSTEM_ALERT_WINDOW"],
+      "blockedPermissions": ["android.permission.WRITE_EXTERNAL_STORAGE", "android.permission.SYSTEM_ALERT_WINDOW"],
       "intentFilters": [
         { "action": "VIEW", "category": ["DEFAULT", "BROWSABLE"], "data": [{ "scheme": "content", "mimeType": "video/*" }, { "scheme": "file", "mimeType": "video/*" }] },
         { "action": "VIEW", "category": ["DEFAULT", "BROWSABLE"], "data": [
@@ -24,7 +24,11 @@
     "plugins": [
       ["expo-video", { "supportsBackgroundPlayback": true, "supportsPictureInPicture": true }],
       ["expo-build-properties", { "android": { "usesCleartextTraffic": true } }],
-      "expo-screen-orientation"
+      "expo-screen-orientation",
+      ["expo-media-library", {
+        "granularPermissions": ["video"], "preventAutomaticLimitedAccessAlert": true, "savePhotosPermission": false,
+        "photosPermission": "Lumen lists the videos in your photo library so you can play them here."
+      }]
     ]
   }
 }

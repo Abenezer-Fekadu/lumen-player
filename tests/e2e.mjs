@@ -355,7 +355,7 @@ test('library: folders, order, dubbed audio, where it stopped, reload', async (p
   assert.equal(await page.evaluate(() => document.querySelector('lumen-player').shadowRoot.querySelector('video').muted), true);
   await t.do((p) => p.unload());
   await page.locator('#library .seen').waitFor();
-  assert.match(await page.locator('#library .seen').textContent(), /Stopped at 0:2\d of 0:40, now/);
+  assert.match(await page.locator('#library .seen').textContent(), /Stopped at 0:2\d of 0:40, just now/);
   await page.locator('#library').scrollIntoViewIfNeeded();
   await t.shot('library');
   await page.reload();

@@ -1,4 +1,4 @@
-import { subtitleLanguages } from './opensubtitles';
+import { subtitleLanguages } from './languages';
 
 /** A settings screen as data, so each app only decides how a row looks. Paths point into `PlayerConfig`. */
 export type SettingField = { path: string; label: string } & (

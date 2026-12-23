@@ -1,4 +1,4 @@
-import { belongs, icons, isAudio, isSubtitle, isVideo, formatTime, readSubtitle, type HistoryEntry, type IconName, type MediaItem, type Player, type PlayerPlugin } from '@lumen-player/web';
+import { belongs, icons, isAudio, isSubtitle, isVideo, historyLabel, readSubtitle, type HistoryEntry, type IconName, type MediaItem, type Player, type PlayerPlugin } from '@lumen-player/web';
 
 // ---- small helpers ----
 type Child = Node | string | null | false | undefined;
@@ -17,15 +17,7 @@ export const glyph = (name: IconName) => {
   return t.content.firstChild!;
 };
 const base = (name: string) => name.replace(/\.[^.]+$/, '');
-const relative = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
-export function ago(at: number) {
-  const s = (at - Date.now()) / 1000;
-  const [n, unit]: [number, Intl.RelativeTimeFormatUnit] = s > -60 ? [0, 'second'] : s > -3600 ? [s / 60, 'minute'] : s > -86400 ? [s / 3600, 'hour'] : s > -30 * 86400 ? [s / 86400, 'day'] : [s / (30 * 86400), 'month'];
-  return relative.format(Math.round(n), unit);
-}
 const size = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${Math.round(n / 1e6)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
-export const stopped = (e: HistoryEntry) =>
-  e.finished ? `Watched ${ago(e.at)}` : `Stopped at ${formatTime(e.time, e.duration >= 3600)} of ${formatTime(e.duration)}, ${ago(e.at)}`;
 export const progress = (e: HistoryEntry) =>
   el('span', { class: 'progress', 'aria-hidden': 'true' }, el('i', { style: `width:${e.finished ? 100 : Math.min(100, (e.time / Math.max(1, e.duration)) * 100)}%` }));
 
@@ -224,7 +216,7 @@ export function createLibrary(box: HTMLElement, getPlayer: () => Player, say: (t
         ...folders.filter((f) => match(f.name)).map((f) => row('folder', f.name, '', () => void show([...path, f]))),
         ...sorted(rows.filter((r) => match(r.ref.name)), seen).map((r) => {
           const e = seen.get(r.id);
-          return row('file', r.ref.name, e ? stopped(e) : `${size(r.size)}, ${new Date(r.modified).toLocaleDateString()}`, () => play(r.id), e);
+          return row('file', r.ref.name, e ? historyLabel(e) : `${size(r.size)}, ${new Date(r.modified).toLocaleDateString()}`, () => play(r.id), e);
         }),
       ];
     list.replaceChildren(...items);
