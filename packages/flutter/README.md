@@ -17,7 +17,7 @@ Call `controller.dispose()` when done. Your app needs `uses-material-design: tru
 | Pass to `LumenController` | For |
 | --- | --- |
 | `storage` | Resume, `history()`, `LumenController.readHistory(storage)`, intro and outro marks |
-| `subtitleProvider: OpenSubtitles(storage: storage)` | Finding subtitles online, with the viewer's own free API key |
+| `subtitleProvider: PublicSubtitles()` | Finding subtitles online, without an account or key. `OpenSubtitles(apiKey: …)` uses the official API instead |
 | `pickSubtitles`, `pickAudio` | "Add subtitle file" and "Add audio file" in the menus |
 | `saveSubtitles` | Saving a subtitle file |
 

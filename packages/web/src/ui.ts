@@ -1,5 +1,5 @@
 import {
-  clamp, fill, formatTime, icons, markerAction, menuParent, menuRows, menuState, menuTitle, offersAudio, offersSubtitles, parseThumbnails, shallowEqual,
+  clamp, fill, formatTime, icons, markerAction, menuParent, menuRows, menuState, menuTitle, offersAudio, offersEpisodes, offersSubtitles, parseThumbnails, shallowEqual,
   type IconName, type MenuPage, type Player, type Thumbnail,
 } from '@lumen-player/core';
 
@@ -81,6 +81,7 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
     const time = h('div', { class: 'time' });
     const subtitles = button('btn', l.subtitles, icon('subtitles'), () => toggleMenu('subtitles', subtitles));
     const audio = button('btn', l.audio, icon('audio'), () => toggleMenu('audio', audio));
+    const episodes = button('btn', l.episodes, icon('list'), () => toggleMenu('episodes', episodes));
     const settings = button('btn', l.settings, icon('settings'), () => toggleMenu('root', settings));
     const fit = button('btn fit', l.fill, icon('fit'), () => player.setFit(player.getState().fit === 'cover' ? 'contain' : 'cover'));
     const pip = button('btn pip', l.pip, icon('pip'), () => void Promise.resolve(player.setPip(!player.getState().pip)).catch(() => {}));
@@ -216,7 +217,7 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
 
     const surface = h('div', { class: 'surface', style: 'position:absolute;inset:0' });
     const chrome = h('div', { class: 'chrome' },
-      h('div', { class: 'top' }, h('div', { class: 'titles' }, c.title && title, c.title && sub), customTop),
+      h('div', { class: 'top' }, h('div', { class: 'titles' }, c.title && title, c.title && sub), episodes, customTop),
       h('div', { class: 'bar' }, seek,
         h('div', { class: 'row' }, c.playlist && prev, play, c.playlist && next, c.seekButtons && stepButton('btn', -1), c.seekButtons && stepButton('btn', 1),
           c.volume && player.engine.features.volume && vol, c.time && time, h('div', { class: 'spacer' }),
@@ -225,8 +226,34 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
     const rails = h('div', { class: 'rails' }, canDim && (c.sideSliders || config.gestures.brightness) && dimRail.el, canVolume && (c.sideSliders || config.gestures.volume) && volRail.el);
     root.classList.toggle('low', low);
     root.classList.toggle('no-sliders', !c.sideSliders);
-    const layers = [poster, shade, cues, surface, chrome, center, rails, spin, skip, toast, menu, error];
+    const layers: HTMLElement[] = [poster, shade, cues, surface, chrome, center, rails, spin, skip, toast, menu, error];
     root.append(...layers);
+
+    // ---- ambient light: a tiny copy of the picture behind it, once a second and only where there are empty bars ----
+    const glow = h('canvas', { class: 'glow', width: 24, height: 14, hidden: true, 'aria-hidden': 'true' });
+    root.prepend(glow);
+    layers.push(glow);
+    const pen = config.ambient ? glow.getContext('2d') : null;
+    let glowTimer: ReturnType<typeof setInterval> | undefined, bars = false, fresh = true;
+    const draw = () => {
+      if (!pen || !bars || video.readyState < 2 || document.hidden) return;
+      pen.globalAlpha = fresh ? 1 : 0.5; // half of what was there, so that cuts fade
+      fresh = false;
+      try { pen.drawImage(video, 0, 0, glow.width, glow.height); } catch { /* not every stream can be copied */ }
+    };
+    const light = () => {
+      const { videoWidth: vw, videoHeight: vh, fit: how, powerSave, wantsPlay, status, pip: away } = player.getState();
+      const was = bars;
+      bars = !!pen && !powerSave && !away && status === 'ready' && how === 'contain' && vw > 0 && vh > 0 && Math.abs((root.clientWidth / Math.max(1, root.clientHeight)) / (vw / vh) - 1) > 0.02;
+      root.classList.toggle('ambient', bars);
+      glow.hidden = !bars;
+      clearInterval(glowTimer);
+      if (!bars) return;
+      if (!was) fresh = true;
+      draw();
+      if (wantsPlay) glowTimer = setInterval(draw, 1000);
+    };
+    video.addEventListener('seeked', () => { fresh = true; draw(); }, { signal: view.signal });
 
     // ---- menu ----
     let openedBy: HTMLElement | null = null;
@@ -240,8 +267,10 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
             return h('button', { class: 'item', type: 'button', 'data-id': id, onclick: () => openMenu(r.page) },
               h('span', { class: 'grow' }, r.label), h('span', { class: 'val' }, r.value), icon('chevron'));
           case 'choice':
-            return h('button', { class: 'item', type: 'button', role: 'menuitemradio', 'aria-checked': String(r.selected), 'data-id': id, onclick: () => { r.select(); if (r.page) openMenu(r.page); } },
-              h('span', { class: 'tick2' }, r.busy ? h('span', { class: 'busy2' }) : r.selected && icon('check')), h('span', { class: 'grow' }, r.label), r.detail && h('small', {}, r.detail));
+            return h('button', { class: r.picture !== undefined ? 'item episode' : r.detail && r.label.length > 24 ? 'item tall' : 'item', type: 'button', role: 'menuitemradio', 'aria-checked': String(r.selected), 'data-id': id, onclick: () => { r.select(); if (r.closes) closeMenu(); else if (r.page) openMenu(r.page); } },
+              r.picture !== undefined && h('span', { class: 'pic' }, icon('file'), !!r.picture && h('img', { src: r.picture, alt: '', loading: 'lazy' })),
+              h('span', { class: 'grow' }, r.label, (r.picture !== undefined || r.label.length > 24) && !!r.detail && h('small', {}, r.detail)), r.picture === undefined && r.label.length <= 24 && r.detail && h('small', {}, r.detail),
+              h('span', { class: 'tick2' }, r.busy ? h('span', { class: 'busy2' }) : r.selected && icon(r.picture === undefined ? 'check' : 'play')));
           case 'toggle':
             return h('button', { class: 'item', type: 'button', role: 'switch', 'aria-checked': String(r.on), 'data-id': id, onclick: () => r.toggle() },
               h('span', { class: 'grow' }, r.label), h('span', { class: 'switch' }));
@@ -280,7 +309,7 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
       player.hold('menu', true);
       if (p === 'subtitleSearch' && player.getState().subtitleSearch.status === 'idle') void player.searchSubtitles();
       renderMenu();
-      (menu.querySelector<HTMLElement>('[aria-checked=true]') ?? menu.querySelector('button'))?.focus({ preventScroll: true });
+      (menu.querySelector<HTMLElement>('[aria-checked=true]') ?? menu.querySelector('button'))?.focus({ preventScroll: p !== 'episodes' });
     }
     function toggleMenu(p: MenuPage, from: HTMLElement) {
       if (page) return closeMenu();
@@ -321,7 +350,7 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
     };
     // Swipes belong to the page while the player is only a part of it.
     const fills = () => root.classList.toggle('fills', !!document.fullscreenElement || host.clientHeight >= innerHeight * 0.9);
-    const sizes = new ResizeObserver(fills);
+    const sizes = new ResizeObserver(() => { fills(); light(); });
     sizes.observe(host);
     let swipe: { x: number; y: number; id: number; from: number; side: 'left' | 'right'; on: boolean } | null = null, swiped = false;
     surface.addEventListener('pointerdown', (e) => {
@@ -504,6 +533,8 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
       subtitles.hidden = !offersSubtitles(player);
       subtitles.setAttribute('aria-pressed', String(on));
     });
+    select((s) => [s.videoWidth, s.videoHeight, s.fit, s.powerSave, s.wantsPlay, s.status, s.pip], light);
+    select((s) => s.playlist.length, () => { episodes.hidden = !offersEpisodes(player); });
     select((s) => s.audioTracks.length, () => { audio.hidden = !offersAudio(player); });
     select((s) => s.brightness, (b) => {
       dimRail.paint(b);
@@ -550,6 +581,7 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
       player.hold('left', false);
       player.hold('right', false);
       sizes.disconnect();
+      clearInterval(glowTimer);
       endSwipe();
       player.hold('drag', false);
       endBoost();

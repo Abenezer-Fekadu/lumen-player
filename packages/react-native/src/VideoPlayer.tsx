@@ -1,17 +1,18 @@
 import {
-  clamp, fill, formatTime, icons, markerAction, menuParent, menuRows, menuState, menuTitle, offersAudio, offersSubtitles, shallowEqual,
-  type IconName, type MenuPage, type Player, type PlayerState,
+  clamp, fill, formatTime, icons, markerAction, menuParent, menuRows, menuState, menuTitle, offersAudio, offersEpisodes, offersSubtitles, shallowEqual,
+  type IconName, type MenuPage, type MenuRow, type Player, type PlayerState,
 } from '@lumen-player/core';
 import * as Orientation from 'expo-screen-orientation';
-import { VideoAirPlayButton, VideoView } from 'expo-video';
+import { Image as Picture } from 'expo-image';
+import { VideoAirPlayButton, VideoView, type VideoThumbnail } from 'expo-video';
 import { memo, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import {
-  ActivityIndicator, Animated, BackHandler, Image, KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text,
-  TextInput, View,
+  ActivityIndicator, Animated, BackHandler, FlatList, Image, KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text,
+  TextInput, useWindowDimensions, View,
   type GestureResponderEvent, type StyleProp, type ViewStyle,
 } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
+import Svg, { Defs, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { ExpoVideoEngine } from './engine';
 
 /** Re-renders only when the selected value changes. */
@@ -94,6 +95,7 @@ function Surface({ player, edge, onClose, children }: { player: Player; edge: bo
 
   return (
     <View style={styles.fill}>
+      {player.config.ambient && <Ambient player={player} />}
       <VideoView
         ref={(v) => { engine.view = v; }}
         style={[StyleSheet.absoluteFill, styles.full]}
@@ -125,6 +127,39 @@ function Surface({ player, edge, onClose, children }: { player: Player; edge: bo
           {menu && s.status !== 'error' && <Menu player={player} page={menu} opener={opener.current} pad={pad} onPage={setMenu} />}
         </>
       )}
+    </View>
+  );
+}
+
+/**
+ * Soft light in the empty bars around the picture. The video itself is not touched: a file gives a tiny still
+ * every few seconds, a stream uses its poster, and without either the accent colour glows. Off while saving battery.
+ */
+function Ambient({ player }: { player: Player }) {
+  const s = usePlayerState(player, (x) => ({
+    w: x.videoWidth, h: x.videoHeight, fit: x.fit, save: x.powerSave, pip: x.pip, ready: x.status === 'ready', on: x.wantsPlay && !x.waiting, item: x.item,
+  }));
+  const [box, setBox] = useState({ w: 0, h: 0 }), [still, setStill] = useState<VideoThumbnail | null>(null);
+  const bars = !s.save && !s.pip && s.ready && s.fit === 'contain' && box.h > 0 && Math.abs(box.w / box.h / (s.w && s.h ? s.w / s.h : 16 / 9) - 1) > 0.02;
+  useEffect(() => setStill(null), [s.item]);
+  useEffect(() => {
+    if (!bars) return;
+    let live = true;
+    const look = () => void (player.engine as ExpoVideoEngine).frame(player.getState().currentTime + (s.on ? 2 : 0)).then((next) => { if (live && next) setStill(next); });
+    look();
+    const timer = s.on ? setInterval(look, 10_000) : undefined;
+    return () => { live = false; clearInterval(timer); };
+  }, [bars, s.on, s.item, player]);
+  const uri = s.item?.picture || s.item?.poster, source = still ?? (uri ? { uri } : null);
+  return (
+    <View testID="ambient" pointerEvents="none" style={[StyleSheet.absoluteFill, styles.ambient]} onLayout={(e) => { const { width: w, height: h } = e.nativeEvent.layout; setBox({ w, h }); }}>
+      {bars && !source && (
+        <Svg width="100%" height="100%">
+          <Defs><RadialGradient id="lumenGlow" cx="0.5" cy="0.5" r="0.75"><Stop offset="0" stopColor={player.config.theme.accent} stopOpacity="0.55" /><Stop offset="1" stopColor={player.config.theme.accent} stopOpacity="0" /></RadialGradient></Defs>
+          <Rect width="100%" height="100%" fill="url(#lumenGlow)" />
+        </Svg>
+      )}
+      {bars && source && <><Picture accessible={false} source={source} style={styles.glow} contentFit="cover" blurRadius={still ? 5 : 40} transition={1500} /><View style={[StyleSheet.absoluteFill, styles.dusk]} /></>}
     </View>
   );
 }
@@ -177,6 +212,7 @@ function Controls({ player, edge, pad, busy, onMenu, onClose }: { player: Player
           {c.title && !!s.item?.title && <Text numberOfLines={1} style={[styles.title, color, { fontSize: 17 * theme.scale }]}>{s.item.title}</Text>}
           {c.title && !!s.item?.subtitle && <Text numberOfLines={1} style={[color, { opacity: 0.72, fontSize: 13 * theme.scale }]}>{s.item.subtitle}</Text>}
         </View>
+        {offersEpisodes(player) && <Button player={player} icon={icons.list} label={l.episodes} onPress={() => onMenu('episodes')} />}
         {custom('top')}
         {c.airplay && Platform.OS === 'ios' && <VideoAirPlayButton tint={theme.foreground} activeTint={theme.accent} prioritizeVideoDevices style={styles.airplay} />}
         {c.lock && <Button player={player} icon={icons.lock} label={l.lock} onPress={() => player.setLocked(true)} />}
@@ -487,64 +523,86 @@ function Menu({ player, page, opener, pad, onPage }: { player: Player; page: Men
   useEffect(() => { if (page === 'subtitleSearch' && player.getState().subtitleSearch.status === 'idle') void player.searchSubtitles(); }, [page, player]);
   const { theme } = player.config;
   const text = { color: theme.foreground, fontSize: 15, fontFamily: theme.fontFamily ?? undefined };
-  const row = ({ pressed }: { pressed: boolean }) => [styles.item, pressed && styles.pressed];
+  const row = ({ pressed }: { pressed: boolean }) => [styles.item, { borderRadius: theme.radius }, pressed && styles.pressed];
   const back = () => onPage(page === opener ? null : menuParent(page));
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => { back(); return true; });
     return () => sub.remove();
   });
+  const screen = useWindowDimensions(), side = screen.width > screen.height && screen.width > 560;
+  const enter = useRef(new Animated.Value(0)).current;
+  useEffect(() => { Animated.timing(enter, { toValue: 1, duration: 200, useNativeDriver: true }).start(); }, [enter]);
+  const slide = enter.interpolate({ inputRange: [0, 1], outputRange: [60, 0] });
+  const draw = (r: MenuRow) => {
+    switch (r.kind) {
+      case 'link': return (
+        <Pressable key={r.id} accessibilityRole="button" style={row} onPress={() => onPage(r.page)}>
+          <Text style={[text, styles.grow]}>{r.label}</Text><Text numberOfLines={1} style={[text, styles.value]}>{r.value}</Text>
+          <Icon path={icons.chevron} size={18} color={theme.foreground} />
+        </Pressable>
+      );
+      case 'choice': return (
+        <Pressable key={r.id} accessibilityRole="radio" accessibilityState={{ checked: r.selected }} style={(p) => [row(p), r.picture !== undefined && styles.episode]}
+          onPress={() => { r.select(); if (r.closes) onPage(null); else if (r.page) onPage(r.page); }}>
+          {r.selected && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: theme.radius, backgroundColor: theme.accent, opacity: 0.17 }]} />}
+          {r.picture !== undefined && (
+            <View style={[styles.still, styles.center, { borderRadius: theme.radius * 0.7 }]}>
+              <Icon path={icons.file} size={22} color="rgba(255,255,255,0.45)" />
+              {!!r.picture && <Picture accessible={false} source={{ uri: r.picture }} recyclingKey={r.picture} contentFit="cover" style={StyleSheet.absoluteFill} />}
+            </View>
+          )}
+          <View style={styles.grow}>
+            <Text numberOfLines={2} style={[text, r.selected && { fontWeight: '700' }]}>{r.label}</Text>
+            {!!r.detail && (r.picture !== undefined || r.label.length > 24) && <Text numberOfLines={1} style={[text, styles.small, r.selected && { color: theme.accent, opacity: 1 }]}>{r.detail}</Text>}
+          </View>
+          {!!r.detail && r.picture === undefined && r.label.length <= 24 && <Text numberOfLines={1} style={[text, styles.value]}>{r.detail}</Text>}
+          <View style={{ width: 20 }}>{r.busy ? <ActivityIndicator size="small" color={theme.accent} /> : r.selected && <Icon path={r.picture === undefined ? icons.check : icons.play} size={18} color={theme.accent} />}</View>
+        </Pressable>
+      );
+      case 'toggle': return (
+        <Pressable key={r.id} accessibilityRole="switch" accessibilityState={{ checked: r.on }} style={row} onPress={r.toggle}>
+          <Text style={[text, styles.grow]}>{r.label}</Text>
+          <View style={[styles.switch, { backgroundColor: r.on ? theme.accent : 'rgba(255,255,255,0.25)', alignItems: r.on ? 'flex-end' : 'flex-start' }]}><View style={styles.thumb} /></View>
+        </Pressable>
+      );
+      case 'action': return (
+        <Pressable key={r.id} accessibilityRole="button" style={row} onPress={r.run}>
+          <Text style={[text, styles.grow]}>{r.label}</Text>{!!r.value && <Text style={[text, styles.value]}>{r.value}</Text>}
+        </Pressable>
+      );
+      case 'note': return <Text key={r.id} style={[text, styles.note]}>{r.text}</Text>;
+      case 'input': return <Ask key={r.id} player={player} row={r} />;
+      case 'stepper': return (
+        <View key={r.id} style={styles.item}>
+          <Text style={[text, styles.grow]}>{r.label}</Text>
+          <Button player={player} icon={icons.minus} label={`${r.label} −`} size={18} onPress={r.decrease} />
+          <Text style={[text, { minWidth: 66, textAlign: 'center', fontVariant: ['tabular-nums'] }]}>{r.value}</Text>
+          <Button player={player} icon={icons.plus} label={`${r.label} +`} size={18} onPress={r.increase} />
+        </View>
+      );
+    }
+  };
+  const rows = menuRows(player, page), inside = { paddingHorizontal: 8, paddingBottom: 8 };
   return (
     <KeyboardAvoidingView behavior="padding" style={[StyleSheet.absoluteFill, { justifyContent: 'flex-end' }]}>
       <Pressable style={[StyleSheet.absoluteFill, styles.dim]} accessibilityLabel={player.labels.close} onPress={() => onPage(null)} />
-      <View style={[styles.sheet, { backgroundColor: theme.surface, borderTopLeftRadius: theme.radius * 1.4, borderTopRightRadius: theme.radius * 1.4, paddingBottom: pad.bottom + 6 }]}>
+      <Animated.View style={[styles.sheet, side ? { alignSelf: 'flex-end', width: 380, maxHeight: undefined, flex: 1, marginTop: pad.top + 10, marginRight: pad.right + 10 } : screen.width <= 500 ? { alignSelf: 'stretch', marginHorizontal: 10 } : { width: 480 },
+        { backgroundColor: theme.surface, borderRadius: theme.radius * 2, marginBottom: pad.bottom + 10, opacity: enter, transform: [side ? { translateX: slide } : { translateY: slide }] }]}>
         <View style={styles.sheetHead}>
           {page !== opener && <Button player={player} icon={icons.chevronLeft} label={player.labels.backToMenu} size={20} onPress={back} />}
-          <Text accessibilityRole="header" style={[text, { flex: 1, fontWeight: '700', paddingLeft: page === opener ? 14 : 0 }]}>{menuTitle(player, page)}</Text>
-          <Button player={player} icon={icons.close} label={player.labels.close} size={20} onPress={() => onPage(null)} />
+          <Text accessibilityRole="header" style={[text, styles.sheetTitle, { paddingLeft: page === opener ? 14 : 0 }]}>{menuTitle(player, page)}</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel={player.labels.close} hitSlop={8} onPress={() => onPage(null)} style={({ pressed }) => [styles.shut, styles.center, pressed && styles.pressed]}><Icon path={icons.close} size={15} color={theme.foreground} /></Pressable>
         </View>
-        <ScrollView key={page} bounces={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 6 }}>
-          {menuRows(player, page).map((r) => {
-            switch (r.kind) {
-              case 'link': return (
-                <Pressable key={r.id} accessibilityRole="button" style={row} onPress={() => onPage(r.page)}>
-                  <Text style={[text, styles.grow]}>{r.label}</Text><Text numberOfLines={1} style={[text, styles.value]}>{r.value}</Text>
-                  <Icon path={icons.chevron} size={18} color={theme.foreground} />
-                </Pressable>
-              );
-              case 'choice': return (
-                <Pressable key={r.id} accessibilityRole="radio" accessibilityState={{ checked: r.selected }} style={row} onPress={() => { r.select(); if (r.page) onPage(r.page); }}>
-                  <View style={{ width: 20 }}>{r.busy ? <ActivityIndicator size="small" color={theme.accent} /> : r.selected && <Icon path={icons.check} size={18} color={theme.accent} />}</View>
-                  <Text numberOfLines={2} style={[text, styles.grow]}>{r.label}</Text>{!!r.detail && <Text style={[text, styles.value]}>{r.detail}</Text>}
-                </Pressable>
-              );
-              case 'toggle': return (
-                <Pressable key={r.id} accessibilityRole="switch" accessibilityState={{ checked: r.on }} style={row} onPress={r.toggle}>
-                  <Text style={[text, styles.grow]}>{r.label}</Text>
-                  <View style={[styles.switch, { backgroundColor: r.on ? theme.accent : 'rgba(255,255,255,0.25)', alignItems: r.on ? 'flex-end' : 'flex-start' }]}><View style={styles.thumb} /></View>
-                </Pressable>
-              );
-              case 'action': return (
-                <Pressable key={r.id} accessibilityRole="button" style={row} onPress={r.run}>
-                  <Text style={[text, styles.grow]}>{r.label}</Text>{!!r.value && <Text style={[text, styles.value]}>{r.value}</Text>}
-                </Pressable>
-              );
-              case 'note': return <Text key={r.id} style={[text, styles.note]}>{r.text}</Text>;
-              case 'input': return <Ask key={r.id} player={player} row={r} />;
-              case 'stepper': return (
-                <View key={r.id} style={styles.item}>
-                  <Text style={[text, styles.grow]}>{r.label}</Text>
-                  <Button player={player} icon={icons.minus} label={`${r.label} −`} size={18} onPress={r.decrease} />
-                  <Text style={[text, { minWidth: 66, textAlign: 'center', fontVariant: ['tabular-nums'] }]}>{r.value}</Text>
-                  <Button player={player} icon={icons.plus} label={`${r.label} +`} size={18} onPress={r.increase} />
-                </View>
-              );
-            }
-          })}
-        </ScrollView>
-      </View>
+        {page === 'episodes'
+          // Only what is on the screen is drawn, as a folder can hold thousands of videos.
+          ? <FlatList data={rows} keyExtractor={(r) => r.id} renderItem={({ item }) => draw(item)} getItemLayout={(_d, i) => ({ length: EPISODE, offset: EPISODE * i, index: i })}
+              initialScrollIndex={Math.max(0, Math.min(player.getState().index - 1, rows.length - 4))} initialNumToRender={8} windowSize={5} bounces={false} contentContainerStyle={inside} />
+          : <ScrollView key={page} bounces={false} keyboardShouldPersistTaps="handled" contentContainerStyle={inside}>{rows.map(draw)}</ScrollView>}
+      </Animated.View>
     </KeyboardAvoidingView>
   );
 }
+const EPISODE = 72;
 
 function Ask({ player, row }: { player: Player; row: Extract<ReturnType<typeof menuRows>[number], { kind: 'input' }> }) {
   const [value, setValue] = useState(row.value);
@@ -594,9 +652,17 @@ const styles = StyleSheet.create({
   unlock: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
   unlockButton: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 18, paddingVertical: 12 },
   dim: { backgroundColor: 'rgba(0,0,0,0.45)' },
-  sheet: { alignSelf: 'center', width: '100%', maxWidth: 460, maxHeight: '88%' },
-  sheetHead: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, paddingTop: 4 },
-  item: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 46, paddingHorizontal: 14, borderRadius: 10 },
+  ambient: { overflow: 'hidden' },
+  glow: { position: 'absolute', left: '-8%', right: '-8%', top: '-8%', bottom: '-8%' },
+  dusk: { backgroundColor: 'rgba(0,0,0,0.32)' },
+  sheet: { alignSelf: 'center', maxWidth: '100%', maxHeight: '86%', overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(255,255,255,0.09)' },
+  sheetHead: { flexDirection: 'row', alignItems: 'center', paddingLeft: 8, paddingRight: 14, minHeight: 60 },
+  sheetTitle: { flex: 1, fontWeight: '700', fontSize: 18, letterSpacing: -0.3 },
+  shut: { width: 34, height: 34, borderRadius: 17, backgroundColor: 'rgba(255,255,255,0.1)' },
+  episode: { height: 72, paddingHorizontal: 10 },
+  still: { width: 88, height: 52, overflow: 'hidden', backgroundColor: 'rgba(255,255,255,0.08)' },
+  small: { fontSize: 13, opacity: 0.65, marginTop: 2 },
+  item: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 50, paddingHorizontal: 14, borderRadius: 12 },
   grow: { flex: 1 },
   note: { opacity: 0.72, fontSize: 14, lineHeight: 20, paddingHorizontal: 14, paddingVertical: 8 },
   input: { flex: 1, backgroundColor: 'rgba(255,255,255,0.1)', paddingHorizontal: 12, paddingVertical: 10, fontSize: 15 },

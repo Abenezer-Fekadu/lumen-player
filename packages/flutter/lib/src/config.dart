@@ -18,6 +18,7 @@ class LumenConfig {
     this.rememberPosition = true,
     this.rememberHistory = true,
     this.autoSkip = false,
+    this.ambient = true,
     this.reconnect = 4,
     this.swipeBrightness = true,
     this.swipeVolume = true,
@@ -51,6 +52,7 @@ class LumenConfig {
       rememberPosition: group('remember')['position'] as bool? ?? d.rememberPosition,
       rememberHistory: group('remember')['history'] as bool? ?? d.rememberHistory,
       autoSkip: j['autoSkip'] as bool? ?? d.autoSkip,
+      ambient: j['ambient'] as bool? ?? d.ambient,
       reconnect: (j['reconnect'] as num?)?.toInt() ?? d.reconnect,
       swipeBrightness: gestures['brightness'] as bool? ?? d.swipeBrightness,
       swipeVolume: gestures['volume'] as bool? ?? d.swipeVolume,
@@ -76,6 +78,9 @@ class LumenConfig {
 
   /// Skips intros and outros without asking. Viewers can change it in the menu.
   final bool autoSkip;
+
+  /// Soft light around the picture, from the poster or the accent colour. Off while saving battery.
+  final bool ambient;
 
   /// How often to try again after the connection drops during playback.
   final int reconnect;
@@ -132,6 +137,9 @@ class LumenConfig {
     'skipRecap': 'Skip recap',
     'skipCredits': 'Skip outro',
     'nextEpisode': 'Next episode',
+    'episodes': 'Episodes',
+    'nowPlaying': 'Now playing',
+    'ambient': 'Ambient light',
     'batterySaver': 'Battery saver',
     'brightness': 'Brightness',
     'volume': 'Volume',
@@ -195,6 +203,7 @@ class LumenControls {
     this.brightness = true,
     this.volume = true,
     this.sleep = true,
+    this.episodes = true,
   });
   factory LumenControls.fromJson(Map<String, dynamic> j) {
     bool on(String k) => j[k] as bool? ?? true;
@@ -217,10 +226,11 @@ class LumenControls {
       brightness: on('brightness'),
       volume: on('volume'),
       sleep: on('sleep'),
+      episodes: on('episodes'),
     );
   }
   final bool title, seekButtons, time, subtitles, settings, speed, quality, audio, fullscreen, fit, lock, playlist, skipMarkers;
-  final bool editMarkers, sideSliders, brightness, volume, sleep;
+  final bool editMarkers, sideSliders, brightness, volume, sleep, episodes;
 }
 
 class LumenTheme {

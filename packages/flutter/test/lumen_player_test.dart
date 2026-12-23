@@ -562,6 +562,54 @@ void main() {
     await finish(t, c);
   });
 
+  test('finds subtitles without a key', () async {
+    final asked = <String>[];
+    final p = PublicSubtitles(
+      client: MockClient((r) async {
+        asked.add('${r.url}');
+        return http.Response(
+          r.url.path.contains('/catalog/')
+              ? '{"metas":[{"id":"tt9","name":"Some Show Again"},{"id":"tt1","name":"Some Show"}]}'
+              : r.url.host == 'dl'
+              ? 'text'
+              : '{"subtitles":[{"id":"1","url":"https://dl/1","lang":"eng"},{"id":2,"url":"https://dl/2","lang":"amh"}]}',
+          200,
+        );
+      }),
+    );
+    expect(p.needsKey, false);
+    final found = await p.search(parseTitle('Some.Show.S01E02.1080p.mkv', 'am'));
+    expect(asked, [
+      'https://v3-cinemeta.strem.io/catalog/series/top/search=Some%20Show.json',
+      'https://opensubtitles-v3.strem.io/subtitles/series/tt1:1:2.json',
+    ]);
+    expect(found.single.label, 'Some Show S01E02');
+    expect(await p.download(found.single), 'text');
+    expect(asked.last, 'https://dl/2');
+  });
+
+  testWidgets('opens another episode from the list while playing', (t) async {
+    final c = LumenController();
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: LumenPlayer(controller: c, fullPage: true)),
+      ),
+    );
+    unawaited(c.openAll([for (var i = 1; i < 4; i++) MediaItem('/v/$i.mkv', title: 'Show E$i')], autoplay: true));
+    await wait(t);
+    await t.tap(find.byTooltip('Episodes'));
+    await wait(t, 3);
+    expect(find.text('Now playing'), findsOneWidget);
+    await t.tap(find.text('Show E3'));
+    await wait(t);
+    expect(c.index, 2);
+    expect(find.text('Now playing'), findsNothing);
+    expect(c.ambient, true);
+    c.setBatterySaver(true);
+    expect(c.ambient, false);
+    await finish(t, c);
+  });
+
   testWidgets('fits a narrow phone', (t) async {
     final c = await start(t);
     t.view.physicalSize = const Size(640, 1200);

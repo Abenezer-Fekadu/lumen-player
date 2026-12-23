@@ -1,4 +1,4 @@
-:root { color-scheme: dark; --accent: #ffb23e; --ink: #f3f1ec; --dim: #a09d96; --line: #2c2e35; --panel: #17181c; --bg: #0c0d10;
+:root { color-scheme: dark; --accent: #ffb23e; --ink: #f3f1ec; --dim: #a09d96; --line: #2c2e35; --panel: #17181c; --raised: #24262d; --bg: #0c0d10; --bad: #ff9d8a; --second: #ff8a73; --on-accent: #1d1203;
   font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 * { box-sizing: border-box }
 [hidden] { display: none !important }
@@ -20,8 +20,8 @@ h1 { font-size: clamp(2rem, 6vw, 3.25rem); line-height: 1.08; letter-spacing: -.
 #open:focus-within { border-color: var(--accent) }
 #open input { flex: 1; min-width: 0; border: 0; background: none; padding: 10px 12px; outline: none }
 #open input::placeholder { color: var(--dim) }
-#open button { border: 0; border-radius: 11px; padding: 10px 20px; font-weight: 650; background: var(--accent); color: #1d1203; white-space: nowrap }
-#problem { color: #ff9d8a; min-height: 1.5em; padding: 6px 12px 0; font-size: .92rem }
+#open button { border: 0; border-radius: 11px; padding: 10px 20px; font-weight: 650; background: var(--accent); color: var(--on-accent); white-space: nowrap }
+#problem { color: var(--bad); min-height: 1.5em; padding: 6px 12px 0; font-size: .92rem }
 #pick { width: 100%; border: 1px solid var(--line); background: none; border-radius: 16px; padding: 15px; font-weight: 600 }
 #pick:hover { background: var(--panel) }
 .hint { color: var(--dim); font-size: .92rem; padding: 12px }
@@ -49,25 +49,33 @@ h1 { font-size: clamp(2rem, 6vw, 3.25rem); line-height: 1.08; letter-spacing: -.
 .tools { display: flex; gap: 8px; padding: 8px 0 4px }
 .tools input, .tools select { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; min-width: 0 } .tools input { flex: 1 }
 [aria-busy] .rows { opacity: .45 }
-#drop { position: absolute; inset: 14px; z-index: 3; display: grid; place-items: center; border: 3px dashed var(--accent); border-radius: 22px; background: rgba(12, 13, 16, .88); font-size: 1.5rem; font-weight: 650; pointer-events: none }
+#drop { position: absolute; inset: 14px; z-index: 3; display: grid; place-items: center; border: 3px dashed var(--accent); border-radius: 22px; background: color-mix(in srgb, var(--bg) 88%, transparent); font-size: 1.5rem; font-weight: 650; pointer-events: none }
 
-#panel { width: 320px; flex: none; overflow: auto; background: var(--panel); border-left: 1px solid var(--line); padding: 16px 18px 28px }
-#custom { padding: 8px 0 22px }
-#custom label { clear: both; line-height: 1.3; padding: 3px 0; display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 42px; font-size: .94rem }
-#custom details { border-top: 1px solid var(--line); padding: 4px 0 } #custom details[open] { padding-bottom: 14px }
-#custom summary { display: flex; align-items: center; gap: 14px; padding: 10px 0; color: var(--ink); list-style: none } #custom summary::-webkit-details-marker { display: none }
-#custom summary svg { width: 22px; height: 22px; fill: var(--dim); flex: none } #custom details[open] summary svg { fill: var(--accent) }
-#custom summary span { display: grid } #custom summary b { font-size: .98rem } #custom summary small { color: var(--dim) }
+#panel { width: 360px; flex: none; overflow: auto; background: var(--bg); border-left: 1px solid var(--line); padding: 18px 16px 28px }
+#panel > .between { padding: 0 4px } #panel h2 { font-size: 1.35rem; letter-spacing: -.02em }
+#custom { padding: 14px 0 22px; display: grid; gap: 10px }
+#custom details { background: var(--panel); border: 1px solid var(--line); border-radius: 20px; padding: 0 14px } #custom details[open] { padding-bottom: 14px }
+#custom summary { display: flex; align-items: center; gap: 13px; padding: 12px 0; color: var(--ink); list-style: none } #custom summary::-webkit-details-marker { display: none }
+#custom summary svg { width: 40px; height: 40px; padding: 10px; border-radius: 13px; fill: var(--accent); background: color-mix(in srgb, var(--accent) 15%, transparent); flex: none }
+#custom details:nth-of-type(even) summary svg { fill: var(--second); background: color-mix(in srgb, var(--second) 15%, transparent) }
+#custom summary span { display: grid; flex: 1 } #custom summary b { font-size: 1rem } #custom summary small { color: var(--dim) }
+#custom summary::after { content: ""; width: 8px; height: 8px; margin: 0 5px; border: solid var(--dim); border-width: 0 2px 2px 0; transform: rotate(45deg) } #custom [open] summary::after { transform: translateY(4px) rotate(225deg) }
+#custom label { line-height: 1.3; padding: 4px 0; display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 48px; font-size: .95rem; border-top: 1px solid var(--line) }
 #custom input[type=range] { width: 130px; accent-color: var(--accent) }
-#custom input[type=checkbox] { width: 19px; height: 19px; accent-color: var(--accent) }
-#custom input[type=color] { width: 44px; height: 30px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: none }
-#custom select { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; max-width: 160px }
-#custom .hint { padding: 6px 0 }
-.key { display: grid; gap: 6px; padding: 10px 0; font-size: .94rem } .key b { font-weight: inherit } .key small { color: var(--dim) }
-.key div { display: flex; gap: 6px } .key input { flex: 1; min-width: 0; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px } .key button { border: 0; border-radius: 8px; background: var(--accent); color: #1d1203; font-weight: 650; padding: 0 14px }
-#reset { margin-top: 14px; color: #ff9d8a; padding-left: 0 }
+#custom input[type=checkbox] { appearance: none; position: relative; width: 44px; height: 26px; border-radius: 26px; background: var(--line); flex: none; margin: 0; cursor: pointer; transition: background .15s }
+#custom input[type=checkbox]::after { content: ""; position: absolute; left: 4px; top: 4px; width: 18px; height: 18px; border-radius: 50%; background: var(--dim); transition: transform .15s }
+#custom input[type=checkbox]:checked { background: var(--accent) } #custom input[type=checkbox]:checked::after { transform: translateX(18px); background: var(--on-accent) }
+#custom input[type=color] { width: 44px; height: 32px; padding: 2px; border: 1px solid var(--line); border-radius: 10px; background: none }
+#custom select { background: var(--raised); border: 1px solid var(--line); border-radius: 11px; padding: 8px 10px; max-width: 165px }
+#custom .hint { padding: 8px 0 2px }
+.themes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px 10px; padding: 4px 0 14px }
+.theme { border: 0; background: none; padding: 0; display: grid; gap: 5px; justify-items: center; font-size: .82rem; border-radius: 14px } .theme[aria-checked=true] { color: var(--accent); font-weight: 700 }
+.mini { position: relative; width: 100%; height: 74px; border-radius: 14px; border: 2px solid var(--line); background: var(--t-bg); overflow: hidden } [aria-checked=true] .mini { border-color: var(--accent) }
+.mini i { position: absolute; border-radius: 6px } .mini i:nth-child(1) { left: 10px; top: 11px; width: 45%; height: 6px; background: var(--t-ink) }
+.mini i:nth-child(2) { left: 10px; right: 10px; top: 25px; height: 20px; background: var(--t-panel); border-right: 8px solid var(--t-second) } .mini i:nth-child(3) { left: 10px; bottom: 10px; width: 58%; height: 9px; background: var(--t-accent) }
+#reset { color: var(--bad); justify-self: start }
 summary { cursor: pointer; color: var(--dim); font-size: .92rem }
-pre { margin: 6px 0 0; padding: 12px; background: var(--bg); border-radius: 10px; font: 12.5px/1.55 ui-monospace, Menlo, Consolas, monospace; overflow: auto; user-select: all }
+pre { margin: 6px 0 0; padding: 12px; background: var(--panel); border-radius: 10px; font: 12.5px/1.55 ui-monospace, Menlo, Consolas, monospace; overflow: auto; user-select: all }
 @media (max-width: 720px) {
   body { flex-direction: column }
   #panel { width: 100%; height: 52dvh; border-left: 0; border-top: 1px solid var(--line) }

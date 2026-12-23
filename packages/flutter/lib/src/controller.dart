@@ -607,6 +607,20 @@ class LumenController extends ChangeNotifier {
     notifyListeners();
   }
 
+  bool? _ambientChoice;
+  bool get ambient => (_ambientChoice ?? _config.ambient) && !powerSave;
+
+  /// The viewer's own choice; it wins over [LumenConfig.ambient].
+  void setAmbient(bool on) {
+    _ambientChoice = on;
+    notifyListeners();
+  }
+
+  /// Plays another item of the list.
+  Future<void> goTo(int index) async {
+    if (index >= 0 && index < _playlist.length && index != _index) await openAll(_playlist, index: index, autoplay: true);
+  }
+
   // ---- sleep timer ----
 
   /// Pauses after a while, or at the end of the video. Null and false turn it off.

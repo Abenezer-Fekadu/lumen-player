@@ -48,6 +48,8 @@ export interface MediaItem {
   title?: string;
   subtitle?: string;
   poster?: string;
+  /** Small picture for the list of episodes and the ambient light. Defaults to `poster`. */
+  picture?: string;
   headers?: Record<string, string>;
   drm?: DrmConfig;
   textTracks?: ExternalTextTrack[];

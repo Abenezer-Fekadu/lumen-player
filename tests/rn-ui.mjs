@@ -17,12 +17,16 @@ try {
   const tab = (name) => page.getByRole('tab', { name }).click();
   await page.getByText('Trip to Axum.mp4').waitFor();
   await shot('videos');
+  // The dates of all rows stand in one column.
+  const column = await page.getByText(/^[A-Z][a-z]{2} \d+(, \d{4})?$/).evaluateAll((l) => l.map((e) => Math.round(e.getBoundingClientRect().x)));
+  if (column.length < 5 || new Set(column).size !== 1) throw new Error(`dates are not aligned: ${column}`);
   await page.getByLabel('Details of Birthday.mov').click();
   await page.getByText('3840 × 2160, 4K').waitFor();
   await page.getByText('DCIM/Camera/Birthday.mov').waitFor();
   await page.waitForTimeout(400);
   await shot('details');
   await page.getByLabel('Close').click();
+  const folder = (name) => page.getByRole('button', { name: new RegExp(`^${name}\\s+\\d+ video`) });
   const visible = async () => (await page.locator('[data-testid=none], [role=button]').filter({ hasText: /\.(mp4|mov)/, visible: true }).allInnerTexts()).map((x) => /[\w ]+\.(mp4|mov)/.exec(x)[0]);
   await page.getByLabel('View and filter').click();
   await page.getByRole('radio', { name: 'Name', exact: true }).click();
@@ -31,10 +35,12 @@ try {
   await shot('filter');
   await page.getByLabel('Close').click();
   if ((await visible()).join() !== 'Trip to Bahir Dar.mp4') throw new Error(`filter: ${await visible()}`);
-  await page.getByText(/^1080p\s· 3\.3 GB\s· .*\s· Trips$/).first().waitFor();
+  // Each field stands on its own, in a fixed order.
+  const facts = await page.getByRole('button').filter({ hasText: 'Trip to Bahir Dar.mp4', visible: true }).innerText();
+  if (!/\n1080p\s+3\.3 GB\s+\S+ \d+.*\s+Trips/.test(facts)) throw new Error(`fields: ${JSON.stringify(facts)}`);
   await page.getByText('Show all').click();
   await page.getByLabel('View and filter').click();
-  await page.getByRole('radio', { name: 'Large pictures' }).click();
+  await page.getByRole('radio', { name: 'Large', exact: true }).click();
   await page.getByRole('radio', { name: 'Largest first' }).click();
   await page.getByLabel('Close').click();
   await page.waitForTimeout(300);
@@ -62,8 +68,8 @@ try {
   await page.getByText('Add 2 videos').click();
   await page.getByLabel('Details of Birthday.mov').filter({ visible: true }).click();
   await page.getByText('Move up').click();
-  await page.keyboard.press('Escape');
-  await page.getByLabel('Close').click();
+  await page.keyboard.press('Escape'); // closes the sheet, and only that
+  await page.getByText('Play all').waitFor();
   await shot('playlist');
   await page.getByText('Play all').click();
   await page.waitForFunction(() => document.querySelector('video')?.readyState >= 3);
@@ -75,12 +81,33 @@ try {
   await shot('playlists');
   await tab('Folders');
   // Every folder once, with where it is, however many videos it has.
-  await page.getByText('Camera', { exact: true }).waitFor();
+  await folder('Camera').waitFor();
   const folders = async () => (await page.getByRole('button').filter({ hasText: /\d videos? in/, visible: true }).allInnerTexts()).map((x) => x.replace(/\n+/g, ': '));
-  if ((await folders()).join('; ') !== 'Camera: 2 videos in DCIM; Screen recordings: 1 video in Movies; Trips: 2 videos in Movies') throw new Error(`folders: ${await folders()}`);
-  await page.getByText('Trips', { exact: true }).click();
+  if ((await folders()).join('; ') !== 'Camera: 2 videos in DCIM; Nile Stories: 2 videos in Movies; Screen recordings: 1 video in Movies; Trips: 2 videos in Movies') throw new Error(`folders: ${await folders()}`);
+  await folder('Trips').click();
   await page.getByText('Trip to Axum.mp4').filter({ visible: true }).waitFor();
   if ((await visible()).length !== 2) throw new Error(`inside a folder: ${await visible()}`);
+  // The back button (Escape here) goes up one step at a time, also after a video was opened from inside.
+  const back = () => page.keyboard.press('Escape');
+  await page.getByText('Trip to Axum.mp4').filter({ visible: true }).click();
+  await page.waitForFunction(() => document.querySelector('video')?.readyState >= 3);
+  await back();
+  await page.getByText('Trip to Axum.mp4').filter({ visible: true }).waitFor();
+  if ((await visible()).length !== 2) throw new Error('back from a video left the folder');
+  await back();
+  await page.getByText('Add folder').waitFor();
+  await folder('Camera').click();
+  await page.getByLabel('Settings').filter({ visible: true }).click();
+  await back();
+  await page.getByText('Birthday.mov').filter({ visible: true }).waitFor();
+  await tab('Videos'); await tab('Folders');
+  await back();
+  await page.getByText('Add folder').waitFor();
+  await back();
+  await page.getByText('7 videos').waitFor(); // at the top of a tab
+  await tab('Folders');
+  await folder('Trips').click();
+  await page.getByText('Trip to Axum.mp4').filter({ visible: true }).waitFor();
   await page.getByLabel('Back', { exact: true }).click();
   await page.getByText('Add folder').click();
   await page.getByText('Episode 2.mp4').waitFor();
@@ -99,6 +126,33 @@ try {
   await page.touchscreen.tap(x, box.y + box.height / 2);
   if (Math.abs(await level() - 0.5) > 0.1) throw new Error(`touching the slider gave ${await level()}`);
   await shot('player-tall');
+  // Ambient light fills the bars, and can be turned off from the menu.
+  const lit = () => page.getByTestId('ambient').locator('> *').count();
+  if (!(await lit())) throw new Error('no ambient light');
+  await show();
+  await page.getByLabel('Settings').last().click();
+  await page.waitForTimeout(300);
+  await shot('menu-tall');
+  await page.getByRole('switch', { name: 'Ambient light' }).click();
+  await page.getByTestId('ambient').waitFor({ state: 'detached' });
+  await page.getByRole('switch', { name: 'Ambient light' }).click();
+  await page.getByLabel('Close').last().click();
+  // Another episode, chosen while playing.
+  await show();
+  await page.getByLabel('Episodes').click();
+  await page.waitForTimeout(300);
+  await shot('episodes');
+  await page.getByRole('radio', { name: /Episode 1/ }).click();
+  await page.getByRole('radio').first().waitFor({ state: 'detached' });
+  await show();
+  await page.getByText('Episode 1', { exact: true }).waitFor();
+  await page.getByLabel('Episodes').click();
+  await page.getByRole('radio', { name: /Episode 2/ }).click();
+  await show();
+  await page.getByText('Episode 2', { exact: true }).waitFor();
+  await page.waitForFunction(() => document.querySelector('video')?.readyState >= 3);
+  await page.evaluate(() => { const v = document.querySelector('video'); v.currentTime = 12; return v.play(); });
+  await page.getByText('0:13').first().waitFor();
   const drag = async (x, from, to) => { await page.mouse.move(x, from); await page.mouse.down(); for (let i = 1; i <= 8; i++) await page.mouse.move(x, from + ((to - from) * i) / 8); await page.mouse.up(); };
   await show();
   await drag(x, box.y + box.height / 2, box.y + 5);
@@ -120,6 +174,44 @@ try {
   await page.getByRole('button', { name: 'Appearance' }).click();
   await page.getByRole('checkbox', { name: 'Format' }).click();
   await shot('appearance');
+  // A theme changes every screen, also the ones that were drawn before.
+  const colour = (l) => l.evaluate((e) => getComputedStyle(e).color);
+  await page.getByRole('radio', { name: 'Daylight theme' }).click();
+  await shot('appearance-light');
+  await page.getByText('Lists of videos').scrollIntoViewIfNeeded();
+  await page.mouse.move(195, 500); await page.mouse.wheel(0, 3000); await page.waitForTimeout(300);
+  await shot('appearance-end');
+  const cut = await page.getByText('Dec 2024').evaluate((e) => e.scrollWidth > e.clientWidth);
+  if (cut) throw new Error('an older date does not fit');
+  for (let i = 0; i < 2; i++) await back();
+  await tab('Videos');
+  await page.waitForTimeout(200);
+  await shot('light');
+  const title = page.getByText('Trip to Axum.mp4').filter({ visible: true }).first();
+  if (await colour(title) !== 'rgb(20, 23, 31)') throw new Error(`theme: rows are ${await colour(title)}`);
+  await page.getByLabel('Details of Birthday.mov').click();
+  await page.waitForTimeout(500);
+  await shot('light-details');
+  await page.getByLabel('Close').click();
+  await page.reload();
+  await title.waitFor();
+  if (await colour(title) !== 'rgb(20, 23, 31)') throw new Error('the theme was not kept');
+  // The other episodes of a series come along, in order, however the list was sorted.
+  await page.getByText('Nile Stories S01E09.mp4').scrollIntoViewIfNeeded();
+  await page.getByText('Nile Stories S01E09.mp4').click();
+  await page.waitForFunction(() => document.querySelector('video')?.readyState >= 3);
+  await show();
+  await page.getByLabel('Episodes').click();
+  await page.waitForTimeout(300);
+  await shot('episodes-series');
+  const queue = (await page.getByRole('radio').allInnerTexts()).map((x) => /E\d+/.exec(x)[0]).join();
+  if (queue !== 'E09,E10') throw new Error(`series: ${queue}`);
+  await page.getByLabel('Close').last().click();
+  await back();
+  await page.getByLabel('Settings').filter({ visible: true }).click();
+  await page.getByRole('button', { name: 'Appearance' }).click();
+  await page.getByRole('radio', { name: 'Ocean theme' }).click();
+  await shot('appearance-ocean');
   await page.getByLabel('Back', { exact: true }).filter({ visible: true }).click();
   await page.getByRole('button', { name: 'Playback' }).click();
   await page.getByLabel('Skip by').click();
@@ -160,7 +252,7 @@ try {
   // A big library: how long the interface is blocked while showing it, opening a video and coming back.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${web.url}/?many=3000`);
-  await page.getByText('3005 videos').waitFor();
+  await page.getByText('3007 videos').waitFor();
   await page.evaluate(() => { window.longest = 0; new PerformanceObserver((l) => { for (const e of l.getEntries()) window.longest = Math.max(window.longest, e.duration); }).observe({ entryTypes: ['longtask'] }); });
   const blocked = async (what, run) => { await page.evaluate(() => { window.longest = 0; }); await run(); await page.waitForTimeout(700); const ms = Math.round(await page.evaluate(() => window.longest)); console.log(`      ${what}: blocked for ${ms} ms`); if (ms > 700) throw new Error(`${what} is slow`); };
   // Slowed down to about the speed of a cheap phone. First make sure that a freeze would be noticed.
@@ -174,7 +266,7 @@ try {
   await tab('Videos');
   await blocked('opening a video', async () => { await page.getByRole('button').filter({ hasText: /Clip \d+\.mp4/, visible: true }).first().click(); await page.waitForFunction(() => document.querySelector('video')?.readyState >= 3); });
   if (!(await page.getByLabel('Close').isVisible())) await page.touchscreen.tap(195, 230);
-  await blocked('coming back', async () => { await page.getByLabel('Close').click(); await page.getByText('3005 videos').waitFor(); });
+  await blocked('coming back', async () => { await page.getByLabel('Close').click(); await page.getByText('3007 videos').waitFor(); });
   console.log('ok    React Native interface');
 } catch (e) { ok = false; console.log('FAIL ', e.message); await shot('fail'); }
 await browser.close();

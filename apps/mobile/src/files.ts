@@ -1,5 +1,5 @@
 import type { ExternalAudioTrack, ExternalTextTrack, FileAdapter, MediaItem, PlayerPlugin } from '@lumen-player/react-native';
-import { historyKey } from '@lumen-player/react-native';
+import { episodeOf, historyKey } from '@lumen-player/react-native';
 import { addressOf, nameOf, open, pickFiles, readText, saveText } from './device';
 import { base, byName, isAudio, isSubtitle, type Entry, type Near, type Place } from './model';
 
@@ -41,9 +41,9 @@ export function toItems(entries: Entry[], near?: Near[], place?: Place): MediaIt
   waiting.clear();
   return entries.map((entry) => {
     if (/^https?:/.test(entry.ref)) return { src: entry.ref, ref: entry.ref, title: entry.name };
-    const src = `lumen-file:${entry.id}`, from = place ?? folderOf(entry.ref);
+    const src = `lumen-file:${entry.id}`, from = place ?? folderOf(entry.ref), known = episodeOf(entry.name)?.show, show = known ? `show:${known}` : undefined;
     waiting.set(src, { entry, near, only: entries.length === 1 && !!near });
-    return { src, id: entry.id, ref: entry.ref, title: base(entry.name), series: from && `${from.kind}:${from.id}` };
+    return { src, id: entry.id, ref: entry.ref, title: base(entry.name), picture: entry.thumb || undefined, series: from ? `${from.kind}:${from.id}` : show };
   });
 }
 export const libraryPlugin: PlayerPlugin = {

@@ -1,5 +1,5 @@
 import {
-  browserFiles, createPlayer, getSetting, historyLabel, icons, localStorageAdapter, openFiles, openSubtitles, settingGroups, withSetting,
+  browserFiles, createPlayer, getSetting, getTheme, historyLabel, icons, openFiles, playerColours, publicSubtitles, settingGroups, themes, withSetting,
   type HistoryEntry, type PlayerOptions, type PlayerPlugin,
 } from '@lumen-player/web';
 import { createLibrary, el, glyph, progress } from './library';
@@ -23,11 +23,29 @@ const appButtons: PlayerPlugin = {
 };
 
 let custom = read<PlayerOptions>('lumen:custom', {});
-const subtitleService = openSubtitles({ storage: localStorageAdapter });
+// ---- themes: the page and the player together ----
+interface Look { id: string; accent?: string }
+let look = read<Look>('lumen:look', { id: 'ember', accent: custom.theme?.accent });
+function paint() {
+  const t = getTheme(look.id, look.accent), page = document.documentElement.style;
+  for (const k of ['bg', 'panel', 'raised', 'line', 'ink', 'dim', 'bad', 'accent', 'second'] as const) page.setProperty(`--${k}`, t[k]);
+  page.setProperty('--on-accent', t.onAccent);
+  page.colorScheme = t.light ? 'light' : 'dark';
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', t.bg);
+  return playerColours(t);
+}
+function wear(next: Look) {
+  look = next;
+  write('lumen:look', look);
+  player.configure({ theme: paint() });
+}
 const library = createLibrary($('library'), () => player, (text) => say(text));
-const player = createPlayer('#stage', { ...custom, autoplay: true, plugins: [appButtons, library.plugin], files: browserFiles, subtitleProvider: subtitleService });
-// The player's own menu can change this one too.
-player.on('configchange', (c) => { if (c.autoSkip !== !!custom.autoSkip) keep(withSetting(custom, 'autoSkip', c.autoSkip)); });
+const player = createPlayer('#stage', { ...custom, theme: { ...custom.theme, ...paint() }, autoplay: true, plugins: [appButtons, library.plugin], files: browserFiles, subtitleProvider: publicSubtitles() });
+// The player's own menu can change these too.
+player.on('configchange', (c) => {
+  if (c.autoSkip !== !!custom.autoSkip) keep(withSetting(custom, 'autoSkip', c.autoSkip));
+  if (c.ambient !== (custom.ambient ?? true)) keep(withSetting(custom, 'ambient', c.ambient));
+});
 player.on('itemchange', (item) => {
   start.hidden = !!item;
   document.title = item?.title ? `${item.title} – Lumen` : 'Lumen Player';
@@ -121,14 +139,14 @@ function keep(next: PlayerOptions) {
   $('config').textContent = JSON.stringify(custom, null, 2);
 }
 function change(path: string, value: unknown) {
+  if (path === 'theme.accent') wear({ ...look, accent: String(value) });
   keep(withSetting(custom, path, value));
   player.configure(withSetting({}, path, value));
-  if (path === 'theme.accent') document.documentElement.style.setProperty('--accent', String(value));
 }
 
 function drawSettings() {
-  $('custom').replaceChildren(...settingGroups.map(({ title, about, icon, fields }) => el('details', { name: 'settings' }, el('summary', {}, glyph(icon), el('span', {}, el('b', {}, title), el('small', {}, about))), ...fields.map((f) => {
-    const now = getSetting(player.config, f.path);
+  $('custom').replaceChildren(...settingGroups.map(({ title, about, icon, fields }) => el('details', { name: 'settings' }, el('summary', {}, glyph(icon), el('span', {}, el('b', {}, title), el('small', {}, about))), title === 'Appearance' && themeCards(), ...fields.map((f) => {
+    const now = f.path === 'theme.accent' ? getTheme(look.id, look.accent).accent : getSetting(player.config, f.path);
     let input: HTMLElement;
     if (f.type === 'select') {
       input = el('select', { onchange: (e) => change(f.path, f.options[Number((e.target as HTMLSelectElement).value)][1]) },
@@ -143,28 +161,31 @@ function drawSettings() {
       });
     }
     return el('label', {}, f.label, input);
-  }), title === 'Subtitles' && subtitleKey(), title === 'Privacy' && el('p', { class: 'hint' }, 'History, settings and your subtitle key are stored only in this browser.'))),
+  }), title === 'Subtitles' && el('p', { class: 'hint' }, 'Subtitles are searched on OpenSubtitles through its public service, without an account or key. The title of the video is sent there when you search.'), title === 'Privacy' && el('p', { class: 'hint' }, 'History and settings are stored only in this browser.'))),
   el('button', { type: 'button', class: 'text', id: 'reset', onclick: () => {
     if (!confirm('Put every setting back to how it was? Your history stays.')) return;
     write('lumen:custom', {});
+    write('lumen:look', { id: 'ember' });
     player.save();
     location.reload();
   } }, 'Reset all settings'));
   keep(custom);
 }
-function subtitleKey() {
-  const { setup } = subtitleService, box = el('div', { class: 'key' });
-  if (!setup) return box;
-  const input = el('input', { type: 'password', autocomplete: 'off', 'aria-label': setup.label, placeholder: setup.ready() ? 'Key saved' : 'Paste your key' }) as HTMLInputElement;
-  const save = el('button', { type: 'button', onclick: async () => {
-    await setup.save(input.value);
-    input.value = '';
-    input.placeholder = setup.ready() ? 'Key saved' : 'Paste your key';
-  } }, 'Save');
-  box.append(el('b', {}, setup.label), el('div', {}, input, save), el('small', {}, setup.hint));
-  return box;
+function themeCards() {
+  return el('div', { class: 'themes', role: 'radiogroup', 'aria-label': 'Theme' }, ...themes.map((t) => {
+    const card = el('button', { type: 'button', class: 'theme', role: 'radio', 'aria-checked': String(t.id === look.id), 'aria-label': `${t.name} theme`, onclick: () => {
+      wear({ id: t.id });
+      // The accent now comes from the theme.
+      const { accent: _, ...rest } = custom.theme ?? {};
+      keep({ ...custom, theme: rest });
+      drawSettings();
+      document.querySelector<HTMLDetailsElement>('#custom details:nth-of-type(2)')!.open = true;
+      document.querySelector<HTMLElement>('.theme[aria-checked=true]')?.focus();
+    } }, el('span', { class: 'mini' }, el('i'), el('i'), el('i')), t.name);
+    for (const [k, v] of Object.entries({ bg: t.bg, panel: t.raised, ink: t.ink, accent: t.accent, second: t.second })) card.style.setProperty(`--t-${k}`, v);
+    return card;
+  }));
 }
-if (custom.theme?.accent) document.documentElement.style.setProperty('--accent', custom.theme.accent);
 $('closePanel').addEventListener('click', () => showPanel(false));
 $('copy').addEventListener('click', async (e) => {
   const b = e.currentTarget as HTMLButtonElement;

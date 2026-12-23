@@ -10,3 +10,6 @@ export { languageName, subtitleLanguages } from './languages';
 export { openSubtitles, parseTitle, type OpenSubtitlesOptions } from './opensubtitles';
 export { findMarkers, type Marks } from './markers';
 export * from './settings';
+export * from './themes';
+export { episodeOf, episodesOf } from './episodes';
+export { publicSubtitles, type PublicSubtitlesOptions } from './publicsubtitles';

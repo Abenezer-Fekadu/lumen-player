@@ -24,7 +24,8 @@ export const settingGroups: SettingGroup[] = [
     { path: 'preferredTextLanguage', label: 'Subtitle language', type: 'select', options: languages },
   ] },
   { title: 'Appearance', about: 'Colours, sizes, where buttons sit', icon: 'sun', fields: [
-    { path: 'theme.accent', label: 'Accent', type: 'color', presets: ['#ffb23e', '#ff7a6b', '#6fd3ff', '#8fe388', '#ffffff'] },
+    { path: 'theme.accent', label: 'Accent', type: 'color', presets: ['#ffb23e', '#ff7a6b', '#ff93c4', '#c99bff', '#6fd3ff', '#8fe388', '#ffffff'] },
+    toggle('ambient', 'Ambient light around the video'),
     { path: 'theme.scale', label: 'Control size', type: 'range', min: 0.8, max: 1.4, step: 0.1 },
     { path: 'theme.radius', label: 'Corners', type: 'range', min: 0, max: 28, step: 2 },
     { path: 'layout.seekButtons', label: 'Skip buttons', type: 'select', options: [['At the bottom', 'bottom'], ['In the middle', 'center']] },
@@ -44,7 +45,7 @@ export const settingGroups: SettingGroup[] = [
   { title: 'Buttons', about: 'What the player shows', icon: 'settings', fields: [
     toggle('controls.seekButtons', 'Skip back and forward'), toggle('controls.sideSliders', 'Brightness and volume sliders'),
     toggle('controls.volume', 'Volume'), toggle('controls.time', 'Time'), toggle('controls.subtitles', 'Subtitles'),
-    toggle('controls.fit', 'Fill screen'), toggle('controls.pip', 'Picture in picture'), toggle('controls.title', 'Title'),
+    toggle('controls.fit', 'Fill screen'), toggle('controls.pip', 'Picture in picture'), toggle('controls.title', 'Title'), toggle('controls.episodes', 'List of episodes'),
   ] },
   { title: 'Battery', about: 'Saving power, highest quality', icon: 'battery', fields: [
     { path: 'power.saver', label: 'Battery saver', type: 'select', options: [['Automatic', 'auto'], ['On', 'on'], ['Off', 'off']] },

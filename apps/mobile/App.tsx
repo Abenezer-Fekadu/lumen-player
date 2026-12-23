@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
 import { initialWindowMetrics, SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
-  defaultConfig, getSetting, openSubtitles, settingGroups, usePlayer, usePlayerState, VideoPlayer, withSetting,
+  defaultConfig, episodesOf, getSetting, getTheme, playerColours, publicSubtitles, settingGroups, usePlayer, usePlayerState, VideoPlayer, withSetting,
   type HistoryEntry, type PlayerOptions, type StorageAdapter,
 } from '@lumen-player/react-native';
 import type { Play } from './src/FileList';
@@ -15,6 +15,7 @@ import { usePlaylists } from './src/playlists';
 import { samples } from './src/samples';
 import { Folders, History, Kept, AddTo, Network, PlaylistsScreen, useBack, usePhone, Videos } from './src/screens';
 import { Settings } from './src/Settings';
+import { readLook, ThemeProvider, useLook, type Look } from './src/theme';
 import { ViewProvider } from './src/view';
 import { c, OpenSettings, Option, Sheet, TabBar, type Tab } from './src/ui';
 
@@ -22,7 +23,8 @@ const storage: StorageAdapter = {
   get: (k) => AsyncStorage.getItem(k), set: (k, v) => AsyncStorage.setItem(k, v), remove: (k) => AsyncStorage.removeItem(k),
 };
 const CUSTOM = 'lumen:custom';
-const subtitles = openSubtitles({ storage });
+const subtitles = publicSubtitles();
+const folderOf = (e: Entry) => e.path?.split('/').slice(0, -1).join('/') ?? '';
 
 function titleOf(url: string) {
   let path = url.split(/[?#]/)[0];
@@ -33,23 +35,34 @@ function titleOf(url: string) {
 
 /** Settings are read first, so the player starts with them. */
 export default function Root() {
-  const [custom, setCustom] = useState<PlayerOptions | null>(null);
-  useEffect(() => { AsyncStorage.getItem(CUSTOM).then((v) => setCustom(v ? JSON.parse(v) as PlayerOptions : {})).catch(() => setCustom({})); }, []);
-  return <SafeAreaProvider initialMetrics={initialWindowMetrics}><StatusBar style="light" />{custom ? <ViewProvider><App saved={custom} /></ViewProvider> : <View style={{ flex: 1, backgroundColor: c.bg }} />}</SafeAreaProvider>;
+  const [saved, setSaved] = useState<{ custom: PlayerOptions; look: Look } | null>(null);
+  useEffect(() => {
+    void (async () => {
+      let custom: PlayerOptions = {};
+      try { custom = JSON.parse(await AsyncStorage.getItem(CUSTOM) ?? '{}') as PlayerOptions; } catch { /* start fresh */ }
+      setSaved({ custom, look: await readLook(custom.theme?.accent) });
+    })();
+  }, []);
+  return (
+    <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+      {saved ? <ThemeProvider saved={saved.look}><ViewProvider><App saved={saved.custom} /></ViewProvider></ThemeProvider> : <View style={{ flex: 1, backgroundColor: c.bg }} />}
+    </SafeAreaProvider>
+  );
 }
 
 function App({ saved }: { saved: PlayerOptions }) {
-  const player = usePlayer({ ...saved, storage, autoplay: true, files: deviceFiles, subtitleProvider: subtitles, plugins: [libraryPlugin] });
+  const { look, choose } = useLook();
+  const player = usePlayer({ ...saved, theme: { ...saved.theme, ...playerColours(getTheme(look.id, look.accent)) }, storage, autoplay: true, files: deviceFiles, subtitleProvider: subtitles, plugins: [libraryPlugin] });
   const playing = usePlayerState(player, (st) => st.status !== 'idle');
   const [custom, setCustom] = useState(saved);
-  const [tab, setTab] = useState<Tab>('videos');
+  const [tab, setTab] = useState<Tab>('videos'), [settings, setSettings] = useState(false);
   const [visited, setVisited] = useState<Tab[]>(['videos']);
   const [linkProblem, setLinkProblem] = useState('');
   const [problem, setProblem] = useState<{ text: string; again?: () => void } | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const seen = useMemo(() => new Map(history.map((e) => [e.key, e])), [history]);
   const phone = usePhone(playing), lists = usePlaylists();
-  const [settings, setSettings] = useState(false), [adding, setAdding] = useState<Entry | null>(null);
+  const [adding, setAdding] = useState<Entry | null>(null);
   const openSettings = useCallback(() => setSettings(true), []);
 
   // The lists behind a playing video are left alone, which saves battery.
@@ -62,21 +75,31 @@ function App({ saved }: { saved: PlayerOptions }) {
 
   const show = (next: Tab) => { setTab(next); setVisited((v) => (v.includes(next) ? v : [...v, next])); };
   const close = () => { player.setFullscreen(false); player.unload(); };
-  useBack(playing, close);
-  useBack(!playing && tab !== 'videos', () => setTab('videos'));
+  useBack(playing, 'video', close);
+  useBack(!playing && !settings && tab !== 'videos', 'tab', () => setTab('videos'));
 
   const keep = useCallback((next: PlayerOptions) => { setCustom(next); void AsyncStorage.setItem(CUSTOM, JSON.stringify(next)).catch(() => {}); }, []);
-  const change = (path: string, value: unknown) => { player.configure(withSetting({}, path, value)); keep(withSetting(custom, path, value)); };
+  const wear = (next: Look) => { choose(next); player.configure({ theme: playerColours(getTheme(next.id, next.accent)) }); };
+  const change = (path: string, value: unknown) => {
+    if (path === 'theme.accent') return wear({ id: look.id, accent: value === getTheme(look.id).accent ? undefined : value as string });
+    player.configure(withSetting({}, path, value)); keep(withSetting(custom, path, value));
+  };
   const reset = () => {
     const paths = settingGroups.flatMap((g) => g.fields.map((f) => f.path));
     player.configure(paths.reduce<PlayerOptions>((o, path) => withSetting(o, path, getSetting(defaultConfig, path)), {}));
     keep({});
+    wear({ id: 'ember' });
   };
-  // The player's own menu can change this one too.
-  useEffect(() => player.on('configchange', (config) => { if (config.autoSkip !== !!custom.autoSkip) keep(withSetting(custom, 'autoSkip', config.autoSkip)); }), [player, custom, keep]);
+  // The player's own menu can change these too.
+  useEffect(() => player.on('configchange', (config) => {
+    if (config.autoSkip !== !!custom.autoSkip) keep(withSetting(custom, 'autoSkip', config.autoSkip));
+    if (config.ambient !== (custom.ambient ?? true)) keep(withSetting(custom, 'ambient', config.ambient));
+  }), [player, custom, keep]);
 
-  const play: Play = (list, entry, { near, place, fromStart } = {}) => {
-    const items = toItems(list, near, place), index = Math.max(0, list.findIndex((e) => e.id === entry.id));
+  const play: Play = (list, entry, { near, place, fromStart, pool } = {}) => {
+    // An episode goes with the rest of its series, in order, whatever the list was sorted or searched by.
+    const queue = (pool && episodesOf(pool, entry, (e) => e.name, folderOf)) ?? list;
+    const items = toItems(queue, near, place), index = Math.max(0, queue.findIndex((e) => e.id === entry.id));
     void player.load(items, { index, autoplay: true, ...(fromStart && { startTime: 0 }) });
   };
   const openLink = (input: string) => {
@@ -99,6 +122,8 @@ function App({ saved }: { saved: PlayerOptions }) {
     if (sample) return void player.load({ ...sample.item, ref: e.ref });
     if (e.ref && /^https?:/.test(e.ref)) return void player.load({ src: e.ref, ref: e.ref, title: e.title });
     if (!e.ref) return setProblem({ text: `Choose "${e.title}" again to continue where you stopped.`, again: () => void openFiles() });
+    const known = phone.videos.find((v) => v.ref === e.ref);
+    if (known) return play([known], known, { pool: phone.videos });
     const found = await reopen(e.ref);
     if (found) void player.load(found.items, { index: found.index }); else setProblem({ text: `"${e.title}" could not be opened. It may have been moved, or its folder has to be added again.` });
   };
@@ -125,6 +150,7 @@ function App({ saved }: { saved: PlayerOptions }) {
   };
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
+      <StatusBar style={c.light && !playing ? 'dark' : 'light'} />
       {/* Kept while a video plays, so closing it returns to the same place in the list. */}
       <View style={[{ flex: 1 }, playing && { display: 'none' }]}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
@@ -132,7 +158,7 @@ function App({ saved }: { saved: PlayerOptions }) {
             <OpenSettings.Provider value={openSettings}>
               {visited.map((id) => <View key={id} style={[{ flex: 1 }, (settings || tab !== id) && { display: 'none' }]}><Kept on={!playing && !settings && tab === id}>{screens[id]}</Kept></View>)}
             </OpenSettings.Provider>
-            {settings && <Settings player={player} subtitles={subtitles} onChange={change} onReset={reset} active={!playing} onClose={() => setSettings(false)} />}
+            {settings && <Settings player={player} onTheme={(id) => wear({ id })} onChange={change} onReset={reset} active={!playing} onClose={() => setSettings(false)} />}
           </SafeAreaView>
         </KeyboardAvoidingView>
         {!settings && <TabBar tab={tab} onTab={show} />}

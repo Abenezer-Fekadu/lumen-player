@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  Player, SubtitleError, getSetting, historyLabel, defaultConfig, menuRows, openSubtitles, parseTitle, settingGroups, withSetting,
+  Player, SubtitleError, getSetting, historyLabel, defaultConfig, episodesOf, getTheme, luminance, menuRows, menuTitle, offersEpisodes, openSubtitles, playerColours, publicSubtitles, themes, parseTitle, settingGroups, withSetting,
   type AudioCompanion, type EngineSink, type MediaEngine, type MediaItem, type PlayerOptions, type StorageAdapter, type SubtitleProvider,
 } from '../src';
 
@@ -230,11 +230,84 @@ describe('subtitle search', () => {
     vi.stubGlobal('fetch', async () => new Response('', { status: 406 }));
     await expect(p.download(found[0])).rejects.toMatchObject({ code: 'limit' });
   });
+  it('finds subtitles from public services without a key', async () => {
+    const calls: [string, RequestInit | undefined][] = [];
+    let subs: unknown = [{ id: '1', url: 'https://dl/1', lang: 'eng' }, { id: 2, url: 'https://dl/2', lang: 'amh' }, { id: '3', url: 'https://dl/3', lang: 'eng' }, { id: '4', url: 'https://dl/4', lang: 'eng', subtitleFileName: 'Some.Show.S01E02.WEB.srt' }];
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      calls.push([url, init]);
+      if (url.includes('/catalog/')) return Response.json({ metas: [{ id: 'tt9', name: 'Some Show Again' }, { id: 'tt1', imdb_id: 'tt1', name: 'Some Show', releaseInfo: '2019-' }] });
+      return url.startsWith('https://dl/') ? new Response(srt) : Response.json({ subtitles: subs });
+    });
+    const p = publicSubtitles({ catalogue: 'https://c', subtitles: 'https://s' });
+    expect(p.setup).toBeUndefined();
+    const ask = { title: 'Some Show', season: 1, episode: 2, language: 'en', item: { src: 'x' } };
+    const found = await p.search(ask);
+    expect(calls.map(([u]) => u)).toEqual(['https://c/catalog/series/top/search=Some%20Show.json', 'https://s/subtitles/series/tt1:1:2.json']);
+    expect(found.map((x) => [x.id, x.label, x.detail])).toEqual([['1', 'Some Show S01E02', 'English'], ['3', 'Some Show S01E02 · 2', 'English'], ['4', 'Some.Show.S01E02.WEB', 'Some Show S01E02']]);
+    expect(await p.download(found[1])).toBe(srt);
+    expect(calls.at(-1)![0]).toBe('https://dl/3');
+    expect((await p.search({ ...ask, language: 'am' })).map((x) => x.id)).toEqual(['2']);
+    await p.search({ title: 'Some Show', year: 2019, language: 'en', item: { src: 'x' } });
+    expect(calls.at(-1)![0]).toBe('https://s/subtitles/movie/tt1.json');
+    // The release that is playing comes first, and titles that have nothing in common are left out.
+    expect((await p.search({ ...ask, item: { src: 'x', title: 'Some.Show.S01E02.WEB' } }))[0].id).toBe('4');
+    expect(await p.search({ ...ask, title: 'Sintel' })).toEqual([]);
+    subs = undefined;
+    expect(await p.search(ask)).toEqual([]);
+    vi.stubGlobal('fetch', async () => new Response('', { status: 500 }));
+    await expect(p.search(ask)).rejects.toMatchObject({ code: 'network' });
+  });
   it('reads titles', () => {
     expect(parseTitle('The Long Way (2019) [1080p]')).toEqual({ title: 'The Long Way', year: 2019 });
     expect(parseTitle('show_name_2x05_hdtv.mkv')).toEqual({ title: 'show name', season: 2, episode: 5 });
     expect(parseTitle('2012')).toEqual({ title: '2012' });
     expect(parseTitle('Home video 1080p WEB')).toEqual({ title: 'Home video' });
+  });
+});
+
+describe('episodes', () => {
+  it('puts the episodes of one show in order, and leaves other videos out', () => {
+    const list = ['Show.S01E10.mkv', 'Film (2001).mp4', 'show s01e02.mp4', 'Other S01E01.mkv', 'Show.S02E01.mkv', 'Show.S01E09.mkv'];
+    expect(episodesOf(list, 'Show.S01E10.mkv', (x) => x)).toEqual(['show s01e02.mp4', 'Show.S01E09.mkv', 'Show.S01E10.mkv', 'Show.S02E01.mkv']);
+    expect(episodesOf(list, 'Film (2001).mp4', (x) => x)).toBeNull();
+    expect(episodesOf(list, 'Other S01E01.mkv', (x) => x)).toBeNull();
+    // "Episode 2" says nothing about the show, so only the same folder counts.
+    const loose = [['Episode 2.mp4', 'a'], ['Episode 1.mp4', 'a'], ['Episode 1.mp4', 'b']];
+    expect(episodesOf(loose, loose[0], (x) => x[0], (x) => x[1])).toEqual([loose[1], loose[0]]);
+  });
+  it('lists them in the player and opens the chosen one', async () => {
+    const t = setup();
+    await t.start('a');
+    expect(offersEpisodes(t.player)).toBe(false);
+    await t.player.load([1, 2, 3].map((n) => ({ src: `${n}`, title: `Show S01E0${n}` })));
+    expect([offersEpisodes(t.player), menuTitle(t.player, 'episodes')]).toEqual([true, 'Episodes']);
+    const rows = menuRows(t.player, 'episodes');
+    expect(rows.map((r) => r.kind === 'choice' && r.selected)).toEqual([true, false, false]);
+    if (rows[2].kind === 'choice') rows[2].select();
+    expect(t.state().index).toBe(2);
+    await t.player.load([{ src: 'x', title: 'Film' }, { src: 'y', title: 'Birthday' }]);
+    expect(menuTitle(t.player, 'episodes')).toBe('Up next');
+  });
+});
+
+describe('themes', () => {
+  it('are readable everywhere, with any accent', () => {
+    const contrast = (a: string, b: string) => { const [x, y] = [luminance(a), luminance(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+    const poor: string[] = [];
+    const check = (what: string, a: string, b: string, least: number) => { const r = contrast(a, b); if (r < least) poor.push(`${what}: ${r.toFixed(2)}`); };
+    for (const t of themes) {
+      for (const under of ['bg', 'panel', 'raised'] as const) {
+        check(`${t.id} ink on ${under}`, t.ink, t[under], 7);
+        for (const k of ['dim', 'accent', 'second', 'bad'] as const) check(`${t.id} ${k} on ${under}`, t[k], t[under], 4.5);
+      }
+      const p = playerColours(t);
+      check(`${t.id} on accent`, t.onAccent, t.accent, 4.5);
+      check(`${t.id} in the player`, p.accent!, p.surface!, 4.5);
+      check(`${t.id} on accent in the player`, p.onAccent!, p.accent!, 4.5);
+    }
+    expect(poor).toEqual([]);
+    expect(getTheme('ocean', '#112233')).toMatchObject({ id: 'ocean', accent: '#112233', onAccent: '#ffffff' });
+    expect(getTheme('nothing').id).toBe('ember');
   });
 });
 

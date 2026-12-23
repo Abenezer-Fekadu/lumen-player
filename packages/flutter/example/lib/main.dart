@@ -243,7 +243,7 @@ class _WatchPageState extends State<WatchPage> {
       'theme': {'accent': '#ffb23e'},
     }),
     storage: storage,
-    subtitleProvider: OpenSubtitles(storage: storage),
+    subtitleProvider: PublicSubtitles(),
     pickSubtitles: () async => [
       for (final f in (await openFiles()).where(isSubtitle)) await textTrack(f),
     ],

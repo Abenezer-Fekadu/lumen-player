@@ -400,41 +400,30 @@ test('audio file picked together with a video', async (page, t) => {
   assert.ok(drift.off < 0.3 && drift.at > 2 && drift.muted, JSON.stringify(drift));
 });
 
-test('find, use and save subtitles', async (page, t) => {
-  const asked = [];
-  await page.route('https://api.opensubtitles.com/**', (route) => {
-    const r = route.request(), headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
-    if (r.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
-    asked.push([r.url(), r.headers()['api-key']]);
-    if (r.headers()['api-key'] !== 'good') return route.fulfill({ status: 403, headers, body: '{}' });
-    if (r.url().endsWith('/download')) return route.fulfill({ headers, json: { link: 'https://api.opensubtitles.com/api/v1/file' } });
-    return route.fulfill({ headers, json: { data: [{ attributes: { language: 'am', release: 'The.Clip.Release', download_count: 1200, files: [{ file_id: 5 }] } }] } });
-  });
-  await page.route('**/api/v1/file', (route) => route.fulfill({ headers: { 'access-control-allow-origin': '*' }, body: '1\n00:00:00,500 --> 00:00:39,000\nFound subtitle\n' }));
+test('find, use and save subtitles, without a key', async (page, t) => {
+  const asked = [], headers = { 'access-control-allow-origin': '*' };
+  await page.route('https://v3-cinemeta.strem.io/**', (r) => { asked.push(decodeURIComponent(r.request().url())); return r.fulfill({ headers, json: { metas: [{ id: 'tt7', name: /Another/.test(r.request().url()) ? 'Another film' : 'The Clip', releaseInfo: '2010' }] } }); });
+  await page.route('https://opensubtitles-v3.strem.io/**', (r) => { asked.push(r.request().url()); return r.fulfill({ headers, json: { subtitles: [{ id: 5, url: 'https://subs5.strem.io/file/5', lang: 'amh', subtitleFileName: 'The.Clip.2010.1080p.WEB-DL.srt' }, { id: 6, url: 'https://subs5.strem.io/file/6', lang: 'eng' }] } }); });
+  await page.route('https://subs5.strem.io/**', (r) => r.fulfill({ headers, body: '1\n00:00:00,500 --> 00:00:39,000\nFound subtitle\n' }));
   await t.link('/media/clip.mp4');
   await t.until(playing);
   const lp = page.locator('lumen-player');
   await page.mouse.move(600, 300);
   await lp.locator('button[aria-label="Subtitles"]').click();
   await lp.getByText('Find subtitles online').click();
-  for (const key of ['bad', 'good']) {
-    await lp.getByLabel('OpenSubtitles API key').fill(key);
-    await lp.getByText('Save key').click();
-    if (key === 'bad') await lp.getByText('did not accept the key').waitFor();
-  }
-  await lp.getByText('The.Clip.Release').waitFor();
+  await lp.getByText('The Clip (2010)').waitFor(); // straight to the results
+  assert.equal(await lp.locator('.menu').getByText(/key/i).count(), 0);
   await lp.locator('.menu').getByText('Language').click();
   await lp.getByText('አማርኛ').click();
-  await lp.getByText('The.Clip.Release').waitFor();
-  assert.match(asked.at(-1)[0], /languages=am&order_by=download_count&query=clip$/);
+  await lp.getByText('The Clip (2010)').waitFor();
   await lp.getByRole('textbox', { name: 'Title' }).fill('Another film 2010');
   await page.waitForTimeout(1200); // playback goes on; what is being typed must stay
   assert.equal(await lp.getByRole('textbox', { name: 'Title' }).inputValue(), 'Another film 2010');
   await lp.getByText('Search', { exact: true }).click();
-  await lp.getByText('The.Clip.Release').waitFor();
-  assert.match(asked.at(-1)[0], /query=another\+film&year=2010/);
+  await lp.getByText('Another film (2010)').waitFor();
+  assert.deepEqual(asked.slice(-2), ['https://v3-cinemeta.strem.io/catalog/movie/top/search=Another film.json', 'https://opensubtitles-v3.strem.io/subtitles/movie/tt7.json']);
   await t.shot('subtitle-search');
-  await lp.getByText('The.Clip.Release').click();
+  await lp.getByText('The.Clip.2010.1080p').click();
   await t.until((s) => s.cues[0] === 'Found subtitle');
   await lp.locator('button[aria-label="Back"]').click();
   const [download] = await Promise.all([page.waitForEvent('download'), lp.getByText('Save subtitle file').click()]);
@@ -442,6 +431,49 @@ test('find, use and save subtitles', async (page, t) => {
   await page.reload();
   await t.link('/media/clip.mp4');
   await t.until((s) => s.cues[0] === 'Found subtitle');
+});
+
+test('themes colour the page and the player, and are kept', async (page, t) => {
+  await page.click('#settings');
+  await page.locator('#custom summary', { hasText: 'Appearance' }).click();
+  await page.getByRole('radio', { name: 'Daylight theme' }).click();
+  const seen = () => page.evaluate(() => [getComputedStyle(document.body).backgroundColor, document.querySelector('lumen-player').style.getPropertyValue('--lp-accent')]);
+  assert.deepEqual(await seen(), ['rgb(244, 246, 250)', '#9db8ff']);
+  await t.shot('theme-light');
+  await page.getByLabel('Accent').fill('#ab441c');
+  await page.getByRole('radio', { name: 'Ocean theme' }).click();
+  assert.deepEqual(await seen(), ['rgb(7, 17, 26)', '#3fc9ee']);
+  await t.shot('theme-ocean');
+  await page.reload();
+  assert.deepEqual(await seen(), ['rgb(7, 17, 26)', '#3fc9ee']);
+});
+
+test('ambient light, and the list of episodes while playing', async (page, t) => {
+  await t.link('/media/clip.mp4');
+  await t.until(playing);
+  await t.do((p) => { const src = p.getState().item.src; return p.load([1, 2, 3].map((n) => ({ src, id: `e${n}`, title: `Show S01E0${n}`, picture: n === 2 ? '/media/thumb1.jpg' : undefined }))); });
+  await t.until(playing);
+  const lp = page.locator('lumen-player'), glow = lp.locator('.glow');
+  const bright = () => glow.evaluate((c) => c.getContext('2d').getImageData(0, 0, 24, 14).data.some((v, i) => i % 4 < 3 && v > 20));
+  await page.setViewportSize({ width: 900, height: 900 });
+  await glow.waitFor();
+  await page.waitForTimeout(300);
+  assert.ok(await bright(), 'the light is dark');
+  await t.shot('ambient');
+  await page.setViewportSize({ width: 1280, height: 720 }); // no bars, no work
+  await glow.waitFor({ state: 'hidden' });
+  await page.mouse.move(500, 300);
+  await lp.locator('button[aria-label="Episodes"]').click();
+  await page.waitForTimeout(300);
+  await t.shot('episodes');
+  assert.equal(await lp.getByRole('menuitemradio').count(), 3);
+  await lp.getByRole('menuitemradio', { name: /S01E03/ }).click();
+  await t.until((s) => s.index === 2);
+  assert.ok(await lp.locator('.menu').isHidden());
+  await t.do((p) => p.configure({ ambient: false }));
+  await page.setViewportSize({ width: 900, height: 900 });
+  await page.waitForTimeout(200);
+  assert.ok(await glow.isHidden());
 });
 
 test('comes back by itself after the connection drops', async (page, t) => {

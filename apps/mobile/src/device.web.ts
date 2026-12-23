@@ -9,6 +9,7 @@ const found = (n: number, folder: string, name: string, duration: number, height
 const list = [
   found(1, 'DCIM/Camera', 'Lake at sunrise.mp4', 40), found(2, 'DCIM/Camera', 'Birthday.mov', 754, 2160), { ...found(3, 'Movies/Screen recordings', 'Screen recording 14.mp4', 95), width: 1080, height: 2400 },
   found(10, 'Movies/Trips', 'Trip to Bahir Dar.mp4', 5130), found(12, 'Movies/Trips', 'Trip to Axum.mp4', 3120, 720),
+  found(20, 'Movies/Nile Stories', 'Nile Stories S01E10.mp4', 1500), found(21, 'Movies/Nile Stories', 'Nile Stories S01E09.mp4', 1480),
 ];
 // `?many=2000` makes a big library, to see that it stays quick.
 const many = Number(new URLSearchParams(location.search).get('many') ?? 0);

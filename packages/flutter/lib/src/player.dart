@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' show ImageFilter, TileMode;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -145,6 +147,7 @@ class _Surface extends StatelessWidget {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
+                  if (c.ambient && c.fit == BoxFit.contain && video != null && !size.isEmpty) _Ambient(c),
                   if (video != null && !size.isEmpty)
                     FittedBox(
                       fit: c.fit,
@@ -186,8 +189,8 @@ class _Surface extends StatelessWidget {
                           Align(
                             alignment: Alignment.bottomCenter,
                             child: Padding(
-                              padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-                              child: _Menu(c, page, pad: pad, onClose: closeMenu, key: ValueKey(page)),
+                              padding: EdgeInsets.fromLTRB(10, 24, 10, math.max(MediaQuery.viewInsetsOf(context).bottom, pad.bottom) + 10),
+                              child: _Menu(c, page, onClose: closeMenu, key: ValueKey(page)),
                             ),
                           ),
                         ],
@@ -200,6 +203,42 @@ class _Surface extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// Drawn once per video, so it costs nothing while playing.
+class _Ambient extends StatelessWidget {
+  const _Ambient(this.c);
+  final LumenController c;
+
+  @override
+  Widget build(BuildContext context) {
+    final poster = c.item?.poster;
+    final glow = DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: RadialGradient(
+          radius: .9,
+          colors: [c.config.theme.accent.withValues(alpha: .5), c.config.theme.accent.withValues(alpha: 0)],
+        ),
+      ),
+    );
+    return ExcludeSemantics(
+      child: RepaintBoundary(
+        child: poster == null
+            ? glow
+            : ImageFiltered(
+                imageFilter: ImageFilter.blur(sigmaX: 40, sigmaY: 40, tileMode: TileMode.mirror),
+                child: Image.network(
+                  poster,
+                  fit: BoxFit.cover,
+                  cacheWidth: 64,
+                  color: const Color(0x59000000),
+                  colorBlendMode: BlendMode.darken,
+                  errorBuilder: (_, _, _) => glow,
+                ),
+              ),
+      ),
     );
   }
 }
@@ -330,6 +369,8 @@ class _Controls extends StatelessWidget {
                   ),
                 ),
               ),
+              if (on.episodes && c.playlist.length > 1)
+                LumenButton(c, icon: Icons.playlist_play_rounded, label: cfg.label('episodes'), onPressed: () => onMenu('episodes')),
               ...widget.topActions,
               if (on.lock) LumenButton(c, icon: Icons.lock_rounded, label: cfg.label('lock'), onPressed: () => c.setLocked(true)),
             ],
@@ -1003,8 +1044,7 @@ class _Error extends StatelessWidget {
 String _number(double n) => n == n.roundToDouble() ? '${n.round()}' : '$n';
 
 class _Menu extends StatefulWidget {
-  const _Menu(this.c, this.opener, {super.key, required this.pad, required this.onClose});
-  final EdgeInsets pad;
+  const _Menu(this.c, this.opener, {super.key, required this.onClose});
   final VoidCallback onClose;
   final LumenController c;
   final String opener;
@@ -1198,6 +1238,45 @@ class _MenuState extends State<_Menu> {
           if (!c.marks.isEmpty) action(cfg.label('clearMarks'), c.clearMarks),
           note(cfg.label('markersHint')),
         ],
+        'episodes' => [
+          for (final (i, item) in c.playlist.indexed)
+            ListTile(
+              key: ValueKey(i),
+              selected: i == c.index,
+              selectedTileColor: t.accent.withValues(alpha: .17),
+              leading: ClipRRect(
+                borderRadius: BorderRadius.circular(t.radius * .7),
+                child: Container(
+                  width: 84,
+                  height: 48,
+                  color: const Color(0x17ffffff),
+                  child: item.poster == null
+                      ? Icon(Icons.movie_rounded, color: dim)
+                      : Image.network(
+                          item.poster!,
+                          fit: BoxFit.cover,
+                          cacheWidth: 168,
+                          errorBuilder: (_, _, _) => Icon(Icons.movie_rounded, color: dim),
+                        ),
+                ),
+              ),
+              title: Text(item.title ?? '${i + 1}', maxLines: 2, overflow: TextOverflow.ellipsis),
+              subtitle: i == c.index
+                  ? Text(cfg.label('nowPlaying'), style: TextStyle(color: t.accent))
+                  : item.subtitle == null
+                  ? null
+                  : Text(
+                      item.subtitle!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: dim),
+                    ),
+              onTap: () {
+                widget.onClose();
+                unawaited(c.goTo(i));
+              },
+            ),
+        ],
         'sleep' => [
           choice(cfg.label('off'), c.sleep == null && !c.sleepAtEnd, () => c.setSleep(null)),
           for (final m in const [15, 30, 45, 60])
@@ -1279,6 +1358,7 @@ class _MenuState extends State<_Menu> {
                   ? cfg.label('off')
                   : cfg.label('minutes', c.sleep!.inMinutes),
             ),
+          toggle(cfg.label('ambient'), c.ambient, c.setAmbient),
           toggle(cfg.label('batterySaver'), c.powerSave, c.setBatterySaver),
         ],
       };
@@ -1288,18 +1368,20 @@ class _MenuState extends State<_Menu> {
         selectedColor: t.foreground,
 
         dense: true,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(t.radius)),
         child: Material(
           color: t.surface,
           clipBehavior: Clip.antiAlias,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(t.radius * 1.4)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(t.radius * 2),
+            side: const BorderSide(color: Color(0x17ffffff)),
+          ),
           child: IconTheme(
             data: IconThemeData(color: t.foreground),
             child: DefaultTextStyle.merge(
               style: TextStyle(color: t.foreground, fontFamily: t.fontFamily),
               child: Container(
                 constraints: const BoxConstraints(maxWidth: 460),
-                margin: const EdgeInsets.only(top: 24),
-                padding: EdgeInsets.only(bottom: widget.pad.bottom + 6),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -1315,7 +1397,10 @@ class _MenuState extends State<_Menu> {
                             onPressed: () => setState(() => page = _parent),
                           ),
                         Expanded(
-                          child: Text(cfg.label(page), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                          child: Text(
+                            cfg.label(page),
+                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 18, letterSpacing: -.3),
+                          ),
                         ),
                         IconButton(
                           color: t.foreground,
@@ -1326,7 +1411,7 @@ class _MenuState extends State<_Menu> {
                       ],
                     ),
                     Flexible(
-                      child: ListView(shrinkWrap: true, padding: EdgeInsets.zero, children: rows),
+                      child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(8, 0, 8, 8), children: rows),
                     ),
                   ],
                 ),

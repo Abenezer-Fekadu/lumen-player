@@ -8,6 +8,7 @@ import { fromHistory, fromLink } from './files';
 import type { Entry, Listing, Place } from './model';
 import type { Playlists } from './playlists';
 import { samples } from './samples';
+import { useLook } from './theme';
 import { useShown, useTools } from './tools';
 import { Ask, Bar, c, Chip, Fab, Heading, Option, Primary, Row, Sheet, TextButton, ui, useStable } from './ui';
 
@@ -41,19 +42,43 @@ export const Kept = ({ on, children }: { on: boolean; children: ReactNode }) => 
 const Still = memo(({ children }: { on: boolean; children: ReactNode }) => <>{children}</>, (_was, next) => !next.on);
 /** The back gesture for a screen inside `Kept`. */
 function Back({ when, run }: { when: boolean; run: () => void }) {
-  useBack(useContext(Showing) && when, run);
+  useBack(useContext(Showing) && when, 'screen', run);
   return null;
 }
 
-/** The back gesture, while `on`. */
-export function useBack(on: boolean, run: () => void) {
+// The system asks whoever listened last, which depends on what was drawn when. So all of the app's
+// screens share one listener here, and the innermost of them goes first.
+export type Level = 'tab' | 'screen' | 'settings' | 'video';
+const levels: Level[] = ['tab', 'screen', 'settings', 'video'];
+const backs = new Map<object, { level: Level; run: () => void }>();
+/** Does what the back button should do. False when nothing in the app wants it, which leaves the app. */
+export function goBack(): boolean {
+  const first = [...backs.values()].reduce<{ level: Level; run: () => void } | null>((best, x) => (!best || levels.indexOf(x.level) >= levels.indexOf(best.level) ? x : best), null);
+  first?.run();
+  return !!first;
+}
+let listening: { remove(): void } | null = null;
+function listen() {
+  if (backs.size && !listening) {
+    if (Platform.OS !== 'web') listening = BackHandler.addEventListener('hardwareBackPress', goBack);
+    else { // Escape does the same in a browser
+      const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('[aria-modal=true]')) goBack(); };
+      addEventListener('keydown', key);
+      listening = { remove: () => removeEventListener('keydown', key) };
+    }
+  } else if (!backs.size) { listening?.remove(); listening = null; }
+}
+/** The back gesture, while `on`. Inner levels go before outer ones. */
+export function useBack(on: boolean, level: Level, run: () => void) {
   const latest = useRef(run);
   latest.current = run;
   useEffect(() => {
-    if (!on || Platform.OS === 'web') return;
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => { latest.current(); return true; });
-    return () => sub.remove();
-  }, [on]);
+    if (!on) return;
+    const me = {};
+    backs.set(me, { level, run: () => latest.current() });
+    listen();
+    return () => { backs.delete(me); listen(); };
+  }, [on, level]);
 }
 export const confirm = (title: string, message: string, action: string, run: () => void) => {
   if (Platform.OS === 'web') run();
@@ -162,7 +187,7 @@ export function PlaylistsScreen({ phone, lists, ...rest }: FileScreen & { lists:
     <>
       {back}
       <Bar title={here.name} onBack={() => { setAt(null); tools.clear(); }} search={tools.search} filter={{ on: tools.filtered, open: tools.open }} />
-      <FileList entries={here.entries} tools={tools} {...rest} empty="This playlist is empty. Add videos from this phone, or use “Add to playlist” in a file's details."
+      <FileList ordered entries={here.entries} tools={tools} {...rest} empty="This playlist is empty. Add videos from this phone, or use “Add to playlist” in a file's details."
         header={(
           <View style={{ flexDirection: 'row', gap: 10, paddingBottom: 14 }}>
             {here.entries.length > 0 && <Chip icon="play" label="Play all" main onPress={() => rest.play(here.entries, here.entries[0])} />}
@@ -181,7 +206,7 @@ export function PlaylistsScreen({ phone, lists, ...rest }: FileScreen & { lists:
       {ask === 'menu' && (
         <Sheet title={here.name} onClose={close}>
           <Option icon="edit" label="Rename" onPress={() => setAsk('rename')} />
-          <Option icon="close" label="Delete playlist" onPress={() => { close(); confirm(`Delete “${here.name}”?`, 'The videos themselves stay on your phone.', 'Delete', () => { setAt(null); lists.remove(here.id); }); }} />
+          <Option icon="close" danger label="Delete playlist" onPress={() => { close(); confirm(`Delete “${here.name}”?`, 'The videos themselves stay on your phone.', 'Delete', () => { setAt(null); lists.remove(here.id); }); }} />
         </Sheet>
       )}
       {ask === 'rename' && <Sheet title="Rename playlist" onClose={close}><Ask label="Name" button="Save" value={here.name} onSubmit={(name) => { lists.rename(here.id, name); close(); }} /></Sheet>}
@@ -214,11 +239,12 @@ function Picker({ phone, have, seen, onAdd, onClose }: { phone: Phone; have: Ent
   const [picked, setPicked] = useState<Entry[]>([]), tools = useTools();
   const shown = useShown(phone.videos, tools, seen), there = useMemo(() => new Set(have.map((e) => e.id)), [have]);
   const toggle = useStable((e: Entry) => { if (!there.has(e.id)) setPicked((list) => (list.includes(e) ? list.filter((x) => x !== e) : [...list, e])); });
+  const { look } = useLook();
   if (phone.access !== 'granted') return <><Bar title="Add videos" onBack={onClose} /><Allow phone={phone} /></>;
   return (
     <>
       <Bar title="Add videos" onBack={onClose} search={tools.search} filter={{ on: tools.filtered, open: tools.open }} />
-      <FlatList data={shown} keyExtractor={(e) => e.id} contentContainerStyle={ui.list} keyboardShouldPersistTaps="handled" initialNumToRender={10} windowSize={7} ListEmptyComponent={<Text style={ui.text}>Nothing here matches.</Text>}
+      <FlatList data={shown} extraData={look} keyExtractor={(e) => e.id} contentContainerStyle={ui.list} keyboardShouldPersistTaps="handled" initialNumToRender={10} windowSize={7} ListEmptyComponent={<Text style={ui.text}>Nothing here matches.</Text>}
         renderItem={({ item }) => <VideoRow entry={item} checked={there.has(item.id) || picked.includes(item)} onPress={toggle} />} />
       <View style={{ padding: 14 }}><Primary label={picked.length ? `Add ${picked.length} video${picked.length === 1 ? '' : 's'}` : 'Choose videos to add'} onPress={() => { if (picked.length) onAdd(picked); }} /></View>
       {tools.sheet}
@@ -272,7 +298,7 @@ function Past({ entry, again, forget, addTo, onClose }: { entry: HistoryEntry; a
       {/^https?:/.test(entry.ref ?? '') && <Text selectable style={[ui.text, { paddingHorizontal: 14, paddingBottom: 8 }]}>{entry.ref}</Text>}
       <Option icon="play" label={entry.finished ? 'Play again' : 'Continue'} onPress={() => { onClose(); again(entry); }} />
       {item && <Option icon="list" label="Add to playlist" onPress={() => { onClose(); addTo(item); }} />}
-      <Option icon="close" label="Forget this video" onPress={() => { onClose(); forget(entry.key); }} />
+      <Option icon="close" danger label="Forget this video" onPress={() => { onClose(); forget(entry.key); }} />
     </Sheet>
   );
 }

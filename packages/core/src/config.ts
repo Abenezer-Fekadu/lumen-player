@@ -41,6 +41,8 @@ export interface ControlFlags {
   sideSliders: boolean;
   brightness: boolean;
   sleep: boolean;
+  /** A button that opens the list of episodes, or of whatever plays next. */
+  episodes: boolean;
 }
 
 export interface Labels {
@@ -58,6 +60,7 @@ export interface Labels {
   subtitlesAdded: string; subtitlesSaved: string; notSaved: string; fileUnreadable: string; audioFailed: string; save: string; saveKey: string;
   markers: string; autoSkip: string; introStart: string; introEnd: string; outroStart: string; clearMarkers: string; skipped: string; markersHint: string;
   sleep: string; minutes: string; endOfVideo: string; sleeping: string; reconnecting: string;
+  episodes: string; upNext: string; nowPlaying: string; ambient: string;
   subtitleErrors: Record<SubtitleErrorCode, string>;
   errors: Record<ErrorCode, string>;
 }
@@ -73,6 +76,8 @@ export interface PlayerConfig {
   seekStep: number;
   fit: PlayerState['fit'];
   autoNext: boolean;
+  /** Soft light in the colours of the video around the picture. Off while saving battery. */
+  ambient: boolean;
   /** Skip intros, recaps and credits without asking. */
   autoSkip: boolean;
   /** Times to reconnect by itself when the network drops during playback. */
@@ -143,6 +148,7 @@ export const defaultLabels: Labels = {
   outroStart: 'Outro starts here', clearMarkers: 'Remove my marks', skipped: 'Skipped',
   markersHint: 'Move to the right moment, then mark it. Marks are kept for every video in the same folder or series.',
   sleep: 'Sleep timer', minutes: '{n} minutes', endOfVideo: 'End of this video', sleeping: 'Paused by the sleep timer', reconnecting: 'Connection lost. Reconnecting…',
+  episodes: 'Episodes', upNext: 'Up next', nowPlaying: 'Now playing', ambient: 'Ambient light',
   subtitleErrors: {
     key: 'The service did not accept the key. Check it and save it again.',
     limit: 'The download limit for today has been reached.',
@@ -160,14 +166,14 @@ export const defaultLabels: Labels = {
 export const defaultConfig: PlayerConfig = {
   autoplay: false, loop: false, muted: false, volume: 1, rate: 1,
   rates: [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2],
-  seekStep: 10, fit: 'contain', autoNext: true, autoSkip: false, reconnect: 4,
+  seekStep: 10, fit: 'contain', autoNext: true, ambient: true, autoSkip: false, reconnect: 4,
   preferredAudioLanguage: null, preferredTextLanguage: null,
   remember: { position: true, preferences: true, history: true },
   background: false,
   controls: {
     title: true, seekButtons: true, volume: true, time: true, subtitles: true, settings: true, speed: true,
     quality: true, audio: true, pip: true, airplay: true, fullscreen: true, fit: true, lock: true,
-    playlist: true, skipMarkers: true, editMarkers: true, sideSliders: true, brightness: true, sleep: true,
+    playlist: true, skipMarkers: true, editMarkers: true, sideSliders: true, brightness: true, sleep: true, episodes: true,
   },
   hideDelay: 3000,
   gestures: { doubleTapSeek: true, longPressRate: 2, brightness: true, volume: true },

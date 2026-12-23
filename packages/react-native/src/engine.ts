@@ -1,4 +1,4 @@
-import { createVideoPlayer, isPictureInPictureSupported, type VideoPlayer as NativePlayer, type VideoView } from 'expo-video';
+import { createVideoPlayer, isPictureInPictureSupported, type VideoPlayer as NativePlayer, type VideoThumbnail, type VideoView } from 'expo-video';
 import { requireOptionalNativeModule } from 'expo';
 import * as Brightness from 'expo-brightness';
 import { Platform } from 'react-native';
@@ -28,6 +28,7 @@ export class ExpoVideoEngine implements MediaEngine {
   private heights: Quality[] = [];
   private quality: string | null = null;
   private maxHeight: number | null = null;
+  private local = false;
   private subs: { remove(): void }[] = [];
 
   constructor() { this.native = createVideoPlayer(null); }
@@ -92,6 +93,7 @@ export class ExpoVideoEngine implements MediaEngine {
     this.heights = [];
     this.quality = null;
     this.startTime = startTime;
+    this.local = Platform.OS !== 'web' && item.type === 'file' && !/^https?:/i.test(item.src);
     this.applyLimit();
     const { drm } = item;
     // Set before the await: a small file can report that it is ready before replaceAsync resolves.
@@ -109,6 +111,12 @@ export class ExpoVideoEngine implements MediaEngine {
       return;
     }
     if (token === this.token) this.native.playbackRate = this.rate;
+  }
+
+  /** A tiny picture of a moment in a file on the device. Null for streams, which would have to be downloaded twice. */
+  async frame(time: number): Promise<VideoThumbnail | null> {
+    if (!this.local || !this.loaded) return null;
+    try { return (await this.native.generateThumbnailsAsync([time], { maxWidth: 48, maxHeight: 48 }))[0] ?? null; } catch { this.local = false; return null; }
   }
 
   unload() {

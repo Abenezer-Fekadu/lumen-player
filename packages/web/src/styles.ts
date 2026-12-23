@@ -12,6 +12,8 @@ export const css = /* css */ `
   outline:none; touch-action:manipulation; font-variant-numeric:tabular-nums }
 .root.idle { cursor:none }
 video, .poster { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:var(--lp-backdrop) }
+.ambient video { background:none }
+.glow { position:absolute; inset:-6%; width:112%; height:112%; filter:blur(38px) saturate(1.35) brightness(.72) }
 .cover video, .cover .poster { object-fit:cover }
 .poster { background:none; transition:opacity .25s }
 button { all:unset; box-sizing:border-box; cursor:pointer; color:inherit; display:inline-flex; align-items:center; justify-content:center }
@@ -99,13 +101,18 @@ svg { width:1.7em; height:1.7em; fill:currentColor; display:block; flex:none }
 .toast.on { opacity:1; transition:none }
 .toast.left { left:12% } .toast.right { right:12% } .toast.mid { left:50%; top:16%; transform:translate(-50%,0) }
 
-.menu { position:absolute; right:14px; bottom:calc(86px*var(--lp-scale)); width:min(300px,calc(100% - 28px)); max-height:calc(100% - 86px*var(--lp-scale) - 14px); overflow:auto; overscroll-behavior:contain;
-  background:var(--lp-surface); border-radius:var(--lp-radius); padding:6px; box-shadow:0 12px 40px rgba(0,0,0,.5); scrollbar-width:thin; scrollbar-color:rgba(255,255,255,.3) transparent }
-.head { display:flex; align-items:center; gap:6px; padding:8px 10px; font-weight:650; width:100% }
-button.head { padding-left:4px; justify-content:flex-start; border-radius:calc(var(--lp-radius)*.7) }
-.item { display:flex; width:100%; justify-content:flex-start; align-items:center; gap:10px; min-height:42px; padding:6px 10px; border-radius:calc(var(--lp-radius)*.7) }
+.menu { position:absolute; right:14px; bottom:calc(86px*var(--lp-scale)); width:min(330px,calc(100% - 28px)); max-height:calc(100% - 86px*var(--lp-scale) - 14px); overflow:auto; overscroll-behavior:contain;
+  background:var(--lp-surface); border:1px solid rgba(255,255,255,.09); border-radius:calc(var(--lp-radius)*1.6); padding:8px; box-shadow:0 18px 50px rgba(0,0,0,.55); scrollbar-width:thin; scrollbar-color:rgba(255,255,255,.3) transparent; animation:rise .18s ease-out }
+@keyframes rise { from { opacity:0; transform:translateY(12px) } }
+.head { display:flex; align-items:center; gap:8px; padding:8px 12px 10px; font-size:1.12em; font-weight:700; letter-spacing:-.01em; width:100% }
+button.head { padding-left:6px; justify-content:flex-start; border-radius:var(--lp-radius) }
+.item { display:flex; width:100%; justify-content:flex-start; align-items:center; gap:12px; min-height:46px; padding:7px 12px; border-radius:var(--lp-radius) }
 button.item:hover, button.head:hover { background:rgba(255,255,255,.08) }
+.item[role=menuitemradio][aria-checked=true] { background:color-mix(in srgb,var(--lp-accent) 17%,transparent); font-weight:650 }
 .item svg { width:1.2em; height:1.2em } .item .grow { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.episode { min-height:62px; content-visibility:auto; contain-intrinsic-size:auto 62px } .episode .grow, .tall .grow { white-space:normal; line-height:1.3; overflow-wrap:anywhere } .episode small, .tall small { display:block; max-width:none; font-weight:500 }
+.pic { position:relative; width:84px; height:48px; flex:none; display:grid; place-items:center; border-radius:calc(var(--lp-radius)*.7); overflow:hidden; background:rgba(255,255,255,.09) }
+.pic svg { opacity:.5 } .pic img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover }
 .note { margin:0; padding:8px 10px; font-size:.92em; opacity:.72; text-wrap:pretty }
 .ask { display:flex; gap:6px; padding:4px 6px 8px } .ask input { all:unset; flex:1; min-width:0; box-sizing:border-box; padding:9px 12px; border-radius:calc(var(--lp-radius)*.7); background:rgba(255,255,255,.1); user-select:text; -webkit-user-select:text; cursor:text }
 .ask input:focus { box-shadow:0 0 0 2px var(--lp-accent) } .ask button { padding:0 14px; border-radius:calc(var(--lp-radius)*.7); background:var(--lp-accent); color:var(--lp-on-accent); font-weight:650 }
@@ -122,7 +129,7 @@ button.item:hover, button.head:hover { background:rgba(255,255,255,.08) }
 .error button { padding:10px 20px; border-radius:var(--lp-radius); background:var(--lp-accent); color:var(--lp-on-accent); font-weight:650 }
 
 @container (max-width:560px) {
-  .menu { left:0; right:0; bottom:0; width:100%; max-height:92%; border-radius:var(--lp-radius) var(--lp-radius) 0 0; padding-bottom:max(10px,env(safe-area-inset-bottom)) }
+  .menu { left:8px; right:8px; bottom:max(8px,env(safe-area-inset-bottom)); width:auto; max-height:calc(100% - 16px) }
   .top, .bar { padding-left:6px; padding-right:6px } .skip { right:12px }
   .btn { min-width:calc(38px*var(--lp-scale)) }
 }

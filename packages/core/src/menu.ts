@@ -1,13 +1,14 @@
 import type { Player } from './player';
-import type { PlayerState } from './types';
+import type { MediaItem, PlayerState } from './types';
+import { episodesOf } from './episodes';
 import { languageName, subtitleLanguages } from './languages';
 import { fill, formatTime } from './util';
 
 /** Menus are described here once; each interface only decides how rows look. */
-export type MenuPage = 'root' | 'quality' | 'speed' | 'subtitles' | 'audio' | 'markers' | 'sleep' | 'subtitleSearch' | 'subtitleLanguage';
+export type MenuPage = 'root' | 'quality' | 'speed' | 'subtitles' | 'audio' | 'markers' | 'sleep' | 'episodes' | 'subtitleSearch' | 'subtitleLanguage';
 export type MenuRow =
   | { kind: 'link'; id: string; label: string; value: string; page: MenuPage }
-  | { kind: 'choice'; id: string; label: string; detail?: string; selected: boolean; busy?: boolean; select(): void; /** Where to go after choosing. */ page?: MenuPage }
+  | { kind: 'choice'; id: string; label: string; detail?: string; selected: boolean; busy?: boolean; /** A small picture, empty when there is none. Rows without this field have no place for one. */ picture?: string; /** The menu is done after this. */ closes?: boolean; select(): void; /** Where to go after choosing. */ page?: MenuPage }
   | { kind: 'action'; id: string; label: string; value?: string; run(): void }
   | { kind: 'note'; id: string; text: string }
   | { kind: 'input'; id: string; label: string; value: string; button: string; submit(value: string): void }
@@ -17,11 +18,20 @@ export type MenuRow =
 export function menuTitle(player: Player, page: MenuPage): string {
   const l = player.labels;
   return { root: l.settings, quality: l.quality, speed: l.speed, subtitles: l.subtitles, audio: l.audio,
-    markers: l.markers, sleep: l.sleep, subtitleSearch: l.findSubtitles, subtitleLanguage: l.language }[page];
+    markers: l.markers, sleep: l.sleep, episodes: isSeries(player.getState().playlist) ? l.episodes : l.upNext, subtitleSearch: l.findSubtitles, subtitleLanguage: l.language }[page];
 }
 /** Where "back" goes from a page. */
 export const menuParent = (page: MenuPage): MenuPage =>
   page === 'subtitleLanguage' ? 'subtitleSearch' : page === 'subtitleSearch' ? 'subtitles' : 'root';
+
+const series = new WeakMap<MediaItem[], boolean>();
+/** Whether a playlist is one show, rather than any videos. */
+function isSeries(list: MediaItem[]): boolean {
+  let known = series.get(list);
+  if (known === undefined) series.set(list, (known = list.length > 1 && episodesOf(list, list[0], (i) => i.title ?? '')?.length === list.length));
+  return known;
+}
+export const offersEpisodes = (player: Player) => player.config.controls.episodes && player.getState().playlist.length > 1;
 
 /** Whether there is anything to show for subtitles: tracks, or ways to add them. */
 export const offersSubtitles = (player: Player) =>
@@ -70,12 +80,18 @@ export function menuRows(player: Player, page: MenuPage): MenuRow[] {
           kind: 'link', id: 'sleep', page: 'sleep', label: l.sleep,
           value: s.sleep === null ? l.off : s.sleep === 'end' ? l.endOfVideo : fill(l.minutes, s.sleep),
         });
+      rows.push({ kind: 'toggle', id: 'ambient', label: l.ambient, on: player.config.ambient, toggle: () => player.configure({ ambient: !player.config.ambient }) });
       rows.push({
         kind: 'toggle', id: 'saver', label: l.batterySaver, on: s.powerSave,
         toggle: () => player.configure({ power: { saver: s.powerSave ? 'off' : 'on' } }),
       });
       return rows;
     }
+    case 'episodes':
+      return s.playlist.map((item, i): MenuRow => ({
+        kind: 'choice', id: String(i), label: item.title ?? `${i + 1}`, selected: i === s.index, detail: i === s.index ? l.nowPlaying : item.subtitle,
+        picture: item.picture ?? item.poster ?? '', closes: true, select: () => { if (i !== player.getState().index) player.goTo(i); },
+      }));
     case 'quality':
       return [
         { kind: 'choice', id: 'auto', label: l.auto, selected: s.qualityId === null, select: () => player.setQuality(null) },
@@ -183,5 +199,5 @@ export function markerAction(player: Player): { label: string; run(): void } | n
 /** What a menu depends on; interfaces redraw an open menu when it changes. */
 export const menuState = (s: PlayerState) => [
   s.qualities, s.qualityId, s.activeHeight, s.rate, s.audioTracks, s.audioTrackId, s.audioOffset, s.textTracks, s.textTrackId, s.textOffset, s.textScale,
-  s.powerSave, s.markers, s.brightness, s.sleep, s.subtitleSearch, s.duration > 0,
+  s.powerSave, s.markers, s.brightness, s.sleep, s.subtitleSearch, s.duration > 0, s.playlist, s.index,
 ];

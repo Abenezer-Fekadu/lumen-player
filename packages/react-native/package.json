@@ -18,6 +18,7 @@
     "expo": ">=58",
     "expo-battery": "*",
     "expo-brightness": "*",
+    "expo-image": "*",
     "expo-screen-orientation": "*",
     "expo-video": ">=58",
     "react": "*",

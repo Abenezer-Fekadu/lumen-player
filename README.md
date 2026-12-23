@@ -89,6 +89,7 @@ All are optional and can be changed while playing with `player.configure({ … }
 | `layout.seekButtons` | `'bottom'` (default) or `'center'` |
 | `gestures` | Double-tap to skip, hold to speed up, swipe on the left for brightness and on the right for volume |
 | `autoSkip` | Skip intros, recaps and outros without asking |
+| `ambient` | Soft light in the colours of the video in the empty bars. Off while saving battery. On phones the colours come from a still of a local file every 10 seconds, or from the poster or accent colour for streams and in Flutter |
 | `reconnect` | How often to try again when the connection drops |
 | `subtitleProvider`, `files` | Online subtitle search, and picking or saving files. See below |
 | `seekStep`, `rates`, `hideDelay`, `keyboard`, `fit` | Behaviour |
@@ -98,11 +99,16 @@ All are optional and can be changed while playing with `player.configure({ … }
 | `power` | See below |
 | `plugins` | See below (web and React Native) |
 
+## Episodes and themes
+
+- **Episodes**: load a list, `player.load([first, second, …])`, and a button in the player opens it. Give items a `picture` for the previews. `episodesOf(list, current, name, folder)` finds the other episodes of a show by file name, in order.
+- **Themes**: `themes` holds nine colour sets for a whole app, light and dark. `playerColours(getTheme('ocean'))` gives the matching player theme for `player.configure({ theme })`.
+
 ## History, intro marks and subtitles
 
 - **History**: `await player.history()` lists what was watched and where it stopped, `historyLabel(entry)` puts that in words, and `player.clearHistory(key?)` forgets one or all. Listen to `historychange` to refresh a list.
 - **Skip intro and outro**: buttons come from `markers`, from chapter names, or from what viewers mark themselves under Settings > Intro and outro.
-- **Online subtitles**: `subtitleProvider: openSubtitles({ storage })` searches [OpenSubtitles](https://www.opensubtitles.com). Each viewer enters their own free API key, or pass `apiKey`. Downloaded subtitles are kept for the video and can be saved as a file. Any other service works if it implements `SubtitleProvider`.
+- **Online subtitles**: `subtitleProvider: publicSubtitles()` finds subtitles from [OpenSubtitles](https://www.opensubtitles.com) by the title of the video, without an account or key. It uses two public services of Stremio, which sees the titles that are searched; pass your own `catalogue` and `subtitles` addresses for other add-ons of the same protocol. `openSubtitles({ apiKey })` uses the official API instead, which needs a key. Downloaded subtitles are kept for the video and can be saved as a file. Any other service works if it implements `SubtitleProvider`.
 - **Settings screens**: `settingGroups` describes every option a viewer may change, in sections, so an app can draw its own settings with `getSetting` and `withSetting`.
 
 ## Plugins

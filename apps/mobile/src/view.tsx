@@ -4,7 +4,7 @@ import { details } from './device';
 import type { Details, Entry } from './model';
 
 /** How lists of videos look: a choice of the viewer, the same on every screen. */
-export const layouts = { list: 'List', large: 'Large pictures', compact: 'Names only' } as const;
+export const layouts = { list: 'List', large: 'Large', compact: 'Names only' } as const;
 export const fields = { quality: 'Quality', size: 'Size', date: 'Date', format: 'Format', resolution: 'Resolution', folder: 'Folder' } as const;
 export type Layout = keyof typeof layouts;
 export type Field = keyof typeof fields;

@@ -5,7 +5,7 @@ import { Pills, Sheet, ui, type BarSearch } from './ui';
 import { fields, layouts, qualityOf, useSizes, useView } from './view';
 import type { Seen } from './FileList';
 
-const sorts = { added: 'Playlist order', modified: 'Newest first', name: 'Name', watched: 'Last watched', duration: 'Longest first', size: 'Largest first' } as const;
+const sorts = { added: 'My order', modified: 'Newest first', name: 'Name', watched: 'Last watched', duration: 'Longest first', size: 'Largest first' } as const;
 const watched = { all: 'All', new: 'Not watched', started: 'Started', finished: 'Watched' } as const;
 const lengths = { all: 'Any length', short: 'Under 10 minutes', medium: '10 to 60 minutes', long: 'Over an hour' } as const;
 const qualities = { all: 'Any quality', '4K': '4K', hd: '1080p or 1440p', sd: '720p or less' } as const;
@@ -24,7 +24,7 @@ export function useTools(start: Sort = 'modified') {
     clear: () => { setQuery(null); setState('all'); setLength('all'); setQuality('all'); },
     sheet: open && (
       <Sheet title="View and filter" onClose={() => setOpen(false)}>
-        <View style={{ paddingHorizontal: 14, paddingBottom: 8 }}>
+        <View style={{ paddingHorizontal: 12, paddingBottom: 8, marginTop: -12 }}>
           <Text style={ui.group}>Show as</Text>
           <Pills options={layouts} on={(k) => view.layout === k} press={(layout) => view.set({ layout })} />
           <Text style={ui.group}>Details in the list</Text>
