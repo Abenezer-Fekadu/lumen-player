@@ -1020,8 +1020,9 @@ class _MenuState extends State<_Menu> {
 
   void _go(String to) {
     setState(() => page = to);
-    if (to == 'subtitleSearch' && widget.c.subtitleSearch.status == SearchStatus.idle)
+    if (to == 'subtitleSearch' && widget.c.subtitleSearch.status == SearchStatus.idle) {
       unawaited(widget.c.searchSubtitles().then((_) => _fill()));
+    }
   }
 
   void _fill() {

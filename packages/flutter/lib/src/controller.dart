@@ -746,7 +746,8 @@ class LumenController extends ChangeNotifier {
   });
 
   void _note(MediaItem item, Duration at, Duration total, {bool finished = false}) {
-    if (!_config.rememberHistory || storage == null) return;
+    // Opening something by mistake is not watching it.
+    if (!_config.rememberHistory || storage == null || (!finished && at.inSeconds < 5)) return;
     final e = HistoryEntry(
       key: _id(item),
       time: at,

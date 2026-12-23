@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:lumen_player/lumen_player.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart' as p;
@@ -12,6 +14,10 @@ class FakePlatform extends p.VideoPlayerPlatform {
   final calls = <String>[];
   final streams = <int, StreamController<p.VideoEvent>>{};
   final at = <int, Duration>{};
+  final running = <int>{};
+  final levels = <int, double>{};
+  final mixed = <int, bool>{};
+  bool _mix = false;
   final sources = <p.DataSource>[];
   String? failWith;
   int _next = 0;
@@ -20,11 +26,12 @@ class FakePlatform extends p.VideoPlayerPlatform {
   @override
   Future<void> init() async {}
   @override
-  Future<void> setMixWithOthers(bool v) async {}
+  Future<void> setMixWithOthers(bool v) async => _mix = v;
   @override
   Future<int?> createWithOptions(p.VideoCreationOptions options) async {
     final id = _next++;
     sources.add(options.dataSource);
+    mixed[id] = _mix;
     at[id] = Duration.zero;
     streams[id] = StreamController(
       onListen: () => failWith != null
@@ -40,18 +47,21 @@ class FakePlatform extends p.VideoPlayerPlatform {
   Stream<p.VideoEvent> videoEventsFor(int id) => streams[id]!.stream;
   @override
   Future<void> play(int id) async {
-    playing = true;
+    if (id == 0) playing = true;
+    running.add(id);
     calls.add('play');
   }
 
   @override
   Future<void> pause(int id) async {
-    playing = false;
+    if (id == 0) playing = false;
+    running.remove(id);
     calls.add('pause');
   }
 
   @override
-  Future<Duration> getPosition(int id) async => at[id] = at[id]! + (playing ? const Duration(milliseconds: 100) : Duration.zero);
+  Future<Duration> getPosition(int id) async =>
+      at[id] = at[id]! + (playing || running.contains(id) ? const Duration(milliseconds: 100) : Duration.zero);
   @override
   Future<void> seekTo(int id, Duration to) async {
     at[id] = to;
@@ -61,7 +71,11 @@ class FakePlatform extends p.VideoPlayerPlatform {
   @override
   Future<void> setLooping(int id, bool v) async {}
   @override
-  Future<void> setVolume(int id, double v) async => calls.add('volume $v');
+  Future<void> setVolume(int id, double v) async {
+    levels[id] = v;
+    calls.add('volume $v');
+  }
+
   @override
   Future<void> setPlaybackSpeed(int id, double v) async => calls.add('speed $v');
   @override
@@ -108,11 +122,17 @@ const film = MediaItem('https://example.com/film.m3u8', id: 'film', title: 'The 
 
 void main() {
   late FakePlatform platform;
+  final screen = <String>[];
   setUp(() {
     p.VideoPlayerPlatform.instance = platform = FakePlatform();
     final messenger = TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
     messenger.setMockStreamHandler(const EventChannel('dev.fluttercommunity.plus/charging'), MockStreamHandler.inline(onListen: (_, _) {}));
     messenger.setMockMethodCallHandler(const MethodChannel('dev.fluttercommunity.plus/battery'), (_) async => false);
+    screen.clear();
+    messenger.setMockMethodCallHandler(const MethodChannel('github.com/aaassseee/screen_brightness'), (call) async {
+      screen.add('${call.method} ${(call.arguments as Map?)?['brightness'] ?? ''}'.trim());
+      return call.method.startsWith('get') ? .6 : null;
+    });
   });
 
   Future<LumenController> start(
@@ -338,6 +358,209 @@ void main() {
     await settle(t);
     expect([c.item!.src, c.status], ['https://a.b/2.mp4', LumenStatus.ready]);
     expect(platform.calls.where((x) => x.startsWith('dispose')).length, platform.sources.length - 1);
+    await finish(t, c);
+  });
+
+  Future<void> wait(WidgetTester t, [int tenths = 6]) async {
+    for (var i = 0; i < tenths; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+  }
+
+  testWidgets('swipes the left side for brightness and the right for volume', (t) async {
+    final c = await start(t);
+    expect(find.bySemanticsLabel('Brightness'), findsOneWidget);
+    await t.pump(const Duration(seconds: 4));
+    await wait(t, 3);
+    expect(c.brightness.value, .6);
+    await t.dragFrom(const Offset(200, 300), const Offset(0, -80));
+    await wait(t, 2);
+    expect(c.brightness.value, inInclusiveRange(.7, .95));
+    expect(screen.where((x) => x.startsWith('set')), isNotEmpty);
+    await t.dragFrom(const Offset(700, 100), const Offset(0, 130));
+    await wait(t, 2);
+    expect(c.volume.value, inInclusiveRange(.4, .7));
+    expect(platform.levels[0], c.volume.value);
+    expect(c.controlsVisible.value, isFalse, reason: 'a swipe is not a tap');
+    c.close();
+    await t.pump();
+    expect(screen.last, startsWith('reset'));
+    await finish(t, c);
+  });
+
+  testWidgets('plays a separate audio file along with the picture', (t) async {
+    final c = await start(
+      t,
+      items: const [
+        MediaItem(
+          'https://example.com/film.mp4',
+          id: 'film',
+          audioTracks: [AudioFile(label: 'አማርኛ', src: 'https://example.com/am.mp3')],
+        ),
+      ],
+    );
+    await c.seek(const Duration(seconds: 30));
+    await t.tap(find.byTooltip('Audio'));
+    await wait(t, 3);
+    await t.tap(find.text('አማርኛ'));
+    await wait(t);
+    expect([platform.levels[0], platform.levels[1], platform.mixed[0], platform.mixed[1]], [0, 1, false, true]);
+    expect(platform.running, {0, 1});
+    expect((platform.at[1]! - platform.at[0]!).abs().inMilliseconds, lessThan(400));
+    await c.pause();
+    await wait(t, 2);
+    expect(platform.running, isEmpty);
+    await c.setAudioFile(null);
+    await settle(t);
+    expect(platform.levels[0], 1);
+    expect(platform.calls, contains('dispose 1'));
+    await finish(t, c);
+  });
+
+  testWidgets('marks an outro, keeps it for the series, and skips by itself', (t) async {
+    final storage = MemoryStorage();
+    final c = await start(
+      t,
+      storage: storage,
+      items: const [MediaItem('/a/1.mp4', series: 'show')],
+    );
+    await c.seek(const Duration(seconds: 20));
+    c.markIntroEnd();
+    await c.seek(const Duration(seconds: 90));
+    c.markOutro();
+    await finish(t, c);
+    p.VideoPlayerPlatform.instance = platform = FakePlatform();
+    final d = await start(
+      t,
+      storage: storage,
+      config: const LumenConfig(autoSkip: true),
+      items: const [MediaItem('/a/2.mp4', series: 'show')],
+    );
+    expect(
+      d.markers.map((m) => (m.kind, m.start.inSeconds, m.end.inSeconds)),
+      [(MarkerKind.credits, 90, 100), (MarkerKind.intro, 0, 20)].reversed,
+    );
+    expect(platform.calls, contains('seek 20'));
+    await d.seek(const Duration(seconds: 5));
+    await wait(t);
+    expect(platform.calls.last, 'seek 5', reason: 'going back into the intro is allowed');
+    expect(find.text('Skip intro'), findsOneWidget);
+    await finish(t, d);
+  });
+
+  test('finds intros by chapter name', () {
+    const item = MediaItem(
+      'a',
+      chapters: [Chapter(Duration.zero, 'Opening'), Chapter(Duration(seconds: 9), 'Part 1'), Chapter(Duration(seconds: 90), 'End Credits')],
+    );
+    expect(findMarkers(item, const Duration(seconds: 100), const Marks()).map((m) => (m.kind, m.end.inSeconds)), [
+      (MarkerKind.intro, 9),
+      (MarkerKind.credits, 100),
+    ]);
+  });
+
+  testWidgets('keeps a history', (t) async {
+    final storage = MemoryStorage(), c = await start(t, storage: storage);
+    await c.seek(const Duration(seconds: 40));
+    await wait(t, 2);
+    await c.pause();
+    await wait(t, 2);
+    final e = (await c.history()).single;
+    expect([e.key, e.time.inSeconds, e.title, e.finished], ['film', 40, 'The Long Way North', false]);
+    expect(e.describe(), 'Stopped at 0:40 of 1:40, just now');
+    await c.clearHistory('film');
+    expect(await c.history(), isEmpty);
+    expect(storage.data.containsKey('lumen:pos:film'), isFalse);
+    await finish(t, c);
+  });
+
+  testWidgets('reconnects where it stopped', (t) async {
+    final c = await start(t);
+    await c.seek(const Duration(seconds: 33));
+    await wait(t, 2);
+    platform.failWith = 'Unable to connect to host';
+    platform.streams[0]!.addError(PlatformException(code: 'VideoError', message: 'Unable to connect to host'));
+    await wait(t, 2);
+    expect([c.status, c.reconnecting], [LumenStatus.loading, true]);
+    expect(find.textContaining('Trying again'), findsOneWidget);
+    await t.pump(const Duration(seconds: 1));
+    await wait(t);
+    expect(c.reconnecting, isTrue, reason: 'still offline');
+    platform.failWith = null;
+    await t.pump(const Duration(seconds: 3));
+    await wait(t);
+    expect([c.status, c.wantsPlay, c.reconnecting], [LumenStatus.ready, true, false]);
+    expect(platform.calls.lastWhere((x) => x.startsWith('seek')), 'seek 33');
+    await finish(t, c);
+  });
+
+  testWidgets('sleep timer pauses', (t) async {
+    final c = await start(t);
+    c.setSleep(const Duration(minutes: 15));
+    for (var i = 0; i < 16; i++) {
+      await t.pump(const Duration(minutes: 1));
+    }
+    expect([c.wantsPlay, c.sleep], [false, null]);
+    expect(find.text('Paused by the sleep timer'), findsNothing); // gone again by now
+    await finish(t, c);
+  });
+
+  testWidgets('finds, uses and remembers subtitles', (t) async {
+    final asked = <String>[];
+    final client = MockClient((r) async {
+      asked.add('${r.url.query} ${r.headers['Api-Key']}');
+      if (r.url.path.endsWith('/file')) return http.Response('1\n00:00:00,000 --> 00:01:39,000\nFound it', 200);
+      if (r.headers['Api-Key'] != 'good') return http.Response('{}', 403);
+      if (r.url.path.endsWith('/download')) return http.Response('{"link":"https://example.com/file"}', 200);
+      return http.Response(
+        '{"data":[{"attributes":{"language":"am","release":"Some.Show","download_count":12,"files":[{"file_id":5}]}}]}',
+        200,
+      );
+    });
+    final storage = MemoryStorage();
+    t.view.physicalSize = const Size(1688, 780);
+    final c = LumenController(
+      storage: storage,
+      subtitleProvider: OpenSubtitles(storage: storage, client: client),
+    );
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: LumenPlayer(controller: c, fullPage: true)),
+      ),
+    );
+    t.view.physicalSize = const Size(1688, 1500);
+    t.view.devicePixelRatio = 2;
+    addTearDown(t.view.reset);
+    const item = MediaItem('/v/x.mkv', title: 'Some.Show.S01E02.1080p.mkv');
+    unawaited(c.open(item, autoplay: true));
+    await wait(t);
+    await t.tap(find.byTooltip('Subtitles'));
+    await wait(t, 3);
+    await t.tap(find.text('Find subtitles online'));
+    await wait(t, 3);
+    for (final key in ['bad', 'good']) {
+      await t.enterText(find.byType(TextField), key);
+      await t.tap(find.text('Save key'));
+      await wait(t, 3);
+      if (key == 'bad') expect(find.textContaining('did not accept the key'), findsOneWidget);
+    }
+    expect(asked.last, 'episode_number=2&languages=en&order_by=download_count&query=some+show&season_number=1 good');
+    await t.tap(find.text('Some.Show'));
+    await wait(t, 3);
+    expect(c.cues.value, ['Found it']);
+    unawaited(c.open(item, autoplay: true));
+    await wait(t);
+    expect(c.cues.value, ['Found it']);
+    await finish(t, c);
+  });
+
+  testWidgets('fits a narrow phone', (t) async {
+    final c = await start(t);
+    t.view.physicalSize = const Size(640, 1200);
+    c.poke();
+    await wait(t, 3);
+    expect(t.takeException(), isNull);
+    expect(find.byTooltip('Forward 10 seconds'), findsOneWidget);
     await finish(t, c);
   });
 

@@ -21,7 +21,13 @@ npm run build && npm run android -w lumen-mobile-app   # or: ios (needs a Mac wi
 cd packages/flutter/example && flutter run   # Flutter example
 ```
 
-The mobile app contains native code, so it runs as its own build and not inside Expo Go.
+The mobile app contains native code, so it runs as its own build and not inside Expo Go. It has five tabs: all videos on the phone, folders, network links, playlists and history. Search, view and filter options, and settings are at the top.
+
+Public videos to test with:
+
+- `https://storage.googleapis.com/shaka-demo-assets/angel-one-hls/hls.m3u8` (HLS, several languages and subtitles)
+- `https://storage.googleapis.com/exoplayer-test-media-0/BigBuckBunny_320x180.mp4` (MP4)
+- `https://storage.googleapis.com/shaka-demo-assets/sintel/dash.mpd` (DASH, web and Android)
 
 ## Use it
 
@@ -59,8 +65,11 @@ The packages are not published. Install them from this workspace, or publish the
   src, id, title, subtitle, poster, headers, startTime,
   type: 'hls' | 'dash' | 'file',                          // detected when left out
   textTracks: [{ label: 'English', language: 'en', src: 'en.vtt', default: true }],   // .srt works too
-  chapters: [{ start: 0, title: 'Opening' }],
+  audioTracks: [{ label: 'Commentary', language: 'en', src: 'commentary.mp3' }],     // played along with the picture
+  chapters: [{ start: 0, title: 'Opening' }],           // chapters named "Intro", "Credits" etc. become markers
   markers: [{ kind: 'intro', start: 30, end: 95 }, { kind: 'credits', start: 2700, end: 2790 }],
+  series: 'my-show',                                      // viewers' own intro marks are shared within a series
+  ref: '…',                                               // whatever your app needs to open it again from the history
   thumbnails: 'storyboard.vtt',                           // seek previews, web only
   drm: { type: 'widevine', licenseServer: '…' },          // web and React Native
 }
@@ -77,12 +86,24 @@ All are optional and can be changed while playing with `player.configure({ … }
 | `theme` | `accent`, `onAccent`, `foreground`, `surface`, `backdrop`, `radius`, `scale`, `fontFamily` |
 | `controls` | Turn each control on or off: `seekButtons`, `subtitles`, `quality`, `pip`, `lock`, … |
 | `labels` | Every word on screen, for translation |
-| `seekStep`, `rates`, `hideDelay`, `gestures`, `keyboard`, `fit` | Behaviour |
+| `layout.seekButtons` | `'bottom'` (default) or `'center'` |
+| `gestures` | Double-tap to skip, hold to speed up, swipe on the left for brightness and on the right for volume |
+| `autoSkip` | Skip intros, recaps and outros without asking |
+| `reconnect` | How often to try again when the connection drops |
+| `subtitleProvider`, `files` | Online subtitle search, and picking or saving files. See below |
+| `seekStep`, `rates`, `hideDelay`, `keyboard`, `fit` | Behaviour |
 | `preferredAudioLanguage`, `preferredTextLanguage` | Chosen automatically when available |
-| `remember`, `storage` | Resume position and preferences; `storage` can be your own server |
+| `remember`, `storage` | Resume position, history and preferences; `storage` can be your own server |
 | `background` | Keep playing with the app in the background (mobile) |
 | `power` | See below |
 | `plugins` | See below (web and React Native) |
+
+## History, intro marks and subtitles
+
+- **History**: `await player.history()` lists what was watched and where it stopped, `historyLabel(entry)` puts that in words, and `player.clearHistory(key?)` forgets one or all. Listen to `historychange` to refresh a list.
+- **Skip intro and outro**: buttons come from `markers`, from chapter names, or from what viewers mark themselves under Settings > Intro and outro.
+- **Online subtitles**: `subtitleProvider: openSubtitles({ storage })` searches [OpenSubtitles](https://www.opensubtitles.com). Each viewer enters their own free API key, or pass `apiKey`. Downloaded subtitles are kept for the video and can be saved as a file. Any other service works if it implements `SubtitleProvider`.
+- **Settings screens**: `settingGroups` describes every option a viewer may change, in sections, so an app can draw its own settings with `getSetting` and `withSetting`.
 
 ## Plugins
 
@@ -115,6 +136,9 @@ H.264, HEVC and AV1 differ by device: a format without hardware support uses muc
 - **MKV and AVI** play on Android where the device has the codecs. Browsers and iOS mostly cannot play them. That would need a libVLC engine.
 - **Web pages are not videos.** YouTube or Netflix links do not work; use direct `.mp4`, `.m3u8` or `.mpd` links. Browsers also require the video's server to allow cross-origin requests for HLS and DASH.
 - **iPhone browsers** can only go full screen with Apple's own controls.
+- **Brightness** on web dims the picture only. A browser cannot change the screen. The volume swipe changes the player's own volume, up to the level set on the device.
+- **Separate audio files** are played by a second player and kept in step with the picture, which uses more battery than a track inside the video.
+- **The Network tab** plays links. It does not browse shared folders (SMB, DLNA).
 - **Quality choice on React Native** is an upper limit, not an exact pick.
 - **Flutter** has no in-stream HLS subtitles, DRM, picture in picture or plugins; saver mode fixes one quality instead of adapting below a limit.
 - **DRM** settings are passed to the engines but have not been tested against a licence server.

@@ -12,6 +12,15 @@ LumenPlayer(controller: controller);                  // inside a page, 16:9
 LumenPlayer(controller: controller, fullPage: true);  // fills its own page
 ```
 
-Call `controller.dispose()` when done. Your app needs `uses-material-design: true` for the icons and, on Android, the `INTERNET` permission. Pass a `LumenStorage` to remember positions.
+Call `controller.dispose()` when done. Your app needs `uses-material-design: true` for the icons and, on Android, the `INTERNET` permission. Pass a `LumenStorage` to remember positions, history and intro marks.
+
+| Pass to `LumenController` | For |
+| --- | --- |
+| `storage` | Resume, `history()`, `LumenController.readHistory(storage)`, intro and outro marks |
+| `subtitleProvider: OpenSubtitles(storage: storage)` | Finding subtitles online, with the viewer's own free API key |
+| `pickSubtitles`, `pickAudio` | "Add subtitle file" and "Add audio file" in the menus |
+| `saveSubtitles` | Saving a subtitle file |
+
+The [example](example/lib/main.dart) uses all of them. Separate audio files go in `MediaItem.audioTracks`. The example has no folder browser; the full file library is in the React Native and web apps.
 
 `video_player` does not offer in-stream HLS subtitles, DRM or picture in picture. List subtitles as separate files in `textTracks`.
