@@ -14,6 +14,7 @@ const open = (url: string) => void Linking.openURL(url).catch(() => {});
 const libraries: [name: string, licence: string, url: string][] = [
   ['AndroidX Media3 (ExoPlayer)', 'Apache 2.0', 'https://github.com/androidx/media'],
   ['Expo', 'MIT', 'https://github.com/expo/expo'],
+  ['FlashList', 'MIT', 'https://github.com/Shopify/flash-list'],
   ['React', 'MIT', 'https://github.com/facebook/react'],
   ['React Native', 'MIT', 'https://github.com/facebook/react-native'],
   ['React Native SVG', 'MIT', 'https://github.com/software-mansion/react-native-svg'],

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Animated, KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { FlashList, type FlashListProps } from '@shopify/flash-list';
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path } from 'react-native-svg';
@@ -56,6 +57,19 @@ export const TopButton = ({ icon, label, on, onPress }: { icon: 'search' | 'filt
     </Pressable>
   );
 };
+// The web needs more than no opacity, to keep the keyboard out.
+const away = [StyleSheet.absoluteFill, { opacity: 0 }, Platform.OS === 'web' && { visibility: 'hidden' } as object];
+/** Hides a screen and keeps its size: a list that shrinks to nothing has to measure all its rows again. */
+export const Screen = ({ shown, children }: { shown: boolean; children: ReactNode }) => (
+  <View style={shown ? { flex: 1 } : away} pointerEvents={shown ? 'auto' : 'none'} aria-hidden={!shown} accessibilityElementsHidden={!shown} importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}>{children}</View>
+);
+/**
+ * A long list that reuses its rows. Making the views of a row is the slow part of scrolling, so rows that leave
+ * the screen are filled with the next video. What a row remembers has to belong to its video, not to the row.
+ */
+export function LongList<T>(props: FlashListProps<T>) {
+  return <View style={ui.wide}><FlashList keyboardShouldPersistTaps="handled" contentContainerStyle={ui.flow} maintainVisibleContentPosition={{ disabled: true }} {...props} /></View>;
+}
 export const TextButton = ({ label, onPress }: { label: string; onPress: () => void }) => (
   <Pressable accessibilityRole="button" hitSlop={12} onPress={onPress}><Text style={{ color: c.dim, fontSize: 15 }}>{label}</Text></Pressable>
 );
@@ -112,12 +126,12 @@ export interface Tag { text: string; kind: 'strong' | 'second' | 'outline' | 'pl
 const Tags = ({ tags, large }: { tags: Tag[]; large?: boolean }) => {
   const lines = ([1, 2, 3] as const).map((n) => tags.filter((t) => t.line === n)).filter((l) => l.length);
   return (
-    <View style={[ui.tags, large && { flexDirection: 'row', flexWrap: 'wrap', columnGap: 12 }]}>{lines.map((line) => (
-      <View key={line[0].line} style={[ui.tagLine, line[0].kind === 'plain' && { gap: 9 }]}>{line.map(({ text, kind, icon, column }) => {
+    <View style={[ui.tags, large && { flexDirection: 'row', flexWrap: 'wrap', columnGap: 12 }]}>{lines.map((line, n) => (
+      <View key={n} style={[ui.tagLine, line[0].kind === 'plain' && { gap: 9 }]}>{line.map(({ text, kind, icon, column }, at) => {
         const color = kind === 'strong' ? c.accent : kind === 'second' ? c.second : kind === 'outline' ? c.ink : c.dim;
-        if (kind === 'plain') return <View key={text} style={[ui.fact, !large && { minWidth: column }]}>{icon && <RowGlyph name={icon} size={13} />}<Text numberOfLines={1} style={ui.factText}>{text}</Text></View>;
+        if (kind === 'plain') return <View key={at} style={[ui.fact, !large && { minWidth: column }]}>{icon && <RowGlyph name={icon} size={13} />}<Text numberOfLines={1} style={ui.factText}>{text}</Text></View>;
         return (
-          <View key={text} style={[ui.tag, !large && { minWidth: column }, kind === 'outline' ? { borderColor: c.line } : { backgroundColor: tint(color, 0.15), borderColor: tint(color, 0.28) }]}>
+          <View key={at} style={[ui.tag, !large && { minWidth: column }, kind === 'outline' ? { borderColor: c.line } : { backgroundColor: tint(color, 0.15), borderColor: tint(color, 0.28) }]}>
             <Text numberOfLines={1} style={[ui.tagText, { color }]}>{text}</Text>
           </View>
         );
@@ -317,6 +331,8 @@ export const ui = themed(() => StyleSheet.create({
   chip: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, minHeight: 46, paddingHorizontal: 10, borderRadius: 15, backgroundColor: c.raised },
   box: { width: 24, height: 24, borderRadius: 7, borderWidth: 2, borderColor: c.dim, alignItems: 'center', justifyContent: 'center' },
   fab: { position: 'absolute', right: 18, bottom: 18, height: 56, paddingLeft: 18, paddingRight: 22, borderRadius: 18, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: c.accent, elevation: 6, boxShadow: '0 4px 14px rgba(0,0,0,0.45)' },
+  wide: { flex: 1, width: '100%', maxWidth: 760, alignSelf: 'center' },
+  flow: { paddingHorizontal: 20, paddingBottom: 96 },
   list: { paddingHorizontal: 20, paddingBottom: 96, width: '100%', maxWidth: 760, alignSelf: 'center' },
   heading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingBottom: 8, marginTop: 28 },
   headingText: { color: c.ink, fontWeight: '700', fontSize: 16 },

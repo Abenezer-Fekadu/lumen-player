@@ -30,7 +30,8 @@ try {
   await shot('details');
   await page.getByLabel('Close').click();
   const folder = (name) => page.getByRole('button', { name: new RegExp(`^${name}\\s+\\d+ video`) });
-  const visible = async () => (await page.locator('[data-testid=none], [role=button]').filter({ hasText: /\.(mp4|mov)/, visible: true }).allInnerTexts()).map((x) => /[\w ]+\.(mp4|mov)/.exec(x)[0]);
+  // Rows are reused, so their order in the page says nothing: as seen, from the top.
+  const visible = async () => (await page.getByRole('button').filter({ hasText: /\.(mp4|mov)/, visible: true }).evaluateAll((all) => all.map((e) => [e.getBoundingClientRect().top, e.innerText]).sort((a, b) => a[0] - b[0]))).map(([, x]) => /[\w ]+\.(mp4|mov)/.exec(x)[0]);
   await page.getByLabel('View and filter').click();
   await page.getByRole('radio', { name: 'Name', exact: true }).click();
   await page.getByRole('checkbox', { name: 'Folder' }).click();

@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, AppState, BackHandler, FlatList, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, AppState, BackHandler, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { formatTime, historyLabel, type HistoryEntry, type MediaItem } from '@lumen-player/react-native';
 import { access, library, open, openSettings, pickFolder, type Access } from './device';
 import { FileList, VideoRow, type Actions, type Play, type Seen } from './FileList';
@@ -10,7 +10,7 @@ import type { Playlists } from './playlists';
 import { samples } from './samples';
 import { useLook } from './theme';
 import { useShown, useTools } from './tools';
-import { Ask, Bar, c, Chip, confirm, Fab, Heading, Option, Primary, Row, Sheet, TextButton, Tile, Toggle, ui, useStable } from './ui';
+import { Ask, Bar, c, Chip, confirm, Fab, Heading, LongList, Option, Primary, Row, Sheet, TextButton, Tile, Toggle, ui, useStable } from './ui';
 
 // ---- what is on the phone, shared by the two file screens ----
 export interface Phone { access: Access | null; videos: Entry[]; albums: Place[]; load: (ask?: boolean) => Promise<void>; problem: boolean }
@@ -242,7 +242,7 @@ function Picker({ phone, have, seen, onAdd, onClose }: { phone: Phone; have: Ent
   return (
     <>
       <Bar title="Add videos" onBack={onClose} search={tools.search} filter={{ on: tools.filtered, open: tools.open }} />
-      <FlatList data={shown} extraData={look} keyExtractor={(e) => e.id} contentContainerStyle={ui.list} keyboardShouldPersistTaps="handled" initialNumToRender={10} windowSize={7} ListEmptyComponent={<Text style={ui.text}>Nothing here matches.</Text>}
+      <LongList data={shown} extraData={[look, picked, there]} keyExtractor={(e) => e.id} ListEmptyComponent={<Text style={ui.text}>Nothing here matches.</Text>}
         renderItem={({ item }) => <VideoRow entry={item} checked={there.has(item.id) || picked.includes(item)} onPress={toggle} />} />
       <View style={{ padding: 14 }}><Primary label={picked.length ? `Add ${picked.length} video${picked.length === 1 ? '' : 's'}` : 'Choose videos to add'} onPress={() => { if (picked.length) onAdd(picked); }} /></View>
       {tools.sheet}
@@ -306,7 +306,7 @@ export function History({ history, again, forget, addTo, incognito, onIncognito 
   return (
     <>
       <Bar title="History" search={history.length ? tools.search : undefined}>{history.length > 0 && <TextButton label="Clear" onPress={() => confirm('Clear watch history?', 'This also forgets where every video stopped.', 'Clear', () => forget())} />}</Bar>
-      <FlatList data={history.filter((e) => tools.match(e.title ?? ''))} keyExtractor={(e) => e.key} contentContainerStyle={ui.list} keyboardShouldPersistTaps="handled"
+      <LongList data={history.filter((e) => tools.match(e.title ?? ''))} keyExtractor={(e) => e.key}
         ListHeaderComponent={(
           <Pressable accessibilityRole="switch" accessibilityLabel="Incognito mode" accessibilityState={{ checked: incognito }} onPress={() => onIncognito(!incognito)} style={ui.notice}>
             <Tile icon="incognito" size={42} color={incognito ? c.accent : c.dim} />

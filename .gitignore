@@ -9,3 +9,4 @@ tests/shots
 .kotlin/
 packages/react-native/android/build
 apps/mobile/modules/*/android/build
+apps/desktop/out

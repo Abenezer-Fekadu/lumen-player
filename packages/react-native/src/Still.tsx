@@ -28,7 +28,7 @@ export function Still({ uri, style }: { uri: string; style?: StyleProp<ImageStyl
     }, 120);
     return () => { live = false; clearTimeout(timer); if (asked) media!.dropThumb(uri); };
   }, [uri, src, again]);
-  if (!src) return null;
-  return <Image source={{ uri: src }} style={style} contentFit="cover" recyclingKey={src} cachePolicy={own(uri) ? 'memory' : 'memory-disk'} accessible={false}
+  // Stays in place while it waits, so that a list can reuse it.
+  return <Image source={src ? { uri: src } : null} style={style} contentFit="cover" recyclingKey={uri} cachePolicy={own(uri) ? 'memory' : 'memory-disk'} accessible={false}
     onError={() => { if (known.delete(uri)) setMade(null); }} />;
 }

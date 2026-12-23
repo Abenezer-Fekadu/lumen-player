@@ -21,7 +21,7 @@ import { readLook, ThemeProvider, useLook, type Look } from './src/theme';
 import { UpdateSheet } from './src/UpdateSheet';
 import { useUpdates } from './src/updates';
 import { ViewProvider } from './src/view';
-import { c, confirm, Incognito, OpenSettings, Option, Questions, Sheet, TabBar, type Tab } from './src/ui';
+import { c, confirm, Incognito, OpenSettings, Option, Questions, Screen, Sheet, TabBar, type Tab } from './src/ui';
 
 const storage: StorageAdapter = {
   get: (k) => AsyncStorage.getItem(k), set: (k, v) => AsyncStorage.setItem(k, v), remove: (k) => AsyncStorage.removeItem(k),
@@ -180,17 +180,17 @@ function App({ saved }: { saved: PlayerOptions }) {
     <View style={{ flex: 1, backgroundColor: c.bg }}>
       <StatusBar style={c.light && !playing ? 'dark' : 'light'} />
       {/* Kept while a video plays, so closing it returns to the same place in the list. */}
-      <View style={[{ flex: 1 }, playing && { display: 'none' }]}>
+      <Screen shown={!playing}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
           <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1 }}>
             <OpenSettings.Provider value={openSettings}><Incognito.Provider value={incognito}>
-              {visited.map((id) => <View key={id} style={[{ flex: 1 }, (settings || tab !== id) && { display: 'none' }]}><Kept on={!playing && !settings && tab === id}>{screens[id]}</Kept></View>)}
+              {visited.map((id) => <Screen key={id} shown={!settings && tab === id}><Kept on={!playing && !settings && tab === id}>{screens[id]}</Kept></Screen>)}
             </Incognito.Provider></OpenSettings.Provider>
             {settings && <Settings player={player} onTheme={(id) => wear({ id })} onChange={change} onReset={reset} updates={updates} onUpdates={() => { setUpdating(true); if (!updates.release) updates.check(); }} active={!playing} onClose={() => setSettings(false)} />}
           </SafeAreaView>
         </KeyboardAvoidingView>
         {!settings && <TabBar tab={tab} onTab={show} />}
-      </View>
+      </Screen>
       {playing && <View style={StyleSheet.absoluteFill}><VideoPlayer player={player} presentation="screen" onClose={close} /></View>}
       {adding && !playing && <AddTo entry={adding} lists={lists} onClose={() => setAdding(null)} />}
       {finding && !playing && <FindSubtitles entry={finding} player={player} provider={subtitles} onClose={() => setFinding(null)} />}

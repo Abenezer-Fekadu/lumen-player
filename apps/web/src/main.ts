@@ -1,6 +1,6 @@
 import {
   browserFiles, createPlayer, defaultConfig, getSetting, getTheme, historyLabel, icons, openFiles, playerColours, publicSubtitles, settingGroups, themes, withSetting,
-  type HistoryEntry, type PlayerOptions, type PlayerPlugin,
+  readSubtitle, type HistoryEntry, type MediaItem, type PlayerOptions, type PlayerPlugin,
 } from '@lumen-player/web';
 import { createLibrary, el, glyph, progress } from './library';
 import { samples } from './samples';
@@ -98,6 +98,16 @@ addEventListener('drop', (e) => {
   void open([...(e.dataTransfer?.files ?? [])]);
 });
 
+// Files opened with the Linux app. The app hands out an address for each, and for the subtitles next to it.
+interface DesktopFile { name: string; size: number; modified: number; url: string; subtitles: { name: string; url: string }[] }
+(window as Window & { lumenDesktop?: { onOpen(run: (list: DesktopFile[]) => void): void } }).lumenDesktop?.onOpen(async (list) => {
+  const items = await Promise.all(list.map(async ({ name, size, modified, url, subtitles }): Promise<MediaItem> => ({
+    src: url, type: 'file', title: name.replace(/\.[^.]+$/, ''), id: `file:${name}:${size}:${modified}`,
+    textTracks: await Promise.all(subtitles.map(async (s) => readSubtitle(new File([await (await fetch(s.url)).blob()], s.name)))),
+  })));
+  say('');
+  void player.load(items);
+});
 // Files opened from the desktop when Lumen is installed as an app.
 interface LaunchQueue { setConsumer(fn: (p: { files: FileSystemFileHandle[] }) => void): void }
 (window as Window & { launchQueue?: LaunchQueue }).launchQueue?.setConsumer(async ({ files: handles }) => {

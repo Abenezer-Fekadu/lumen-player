@@ -1,0 +1,81 @@
+{
+  "name": "lumen-desktop-app",
+  "productName": "Lumen Player",
+  "description": "Plays links and files, with subtitles, audio files, chapters and themes",
+  "private": true,
+  "version": "0.2.0",
+  "author": {
+    "name": "Abenezer Fekadu",
+    "email": "50666961+Abenezer-Fekadu@users.noreply.github.com"
+  },
+  "homepage": "https://github.com/Abenezer-Fekadu/lumen-player",
+  "license": "MIT",
+  "main": "out/main.cjs",
+  "scripts": {
+    "start": "node build.mjs && electron .",
+    "build": "node build.mjs --pack"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "^26.18.0",
+    "electron-updater": "^6.8.11",
+    "esbuild": "*"
+  },
+  "build": {
+    "appId": "app.lumen.player",
+    "files": [
+      "out/**"
+    ],
+    "extraMetadata": {
+      "name": "lumen-player",
+      "desktopName": "lumen-player.desktop"
+    },
+    "directories": {
+      "output": "dist"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "Abenezer-Fekadu",
+      "repo": "lumen-player"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "pacman"
+      ],
+      "icon": "../mobile/assets/icon.png",
+      "category": "AudioVideo",
+      "executableName": "lumen-player",
+      "artifactName": "lumen-player-linux-${arch}.${ext}",
+      "mimeTypes": [
+        "video/mp4",
+        "video/webm",
+        "video/x-matroska",
+        "video/quicktime",
+        "video/x-m4v",
+        "video/ogg"
+      ],
+      "desktop": {
+        "entry": {
+          "Keywords": "video;movie;player;subtitles;",
+          "StartupWMClass": "lumen-player"
+        }
+      },
+      "syncDesktopName": true,
+      "synopsis": "Plays links and files, with subtitles, audio files, chapters and themes",
+      "description": "Plays links and files, with subtitles, audio files, chapters and themes"
+    },
+    "pacman": {
+      "depends": [
+        "gtk3",
+        "nss",
+        "alsa-lib",
+        "libxss",
+        "libxtst",
+        "libnotify",
+        "xdg-utils"
+      ]
+    }
+  },
+  "desktopName": "lumen-player.desktop"
+}

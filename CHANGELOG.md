@@ -13,4 +13,6 @@ The part for a version becomes the text of its release, which the app shows befo
 - Subtitle font, colour, outline, background and position.
 - A menu for every file, with details, sharing and deleting.
 - Rotation works, and the lists stay smooth with hundreds of videos.
+- Settings in sections, with a search, and an About page.
 - A new icon.
+- New: an app for Linux, as a package for Manjaro and Arch and as an AppImage.

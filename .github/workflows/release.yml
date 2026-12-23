@@ -45,8 +45,10 @@ jobs:
           cd apps/mobile && npx expo prebuild -p android --no-install
           cd android && ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --console=plain
       - if: steps.key.outputs.ready
+        run: sudo apt-get install -y libarchive-tools && npm run build -w lumen-desktop-app
+      - if: steps.key.outputs.ready
         env: { GH_TOKEN: '${{ github.token }}', VERSION: '${{ steps.version.outputs.version }}' }
         run: |
-          mkdir out && cp apps/mobile/android/app/build/outputs/apk/release/app-release.apk out/lumen-player.apk && cp apps/web/dist/lumen-player.html out/
+          mkdir out && cp apps/mobile/android/app/build/outputs/apk/release/app-release.apk out/lumen-player.apk && cp apps/web/dist/lumen-player.html apps/desktop/dist/{*.AppImage,*.pacman,latest-linux.yml} out/
           node tools/notes.mjs "$VERSION" > notes.md
           gh release create "v$VERSION" out/* --target "$GITHUB_SHA" --title "Lumen Player $VERSION" --notes-file notes.md

@@ -163,11 +163,21 @@ H.264, HEVC and AV1 differ by device: a format without hardware support uses muc
 
 ## Releases and updates
 
-To publish a version, raise `version` in `apps/mobile/app.json`, write what is new in `CHANGELOG.md`, and push to `main`. The workflow in `.github/workflows/release.yml` tests and builds it, and makes a [release](https://github.com/Abenezer-Fekadu/lumen-player/releases) with the Android app (64-bit phones) and the single-file web player.
+To publish a version, raise `version` in `apps/mobile/app.json`, write what is new in `CHANGELOG.md`, and push to `main`. The workflow in `.github/workflows/release.yml` tests and builds it, and makes a [release](https://github.com/Abenezer-Fekadu/lumen-player/releases) with the Android app (64-bit phones), the Linux app and the single-file web player.
 
 The Android app looks at the newest release when it opens, at most every six hours, shows what is new, and downloads and installs it after a tap. This can be turned off, and there is a check by hand under Settings, Updates. The repository has to be public for that: the app holds no GitHub password.
 
 Android only accepts an update signed with the key of the installed app. The key is not in this repository. The workflow reads it from two repository secrets (Settings, Secrets and variables, Actions): `LUMEN_KEYSTORE_BASE64` and `LUMEN_KEYSTORE_PASSWORD`. Keep a copy: without it, nobody can update without uninstalling first.
+
+The Linux app is the web player in an Electron window (`apps/desktop`). It opens videos from the file manager or the command line with the subtitles next to them, and updates itself from the same releases. On Manjaro and Arch:
+
+```sh
+sudo pacman -U lumen-player-linux-x64.pacman
+# or, without installing
+chmod +x lumen-player-linux-x86_64.AppImage && ./lumen-player-linux-x86_64.AppImage
+```
+
+It plays what Chromium plays: MP4, WebM and most MKV files with H.264, VP9 or AV1. H.265 depends on the graphics card.
 
 For the Play Store, remove `extra.updates` from `app.json`. The permissions and the Updates page go with it, as the store does not accept apps that update themselves.
 

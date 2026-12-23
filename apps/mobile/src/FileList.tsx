@@ -1,11 +1,11 @@
 import { memo, useCallback, useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react';
-import { FlatList, RefreshControl, Text, View } from 'react-native';
+import { RefreshControl, Text, View } from 'react-native';
 import { formatTime, historyLabel, type HistoryEntry } from '@lumen-player/react-native';
 import { isAudio, sizeText, type Details, type Entry, type Near, type Place } from './model';
 import { useShown, type Tools } from './tools';
 import { infoOf, qualityOf, useInfo, useView, type Field } from './view';
 import { useLook } from './theme';
-import { c, HeadThumb, Option, Row, Sheet, TextButton, ui, useStable, type Tag } from './ui';
+import { c, HeadThumb, LongList, Option, Row, Sheet, TextButton, ui, useStable, type Tag } from './ui';
 
 export type Play = (list: Entry[], entry: Entry, options?: { near?: Near[]; place?: Place; fromStart?: boolean; audioOnly?: boolean; /** Where the other episodes of a series may be, when the list is not an order of its own. */ pool?: Entry[] }) => void;
 export type Seen = Map<string, HistoryEntry>;
@@ -60,7 +60,7 @@ export function FileList({ places = NONE, entries, near, place, tools, seen, pla
     : <VideoRow entry={item} seen={seen.get(item.id)} onPress={start} onMore={setAbout} />), [seen, start, into, look]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <>
-      <FlatList data={rows} extraData={look} keyExtractor={(x) => x.id} contentContainerStyle={ui.list} keyboardShouldPersistTaps="handled" initialNumToRender={8} maxToRenderPerBatch={8} windowSize={5}
+      <LongList data={rows} extraData={draw} keyExtractor={(x) => x.id} getItemType={(x) => ('kind' in x ? 'place' : 'video')}
         refreshControl={refresh && <RefreshControl refreshing={busy} tintColor={c.accent} colors={[c.accent]} onRefresh={() => { setBusy(true); void refresh().finally(() => setBusy(false)); }} />}
         ListHeaderComponent={(
           <>
