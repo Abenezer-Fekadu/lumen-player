@@ -39,6 +39,8 @@ export interface ControlFlags {
   editMarkers: boolean;
   /** Brightness on the left and volume on the right, shown with the controls. */
   sideSliders: boolean;
+  /** Play and pause between the skip buttons at the bottom. */
+  playButton: boolean;
   brightness: boolean;
   /** A button with the sleep timer, which also shows how long is left. */
   sleep: boolean;
@@ -69,7 +71,7 @@ export interface Labels {
   sleep: string; minutes: string; endOfVideo: string; sleeping: string; reconnecting: string;
   snapshot: string; snapshotSaved: string; snapshotFailed: string;
   episodes: string; upNext: string; nowPlaying: string; ambient: string;
-  sleepLeft: string; moreTime: string; audioOnly: string; subtitleStyle: string; privateVideo: string;
+  sleepLeft: string; moreTime: string; audioOnly: string; subtitleStyle: string; choose: string; adjust: string; getSubtitles: string; getAudio: string; customise: string; subtitleSample: string; privateVideo: string;
   rotation: string; rotations: Record<PlayerConfig['rotation'], string>; rotate: string;
   cast: string; casting: string; castingHere: string; connecting: string; searchingDevices: string; stopCasting: string; mirror: string; castFailed: string; castHint: string;
   subtitleErrors: Record<SubtitleErrorCode, string>;
@@ -85,6 +87,8 @@ export interface PlayerConfig {
   rates: number[];
   /** Seconds moved by the skip buttons, double-tap and arrow keys. */
   seekStep: number;
+  /** Seconds for going back, when that should differ from `seekStep`. */
+  seekBackStep: number | null;
   fit: PlayerState['fit'];
   autoNext: boolean;
   /** Soft light in the colours of the video around the picture. Off while saving battery. */
@@ -119,14 +123,20 @@ export interface PlayerConfig {
     /** Swipe up and down on the left (brightness) and right (volume) of a full-screen player. */
     brightness: boolean; volume: boolean;
   };
-  layout: { seekButtons: 'bottom' | 'center' };
+  layout: {
+    seekButtons: 'bottom' | 'center';
+    /** How dark the brightness and volume sliders are behind, from 0 (see-through) to 1. */
+    sliderShade: number;
+  };
   keyboard: boolean;
   theme: Theme;
   subtitles: {
-    color: string; background: string; scale: number;
+    color: string;
+    /** Any CSS colour. `backgroundOpacity` applies to those written as #rrggbb; `rgba()` brings its own. */
+    background: string; backgroundOpacity: number; scale: number;
     font: 'standard' | 'serif' | 'mono' | 'condensed'; bold: boolean;
     /** What keeps letters readable without a background. */
-    edge: 'none' | 'shadow' | 'outline';
+    edge: 'none' | 'shadow' | 'outline'; edgeColor: string;
     /** How far above the lower edge, as a part of the height. */
     position: number;
   };
@@ -176,7 +186,7 @@ export const defaultLabels: Labels = {
   sleep: 'Sleep timer', minutes: '{n} minutes', endOfVideo: 'End of this video', sleeping: 'Paused by the sleep timer', reconnecting: 'Connection lost. Reconnecting…',
   episodes: 'Episodes', upNext: 'Up next', nowPlaying: 'Now playing', ambient: 'Ambient light',
   snapshot: 'Save this picture', snapshotSaved: 'Picture saved', snapshotFailed: 'This picture could not be saved',
-  sleepLeft: '{n} min left', moreTime: '10 minutes more', audioOnly: 'Sound only', subtitleStyle: 'Style', privateVideo: 'Private video',
+  sleepLeft: '{n} min left', moreTime: '10 minutes more', audioOnly: 'Sound only', subtitleStyle: 'Colours and style', choose: 'Choose', adjust: 'Adjust', getSubtitles: 'Add and save', getAudio: 'Add', customise: 'Customise the player', subtitleSample: 'This is how subtitles look', privateVideo: 'Private video',
   rotation: 'Rotation', rotations: { auto: 'Automatic', system: 'As the phone is set', landscape: 'Landscape', portrait: 'Portrait' }, rotate: 'Turn the picture',
   cast: 'Cast to a TV', casting: 'Playing on {n}', castingHere: 'Playing on another screen', connecting: 'Connecting to {n}…', searchingDevices: 'Looking for devices on this Wi-Fi…', stopCasting: 'Stop casting',
   mirror: 'Mirror the whole screen', castFailed: 'The device could not play this video', castHint: 'The TV has to be on the same Wi-Fi as this phone.',
@@ -197,24 +207,24 @@ export const defaultLabels: Labels = {
 export const defaultConfig: PlayerConfig = {
   autoplay: false, loop: false, muted: false, volume: 1, rate: 1,
   rates: [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2],
-  seekStep: 10, fit: 'contain', autoNext: true, ambient: true, autoSkip: false, reconnect: 4,
+  seekStep: 10, seekBackStep: null, fit: 'contain', autoNext: true, ambient: true, autoSkip: false, reconnect: 4,
   preferredAudioLanguage: null, preferredTextLanguage: null,
   remember: { position: true, preferences: true, history: true },
   background: false, incognito: false, rotation: 'auto',
   controls: {
     title: true, seekButtons: true, volume: true, time: true, subtitles: true, settings: true, speed: true,
     quality: true, audio: true, pip: true, airplay: true, fullscreen: true, fit: true, lock: true,
-    playlist: true, skipMarkers: true, editMarkers: true, sideSliders: true, brightness: true, sleep: true, preview: true, snapshot: true, episodes: true, cast: true,
+    playlist: true, skipMarkers: true, editMarkers: true, sideSliders: true, brightness: true, playButton: true, sleep: true, preview: true, snapshot: true, episodes: true, cast: true,
   },
   hideDelay: 3000,
   gestures: { doubleTapSeek: true, longPressRate: 2, brightness: true, volume: true },
-  layout: { seekButtons: 'bottom' },
+  layout: { seekButtons: 'bottom', sliderShade: 0.3 },
   keyboard: true,
   theme: {
     accent: '#ffb23e', onAccent: '#1d1203', foreground: '#ffffff', surface: '#17181c', backdrop: '#000000',
     radius: 12, scale: 1, fontFamily: null,
   },
-  subtitles: { color: '#ffffff', background: 'rgba(0,0,0,0.62)', scale: 1, font: 'standard', bold: false, edge: 'none', position: 0.05 },
+  subtitles: { color: '#ffffff', background: '#000000', backgroundOpacity: 0.6, scale: 1, font: 'standard', bold: false, edge: 'none', edgeColor: '#000000', position: 0.05 },
   labels: defaultLabels,
   power: { saver: 'auto', maxHeight: null, saverMaxHeight: 720, capToPlayerSize: true, bufferSeconds: 30 },
   storage: null,
@@ -236,4 +246,19 @@ export function mergeConfig<T extends object>(base: T, patch: DeepPartial<T> | u
     out[key] = !ADAPTERS.includes(key) && isPlain(value) && isPlain(out[key]) ? mergeConfig(out[key] as object, value) : value;
   }
   return out as T;
+}
+
+/** How far one skip goes, back (-1) or forward (1). */
+export const stepOf = (config: Pick<PlayerConfig, 'seekStep' | 'seekBackStep'>, dir: 1 | -1) => (dir < 0 ? config.seekBackStep ?? config.seekStep : config.seekStep);
+
+/** The colour behind subtitles, with its strength. */
+export function subtitleBackground({ background, backgroundOpacity }: PlayerConfig['subtitles']): string {
+  const hex = /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(background);
+  return hex ? `rgba(${hex.slice(1).map((x) => parseInt(x, 16)).join(',')},${backgroundOpacity})` : background;
+}
+
+/** Options saved by an earlier version, in the form of this one. */
+export function upgradeOptions(options: PlayerOptions): PlayerOptions {
+  const old = /^rgba\(0,0,0,([\d.]+)\)$/.exec(options.subtitles?.background ?? '');
+  return old ? { ...options, subtitles: { ...options.subtitles, background: '#000000', backgroundOpacity: Math.round(Number(old[1]) * 10) / 10 } } : options;
 }

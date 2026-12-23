@@ -1,4 +1,4 @@
-import { Player, type PlayerOptions } from '@lumen-player/core';
+import { Player, stepOf, type PlayerOptions } from '@lumen-player/core';
 import * as Battery from 'expo-battery';
 import { useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
@@ -9,6 +9,9 @@ export * from '@lumen-player/core';
 export { Still } from './Still';
 export { ExpoVideoEngine } from './engine';
 export { SubtitleText, VideoPlayer, usePlayerState, type VideoPlayerProps } from './VideoPlayer';
+
+/** The name of a file behind a `content:` address, or null when it is not known. */
+export const fileName = async (uri: string): Promise<string | null> => (await media?.nameOf(uri).catch(() => null)) ?? null;
 
 /** Creates a player outside React, for example one shared by several screens. Call `destroy()` when done. */
 export function createPlayer(options?: PlayerOptions): Player {
@@ -30,13 +33,13 @@ export function createPlayer(options?: PlayerOptions): Player {
 function nowPlaying(player: Player) {
   let last = '';
   const tell = () => {
-    const { item, status } = player.getState(), { background, incognito, seekStep } = player.config;
+    const { item, status } = player.getState(), { background, incognito } = player.config;
     const casting = player.getState().cast.status === 'on';
     const shown = !item || status === 'idle' || status === 'error' || (background !== true && !casting) ? null : {
       title: incognito ? player.labels.privateVideo : item.title ?? '', artist: incognito ? '' : item.subtitle ?? '',
       // A file has no poster, so a picture is taken out of it.
       artwork: incognito ? '' : item.poster ?? (/^https?:/.test(item.picture ?? '') ? item.picture! : ''), uri: incognito ? '' : item.picture || item.src,
-      next: player.hasNext, previous: player.hasPrevious, step: seekStep,
+      next: player.hasNext, previous: player.hasPrevious, step: stepOf(player.config, 1), stepBack: stepOf(player.config, -1),
     };
     const text = JSON.stringify(shown);
     if (text !== last) { last = text; media!.show(shown); }

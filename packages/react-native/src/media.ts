@@ -3,7 +3,7 @@ import { Platform } from 'react-native';
 import type { VideoPlayer as NativePlayer } from 'expo-video';
 import type { CastAdapter, CastDevice, CastState, EngineSink, MediaItem, SourceType } from '@lumen-player/core';
 
-interface Shown { title: string; artist: string; artwork: string; uri: string; next: boolean; previous: boolean; step: number }
+interface Shown { title: string; artist: string; artwork: string; uri: string; next: boolean; previous: boolean; step: number; stepBack: number }
 interface Remote { time: number; duration: number; paused: boolean; waiting: boolean; ended: boolean; failed: boolean }
 interface Events {
   command: { name: 'next' | 'previous' };
@@ -23,6 +23,8 @@ export interface MediaModule {
   snapshot(player: NativePlayer, name: string): Promise<void>;
   /** A picture of a video for a list, as the address of a small file. '' when it has none, null when dropped. */
   thumb(uri: string): Promise<string | null>;
+  /** The name of a file that another app handed over. */
+  nameOf(uri: string): Promise<string | null>;
   dropThumb(uri: string): void;
   /** A small picture of a moment in a video file, as an address. */
   frame(uri: string, headers: Record<string, string>, time: number, size: number): Promise<string | null>;

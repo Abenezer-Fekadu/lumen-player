@@ -177,9 +177,9 @@ describe('player', () => {
   it('builds menus from what the video offers', async () => {
     const t = setup();
     await t.start('a');
-    expect(menuRows(t.player, 'root').map((r) => r.id)).toEqual(['speed', 'fit', 'markers', 'sleep', 'ambient', 'saver']);
+    expect(menuRows(t.player, 'root').map((r) => r.id)).toEqual(['speed', 'fit', 'markers', 'sleep', 'ambient', 'customise', 'saver']);
     t.sink.update({ qualities: [{ id: '1', height: 1080 }, { id: '0', height: 480 }] });
-    expect(menuRows(t.player, 'root').map((r) => r.id)).toEqual(['quality', 'speed', 'fit', 'markers', 'sleep', 'ambient', 'saver']);
+    expect(menuRows(t.player, 'root').map((r) => r.id)).toEqual(['quality', 'speed', 'fit', 'markers', 'sleep', 'ambient', 'customise', 'saver']);
   });
   it('stops everything on destroy', async () => {
     const t = setup();

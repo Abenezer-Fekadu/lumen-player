@@ -1,4 +1,5 @@
 import { download } from './download';
+import { stepOf } from '@lumen-player/core';
 import type { ExternalAudioTrack, ExternalTextTrack, FileAdapter, PickedFile, MediaItem, Player, StorageAdapter } from '@lumen-player/core';
 
 export const localStorageAdapter: StorageAdapter = {
@@ -30,8 +31,8 @@ export function mediaSession(player: Player): () => void {
   const handlers: [MediaSessionAction, MediaSessionActionHandler][] = [
     ['play', () => void player.play()],
     ['pause', () => player.pause()],
-    ['seekbackward', (d) => player.seekBy(-(d.seekOffset ?? player.config.seekStep))],
-    ['seekforward', (d) => player.seekBy(d.seekOffset ?? player.config.seekStep)],
+    ['seekbackward', (d) => player.seekBy(-(d.seekOffset ?? stepOf(player.config, -1)))],
+    ['seekforward', (d) => player.seekBy(d.seekOffset ?? stepOf(player.config, 1))],
     ['seekto', (d) => { if (d.seekTime !== undefined && d.seekTime !== null) player.seek(d.seekTime); }],
   ];
   const set = (action: MediaSessionAction, fn: MediaSessionActionHandler | null) => {

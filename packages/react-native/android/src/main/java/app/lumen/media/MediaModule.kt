@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Base64
 import android.util.Size
@@ -48,6 +49,7 @@ class ShownRecord : Record {
   @Field val next: Boolean = false
   @Field val previous: Boolean = false
   @Field val step: Int = 10
+  @Field val stepBack: Int = 10
 }
 class CastRecord : Record {
   @Field val uri: String = ""
@@ -101,12 +103,18 @@ class MediaModule : Module() {
 
     Function("attach") { player: VideoPlayer, stay: Boolean -> main.post { attach(player, stay) }; Unit }
     Function("detach") { main.post { close(); local = null }; Unit }
-    Function("show") { what: ShownRecord? -> main.post { show(what?.let { Shown(it.title, it.artist, it.artwork, it.uri, it.next, it.previous, it.step) }) }; Unit }
+    Function("show") { what: ShownRecord? -> main.post { show(what?.let { Shown(it.title, it.artist, it.artwork, it.uri, it.next, it.previous, it.step, it.stepBack) }) }; Unit }
     Function("setPicture") { on: Boolean -> main.post { picture = on; applyPicture() }; Unit }
     AsyncFunction("waitForTurn") { wide: Boolean, promise: Promise -> main.post { waitForTurn(wide, promise) }; Unit }
 
     AsyncFunction("snapshot") { player: VideoPlayer, name: String, promise: Promise -> main.post { snapshot(player, name, promise) }; Unit }
     AsyncFunction("thumb") { uri: String, promise: Promise -> thumbs.ask(uri) { promise.resolve(it) } }
+    /** What another app calls the file it hands over. */
+    AsyncFunction("nameOf") { uri: String ->
+      runCatching {
+        context.contentResolver.query(Uri.parse(uri), arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+      }.getOrNull()
+    }
     Function("dropThumb") { uri: String -> thumbs.drop(uri) }
     AsyncFunction("frame") { uri: String, headers: Map<String, String>, time: Double, size: Int, promise: Promise ->
       frames.execute { promise.resolve(runCatching { frame(uri, headers, time, size) }.getOrNull()) }
@@ -170,19 +178,26 @@ class MediaModule : Module() {
 
   /** Skipping stands next to play when there is no other video to go to, and further out when there is. */
   private fun buttons(what: Shown): List<CommandButton> {
-    val (back, forward) = when (what.step) {
-      5 -> CommandButton.ICON_SKIP_BACK_5 to CommandButton.ICON_SKIP_FORWARD_5
-      10 -> CommandButton.ICON_SKIP_BACK_10 to CommandButton.ICON_SKIP_FORWARD_10
-      15 -> CommandButton.ICON_SKIP_BACK_15 to CommandButton.ICON_SKIP_FORWARD_15
-      30 -> CommandButton.ICON_SKIP_BACK_30 to CommandButton.ICON_SKIP_FORWARD_30
-      else -> CommandButton.ICON_SKIP_BACK to CommandButton.ICON_SKIP_FORWARD
+    val back = when (what.stepBack) {
+      5 -> CommandButton.ICON_SKIP_BACK_5
+      10 -> CommandButton.ICON_SKIP_BACK_10
+      15 -> CommandButton.ICON_SKIP_BACK_15
+      30 -> CommandButton.ICON_SKIP_BACK_30
+      else -> CommandButton.ICON_SKIP_BACK
+    }
+    val forward = when (what.step) {
+      5 -> CommandButton.ICON_SKIP_FORWARD_5
+      10 -> CommandButton.ICON_SKIP_FORWARD_10
+      15 -> CommandButton.ICON_SKIP_FORWARD_15
+      30 -> CommandButton.ICON_SKIP_FORWARD_30
+      else -> CommandButton.ICON_SKIP_FORWARD
     }
     fun button(icon: Int, name: String, command: Int, vararg slots: Int) =
       CommandButton.Builder(icon).setDisplayName(name).setPlayerCommand(command).setSlots(*slots).build()
     val alone = !what.next && !what.previous
     return listOf(
-      if (alone) button(back, "Back ${what.step} seconds", Player.COMMAND_SEEK_BACK, CommandButton.SLOT_BACK)
-      else button(back, "Back ${what.step} seconds", Player.COMMAND_SEEK_BACK, CommandButton.SLOT_BACK_SECONDARY, CommandButton.SLOT_OVERFLOW),
+      if (alone) button(back, "Back ${what.stepBack} seconds", Player.COMMAND_SEEK_BACK, CommandButton.SLOT_BACK)
+      else button(back, "Back ${what.stepBack} seconds", Player.COMMAND_SEEK_BACK, CommandButton.SLOT_BACK_SECONDARY, CommandButton.SLOT_OVERFLOW),
       if (alone) button(forward, "Forward ${what.step} seconds", Player.COMMAND_SEEK_FORWARD, CommandButton.SLOT_FORWARD)
       else button(forward, "Forward ${what.step} seconds", Player.COMMAND_SEEK_FORWARD, CommandButton.SLOT_FORWARD_SECONDARY, CommandButton.SLOT_OVERFLOW)
     )

@@ -1,5 +1,5 @@
 import {
-  browserFiles, createPlayer, defaultConfig, getSetting, getTheme, historyLabel, icons, openFiles, playerColours, publicSubtitles, settingGroups, themes, withSetting,
+  browserFiles, createPlayer, defaultConfig, getSetting, getTheme, historyLabel, icons, openFiles, playerColours, publicSubtitles, settingGroups, themes, upgradeOptions, withSetting,
   readSubtitle, type HistoryEntry, type MediaItem, type PlayerOptions, type PlayerPlugin,
 } from '@lumen-player/web';
 import { createLibrary, el, glyph, progress } from './library';
@@ -22,7 +22,7 @@ const appButtons: PlayerPlugin = {
   },
 };
 
-let custom = read<PlayerOptions>('lumen:custom', {});
+let custom = upgradeOptions(read<PlayerOptions>('lumen:custom', {}));
 // ---- themes: the page and the player together ----
 interface Look { id: string; accent?: string }
 let look = read<Look>('lumen:look', { id: 'ember', accent: custom.theme?.accent });

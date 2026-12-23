@@ -137,6 +137,16 @@ try {
   await page.getByLabel('Settings').last().click();
   await page.waitForTimeout(300);
   await shot('menu-tall');
+  await page.getByRole('button', { name: 'Customise the player' }).click();
+  await page.getByText('Same as forward').waitFor();
+  await page.getByLabel('Skip back by +').click(); await page.getByLabel('Skip back by +').click();
+  await shot('customise');
+  await page.getByLabel('Back', { exact: true }).last().click();
+  await page.getByRole('button', { name: /^Subtitles/ }).last().click();
+  await page.getByText('Add and save').waitFor();
+  await shot('menu-subtitles');
+  await page.getByLabel('Back', { exact: true }).last().click();
+  await page.getByLabel('Back 5 seconds').waitFor({ state: 'attached' });
   await page.getByRole('switch', { name: 'Ambient light' }).click();
   await page.getByTestId('ambient').waitFor({ state: 'detached' });
   await page.getByRole('switch', { name: 'Ambient light' }).click();
@@ -211,9 +221,10 @@ try {
   await page.getByLabel('Close').last().click();
   await back(); // to the settings, not out of them
   await page.getByRole('button', { name: 'Subtitles' }).click();
-  await page.getByLabel('Edge').click(); await page.getByRole('radio', { name: 'Outline' }).click();
-  await page.getByLabel('Background').click(); await page.getByRole('radio', { name: 'None' }).click();
-  await page.getByLabel('Subtitle colour Yellow').click();
+  await page.getByLabel('Edge of the letters').click(); await page.getByRole('radio', { name: 'Outline' }).click();
+  await page.getByLabel('Background colour Navy').click(); await page.getByLabel('Edge colour Wine').click();
+  await page.getByLabel('Background strength: less').click();
+  await page.getByLabel('Text colour Yellow').click();
   await page.getByRole('switch', { name: 'Bold' }).click();
   await page.waitForTimeout(300);
   await shot('settings-subtitles');
@@ -261,7 +272,7 @@ try {
   await shot('appearance-ocean');
   await page.getByLabel('Back', { exact: true }).filter({ visible: true }).click();
   await page.getByRole('button', { name: 'Playback' }).click();
-  await page.getByLabel('Skip by').click();
+  await page.getByLabel('Skip forward by').click();
   await page.getByRole('radio', { name: '15 seconds' }).click();
   for (let i = 0; i < 2; i++) await page.getByLabel('Back', { exact: true }).filter({ visible: true }).click();
   await tab('Network');
@@ -288,7 +299,7 @@ try {
   await page.getByLabel('Lock controls').waitFor({ state: 'hidden', timeout: 5000 });
   await shot('idle');
   await page.touchscreen.tap(400, 150);
-  await page.getByLabel('Pause').click();
+  await page.getByLabel('Pause').last().click();
   await page.waitForFunction(() => document.querySelector('video').paused);
   await page.getByLabel('Lock controls').click();
   await page.getByText('Unlock controls').click();

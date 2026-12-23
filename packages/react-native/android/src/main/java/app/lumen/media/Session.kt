@@ -19,7 +19,7 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 
 /** What the notification and the lock screen say about the video. */
-data class Shown(val title: String, val artist: String, val artwork: String, val uri: String, val next: Boolean, val previous: Boolean, val step: Int)
+data class Shown(val title: String, val artist: String, val artwork: String, val uri: String, val next: Boolean, val previous: Boolean, val step: Int, val stepBack: Int)
 
 private val NEXT = intArrayOf(Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
 private val PREVIOUS = intArrayOf(Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
@@ -43,9 +43,10 @@ class LocalPlayer(val exo: ExoPlayer, private val command: (String) -> Unit) : F
   override fun getState(): State {
     val state = super.getState()
     val step = (shown?.step ?: 10) * 1000L
+    val stepBack = (shown?.stepBack ?: 10) * 1000L
     return state.buildUpon()
       .setAvailableCommands(state.availableCommands.with(shown))
-      .setSeekBackIncrementMs(step).setSeekForwardIncrementMs(step)
+      .setSeekBackIncrementMs(stepBack).setSeekForwardIncrementMs(step)
       .setPlaylist(state.timeline, state.currentTracks, metadata)
       .build()
   }
@@ -72,13 +73,14 @@ class RemotePlayer(private val caster: Caster, private val command: (String) -> 
       Player.COMMAND_GET_CURRENT_MEDIA_ITEM, Player.COMMAND_GET_TIMELINE, Player.COMMAND_GET_METADATA, Player.COMMAND_STOP, Player.COMMAND_RELEASE
     ).build().with(shown)
     val step = (shown?.step ?: 10) * 1000L
+    val stepBack = (shown?.stepBack ?: 10) * 1000L
     val at = (r.time * 1000).toLong()
     val moving = !r.paused && !r.waiting
     return State.Builder()
       .setAvailableCommands(commands)
       .setPlayWhenReady(!r.paused, Player.PLAY_WHEN_READY_CHANGE_REASON_REMOTE)
       .setPlaybackState(if (r.waiting) Player.STATE_BUFFERING else Player.STATE_READY)
-      .setSeekBackIncrementMs(step).setSeekForwardIncrementMs(step)
+      .setSeekBackIncrementMs(stepBack).setSeekForwardIncrementMs(step)
       .setPlaylist(
         listOf(
           MediaItemData.Builder("cast")

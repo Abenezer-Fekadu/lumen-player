@@ -429,7 +429,11 @@ class _Controls extends StatelessWidget {
           child: _Timeline(
             c,
             leading: [
-              if (on.seekButtons && low) ...[skip(true, 28), skip(false, 28)],
+              if (on.seekButtons && low) ...[
+                skip(true, 28),
+                LumenButton(c, icon: playIcon, label: playLabel, size: 30, onPressed: c.toggle),
+                skip(false, 28),
+              ],
             ],
             trailing: [
               ...widget.bottomActions,
@@ -522,7 +526,7 @@ class _Rail extends StatelessWidget {
                       child: Container(
                         width: 44,
                         height: height,
-                        decoration: BoxDecoration(color: const Color(0x8c101114), borderRadius: BorderRadius.circular(22)),
+                        decoration: BoxDecoration(color: const Color(0x4d101114), borderRadius: BorderRadius.circular(22)),
                         child: Column(
                           children: [
                             SizedBox(

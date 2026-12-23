@@ -1,5 +1,5 @@
 import {
-  clamp, detectType, fill, fitBadge, fitIcon, formatTime, icons, markerAction, menuParent, menuRows, menuState, menuTitle, offersAudio, offersCast, offersEpisodes, offersSubtitles, parseThumbnails, shallowEqual,
+  clamp, detectType, fill, fitBadge, fitIcon, formatTime, icons, markerAction, menuParent, menuRows, menuState, menuTitle, offersAudio, offersCast, offersEpisodes, offersSubtitles, parseThumbnails, shallowEqual, stepOf, subtitleBackground,
   type IconName, type MenuPage, type Player, type Thumbnail,
 } from '@lumen-player/core';
 
@@ -44,15 +44,16 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
     const subs: (() => void)[] = [];
     const select = <T,>(s: (st: ReturnType<Player['getState']>) => T, fn: (v: T) => void) => subs.push(player.select(s, fn));
     const { config, labels: l } = player;
-    const c = config.controls, t = config.theme, step = config.seekStep, low = config.layout.seekButtons === 'bottom';
+    const c = config.controls, t = config.theme, low = config.layout.seekButtons === 'bottom';
 
     const vars: Record<string, string> = {
       '--lp-accent': t.accent, '--lp-on-accent': t.onAccent, '--lp-fg': t.foreground, '--lp-surface': t.surface, '--lp-backdrop': t.backdrop,
       '--lp-radius': `${t.radius}px`, '--lp-scale': String(t.scale), '--lp-font': t.fontFamily ?? 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
-      '--lp-cue-color': config.subtitles.color, '--lp-cue-bg': config.subtitles.background,
+      '--lp-cue-color': config.subtitles.color, '--lp-cue-bg': subtitleBackground(config.subtitles), '--lp-rail': String(config.layout.sliderShade),
       '--lp-cue-font': { standard: 'inherit', serif: 'Georgia, "Times New Roman", serif', mono: 'ui-monospace, Menlo, Consolas, monospace', condensed: '"Arial Narrow", "Roboto Condensed", sans-serif-condensed, sans-serif' }[config.subtitles.font],
       '--lp-cue-weight': config.subtitles.bold ? '700' : '500', '--lp-cue-up': `${config.subtitles.position * 100}cqh`,
-      '--lp-cue-edge': config.subtitles.edge === 'shadow' ? '.05em .07em .16em rgba(0,0,0,.95)' : config.subtitles.edge === 'outline' ? '-.06em -.06em 0 #000,.06em -.06em 0 #000,-.06em .06em 0 #000,.06em .06em 0 #000,0 .08em 0 #000,0 -.08em 0 #000,.08em 0 0 #000,-.08em 0 0 #000' : 'none',
+      '--lp-cue-edge': config.subtitles.edge === 'none' ? 'none'
+        : (config.subtitles.edge === 'shadow' ? ['.05em .07em .16em', '0 0 .06em'] : ['-.06em -.06em 0', '.06em -.06em 0', '-.06em .06em 0', '.06em .06em 0', '0 .08em 0', '0 -.08em 0', '.08em 0 0', '-.08em 0 0']).map((x) => `${x} ${config.subtitles.edgeColor}`).join(),
     };
     for (const [k, v] of Object.entries(vars)) host.style.setProperty(k, v);
 
@@ -68,6 +69,7 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
       b.title = label;
     };
     const stepButton = (cls: string, dir: 1 | -1) => {
+      const step = stepOf(config, dir);
       const b = button(`${cls} step`, fill(dir < 0 ? l.back : l.forward, step), icon(dir < 0 ? 'back' : 'forward'), () => player.seekBy(dir * step));
       b.append(h('i', {}, String(step)));
       return b;
@@ -249,7 +251,7 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
     const chrome = h('div', { class: 'chrome' },
       h('div', { class: 'top' }, h('div', { class: 'titles' }, c.title && title, c.title && sub), config.incognito && h('span', { class: 'private', role: 'img', 'aria-label': 'Incognito' }, icon('incognito')), cast, c.sleep && sleep, c.snapshot && !!player.engine.snapshot && camera, episodes, c.airplay && airplay, c.pip && player.engine.features.pip && pip, c.settings && settings, customTop),
       h('div', { class: 'bar' }, seek,
-        h('div', { class: 'row' }, c.playlist && prev, play, c.playlist && next, c.seekButtons && stepButton('btn', -1), c.seekButtons && stepButton('btn', 1),
+        h('div', { class: 'row' }, c.playlist && prev, c.seekButtons && stepButton('btn', -1), c.playButton && play, c.seekButtons && stepButton('btn', 1), c.playlist && next,
           c.volume && player.engine.features.volume && vol, c.time && time, h('div', { class: 'spacer' }),
           customBottom, c.subtitles && subtitles, c.audio && audio, c.fit && fit, c.fullscreen && full)));
     const center = h('div', { class: 'center' }, c.seekButtons && stepButton('', -1), big, c.seekButtons && stepButton('', 1));
@@ -295,7 +297,7 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
         switch (r.kind) {
           case 'link':
             return h('button', { class: 'item', type: 'button', 'data-id': id, onclick: () => openMenu(r.page) },
-              h('span', { class: 'grow' }, r.label), h('span', { class: 'val' }, r.value), icon('chevron'));
+              r.icon && h('span', { class: 'sign' }, icon(r.icon)), h('span', { class: 'grow' }, r.label), h('span', { class: 'val' }, r.value), icon('chevron'));
           case 'choice':
             return h('button', { class: r.picture !== undefined ? 'item episode' : r.detail && r.label.length > 24 ? 'item tall' : 'item', type: 'button', role: 'menuitemradio', 'aria-checked': String(r.selected), 'data-id': id, onclick: () => { r.select(); if (r.closes) closeMenu(); else if (r.page) openMenu(r.page); } },
               r.picture !== undefined && h('span', { class: 'pic' }, icon('file'), !!r.picture && h('img', { src: r.picture, alt: '', loading: 'lazy' })),
@@ -307,7 +309,14 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
               h('span', { class: 'grow' }, r.label), h('span', { class: 'switch' }));
           case 'action':
             return h('button', { class: 'item', type: 'button', 'data-id': id, onclick: () => { r.run(); if (r.closes) closeMenu(); } },
-              h('span', { class: 'grow' }, r.label), r.value && h('span', { class: 'val' }, r.value));
+              r.icon && h('span', { class: 'sign' }, icon(r.icon)), h('span', { class: 'grow' }, r.label), r.value && h('span', { class: 'val' }, r.value));
+          case 'heading':
+            return h('h3', { class: 'part' }, r.text);
+          case 'sample':
+            return h('p', { class: 'sample', 'aria-hidden': 'true' }, h('span', {}, r.text));
+          case 'colours':
+            return h('div', { class: 'item colours', role: 'radiogroup', 'aria-label': r.label }, h('span', { class: 'grow' }, r.label), h('span', { class: 'dots' }, ...r.colours.map((x) =>
+              h('button', { class: 'colour', type: 'button', role: 'radio', 'aria-checked': String(x.selected), 'aria-label': `${r.label}: ${x.name}`, title: x.name, 'data-id': `${id}:${x.value}`, style: `--c:${x.value}`, onclick: () => r.pick(x.value) }))));
           case 'note':
             return h('p', { class: 'note', role: 'status' }, r.text);
           case 'input': {
@@ -318,7 +327,7 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
             return form;
           }
           case 'stepper':
-            return h('div', { class: 'item' }, h('span', { class: 'grow' }, r.label),
+            return h('div', { class: 'item' }, r.icon && h('span', { class: 'sign' }, icon(r.icon)), h('span', { class: 'grow' }, r.label),
               h('button', { class: 'round', type: 'button', 'aria-label': `${r.label} −`, 'data-id': `${id}-`, onclick: () => r.decrease() }, icon('minus')),
               h('span', { class: 'stepv' }, r.value),
               h('button', { class: 'round', type: 'button', 'aria-label': `${r.label} +`, 'data-id': `${id}+`, onclick: () => r.increase() }, icon('plus')));
@@ -445,7 +454,7 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
       const quick = now - lastTap < 320;
       lastTap = now;
       if (config.gestures.doubleTapSeek && quick && (x < 0.38 || x > 0.62)) {
-        const dir = x < 0.5 ? -1 : 1;
+        const dir = x < 0.5 ? -1 : 1, step = stepOf(config, dir);
         taps++;
         player.seekBy(dir * step);
         say(`${dir < 0 ? '−' : '+'}${taps * step} s`, dir < 0 ? 'left' : 'right');
@@ -480,8 +489,8 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
       const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
       if (/^[0-9]$/.test(key)) { if (!s.isLive) player.seek((s.duration * Number(key)) / 10); return e.preventDefault(); }
       const actions: Record<string, (() => void) | false> = {
-        ' ': !onButton && (() => player.toggle()), k: () => player.toggle(), j: () => nudge(-step), l: () => nudge(step),
-        ArrowLeft: !onRange && (() => nudge(-step)), ArrowRight: !onRange && (() => nudge(step)),
+        ' ': !onButton && (() => player.toggle()), k: () => player.toggle(), j: () => nudge(-stepOf(config, -1)), l: () => nudge(stepOf(config, 1)),
+        ArrowLeft: !onRange && (() => nudge(-stepOf(config, -1))), ArrowRight: !onRange && (() => nudge(stepOf(config, 1))),
         ArrowUp: !onRange && (() => loud(0.1)), ArrowDown: !onRange && (() => loud(-0.1)),
         m: () => player.toggleMute(), f: c.fullscreen && (() => void toggleFullscreen()),
         c: () => player.setTextTrack(s.textTrackId ? null : s.textTracks[0]?.id ?? null),

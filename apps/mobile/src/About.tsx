@@ -2,9 +2,8 @@ import { Image } from 'expo-image';
 import * as Linking from 'expo-linking';
 import { useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
-import { themed } from './theme';
-import { c, Card, Glyph, Sheet, Toggle, ui } from './ui';
+import { themed, tint } from './theme';
+import { c, Card, Glyph, Sheet, Tile, Toggle, ui, type Icon } from './ui';
 import { updatable, version, type Updates } from './updates';
 
 const HOME = 'https://github.com/Abenezer-Fekadu/lumen-player';
@@ -33,30 +32,32 @@ function device(): [string, string][] {
 
 export function About({ updates, onUpdates }: { updates: Updates; onUpdates: () => void }) {
   const [listing, setListing] = useState(false);
+  const links: [icon: Icon, name: string, about: string, run: () => void, away?: boolean][] = [
+    ['github', 'GitHub', 'The source code of this app', () => open(HOME), true],
+    ['list', 'What is new', 'Every version and what changed', () => open(`${HOME}/releases`), true],
+    ['bug', 'Report a problem', 'Or ask for something new', () => open(`${HOME}/issues`), true],
+    ['layers', 'Libraries', 'What this app is made with', () => setListing(true)],
+  ];
   return (
     <>
       <View style={s.hero}>
-        <Svg width="100%" height="100%" style={StyleSheet.absoluteFill}>
-          <Defs>
-            <LinearGradient id="wash" x1="0" y1="1" x2="1" y2="0"><Stop offset="0" stopColor={c.second} stopOpacity={0.34} /><Stop offset="1" stopColor={c.accent} stopOpacity={0.2} /></LinearGradient>
-            <RadialGradient id="lamp" cx="1" cy="0" r="0.9"><Stop offset="0" stopColor={c.accent} stopOpacity={0.24} /><Stop offset="1" stopColor={c.accent} stopOpacity={0} /></RadialGradient>
-          </Defs>
-          <Rect width="100%" height="100%" fill="url(#wash)" /><Rect width="100%" height="100%" fill="url(#lamp)" />
-        </Svg>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
-          <Image source={require('../assets/icon.png')} style={s.icon} accessible={false} />
-          <View style={{ flex: 1 }}><Text accessibilityRole="header" style={s.name}>Lumen Player</Text><Text style={s.fact}>{`Version ${version}`}</Text></View>
-        </View>
-        <View style={{ flexDirection: 'row', gap: 12 }}>
-          {([['Libraries', () => setListing(true)], ['GitHub', () => open(HOME)]] as const).map(([label, run]) => (
-            <Pressable key={label} accessibilityRole="button" onPress={run} style={({ pressed }) => [s.button, pressed && { opacity: 0.75 }]}><Text style={ui.primaryText}>{label}</Text></Pressable>
-          ))}
-        </View>
-        <View style={{ gap: 5 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingBottom: 4 }}><Glyph name="info" size={20} color={c.ink} /><Text style={s.heading}>This device</Text></View>
-          {device().map(([k, v]) => <Text key={k} selectable style={s.fact}>{`${k}: ${v}`}</Text>)}
-        </View>
+        {/* Two soft lights. Plain circles, as a drawn background does not reach under the padding. */}
+        <View pointerEvents="none" style={[s.light, { right: -70, top: -90, backgroundColor: tint(c.accent, 0.13) }]} />
+        <View pointerEvents="none" style={[s.light, { left: -90, bottom: -120, backgroundColor: tint(c.second, 0.11) }]} />
+        <Image source={require('../assets/icon.png')} style={s.icon} accessible={false} />
+        <Text accessibilityRole="header" style={s.name}>Lumen Player</Text>
+        <Text style={s.about}>Plays your videos and links, made to be easy on the battery.</Text>
+        <View style={s.chip}><Text style={s.version}>{`Version ${version}`}</Text></View>
       </View>
+      <Card title="Links">
+        {links.map(([icon, name, about, run, away], i) => (
+          <Pressable key={name} accessibilityRole={away ? 'link' : 'button'} accessibilityLabel={name} onPress={run} style={({ pressed }) => [s.link, i > 0 && s.line, pressed && { backgroundColor: c.raised }]}>
+            <Tile icon={icon} color={i % 2 ? c.second : c.accent} size={42} />
+            <View style={{ flex: 1, gap: 1 }}><Text style={s.label}>{name}</Text><Text style={ui.detail}>{about}</Text></View>
+            <Glyph name={away ? 'out' : 'chevron'} size={18} />
+          </Pressable>
+        ))}
+      </Card>
       {updatable && (
         <Card title="Updates">
           <View style={s.row}>
@@ -68,6 +69,9 @@ export function About({ updates, onUpdates }: { updates: Updates; onUpdates: () 
           </Pressable>
         </Card>
       )}
+      <Card title="This device">
+        {device().map(([k, v], i) => <View key={k} style={[s.pair, i > 0 && s.line]}><Text style={s.key}>{k}</Text><Text selectable style={s.fact}>{v}</Text></View>)}
+      </Card>
       {listing && (
         <Sheet title="Libraries" onClose={() => setListing(false)}>
           {libraries.map(([name, licence, url]) => (
@@ -82,12 +86,18 @@ export function About({ updates, onUpdates }: { updates: Updates; onUpdates: () 
 }
 
 const s = themed(() => StyleSheet.create({
-  hero: { marginTop: 8, borderRadius: 28, padding: 20, gap: 20, overflow: 'hidden', backgroundColor: c.panel },
-  icon: { width: 72, height: 72, borderRadius: 22 },
-  name: { color: c.ink, fontSize: 25, fontWeight: '700', letterSpacing: -0.5 },
-  button: { flex: 1, height: 50, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: c.accent },
-  heading: { color: c.ink, fontSize: 16, fontWeight: '600' },
-  fact: { color: c.ink, opacity: 0.78, fontSize: 14, lineHeight: 20 },
+  hero: { marginTop: 8, borderRadius: 28, paddingHorizontal: 24, paddingVertical: 26, alignItems: 'center', overflow: 'hidden', backgroundColor: c.panel, borderWidth: 1, borderColor: c.line },
+  light: { position: 'absolute', width: 240, height: 240, borderRadius: 120 },
+  icon: { width: 84, height: 84, borderRadius: 25, marginBottom: 14 },
+  name: { color: c.ink, fontSize: 26, fontWeight: '700', letterSpacing: -0.6 },
+  about: { color: c.dim, fontSize: 14.5, lineHeight: 21, textAlign: 'center', paddingTop: 5, maxWidth: 270 },
+  chip: { marginTop: 15, paddingHorizontal: 14, paddingVertical: 6, borderRadius: 20, backgroundColor: tint(c.accent, 0.16) },
+  version: { color: c.accent, fontSize: 13.5, fontWeight: '700' },
+  link: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 68, paddingHorizontal: 14, paddingVertical: 10 },
+  line: { borderTopWidth: 1, borderTopColor: c.line },
+  pair: { flexDirection: 'row', justifyContent: 'space-between', gap: 20, paddingHorizontal: 16, paddingVertical: 13 },
+  key: { color: c.dim, fontSize: 15 },
+  fact: { color: c.ink, fontSize: 15, flexShrink: 1, textAlign: 'right' },
   label: { color: c.ink, fontSize: 16, fontWeight: '500' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 },
   check: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, height: 50, margin: 16, marginTop: 0, borderRadius: 17, backgroundColor: c.raised },

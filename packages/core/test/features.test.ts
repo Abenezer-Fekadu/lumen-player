@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  Player, SubtitleError, fitBox, fits, getSetting, historyLabel, defaultConfig, episodesOf, findSettings, settingParts, getTheme, luminance, menuRows, menuTitle, offersEpisodes, openSubtitles, playerColours, publicSubtitles, themes, parseTitle, settingGroups, withSetting,
+  Player, SubtitleError, fitBox, fits, getSetting, historyLabel, defaultConfig, episodesOf, findSettings, settingParts, getTheme, luminance, menuRows, menuTitle, offersEpisodes, openSubtitles, playerColours, publicSubtitles, themes, parseTitle, settingGroups, stepOf, subtitleBackground, upgradeOptions, withSetting,
   type AudioCompanion, type EngineSink, type MediaEngine, type MediaItem, type PlayerOptions, type StorageAdapter, type SubtitleProvider,
 } from '../src';
 
@@ -445,5 +445,62 @@ describe('phones and rooms', () => {
     const height = row('subtitles.position');
     if (height.kind === 'stepper') { for (let i = 0; i < 20; i++) { const r = row('subtitles.position'); if (r.kind === 'stepper') r.increase(); } }
     expect(t.player.config.subtitles.position).toBe(0.4);
+  });
+  it('skips back and forward by different times', async () => {
+    const t = setup({ seekStep: 30 });
+    expect([stepOf(t.player.config, -1), stepOf(t.player.config, 1)]).toEqual([30, 30]);
+    const back = menuRows(t.player, 'customise').find((r) => r.id === 'seekBackStep')!;
+    expect(back).toMatchObject({ kind: 'stepper', value: 'Same as forward' });
+    if (back.kind === 'stepper') { back.increase(); }
+    expect([stepOf(t.player.config, -1), stepOf(t.player.config, 1)]).toEqual([3, 30]);
+    t.player.configure({ seekStep: 12 });
+    expect(menuRows(t.player, 'customise')[0]).toMatchObject({ value: '12' });
+  });
+  it('colours what is behind and around the letters', () => {
+    const t = setup(), row = (id: string) => menuRows(t.player, 'subtitleStyle').find((r) => r.id === id)!;
+    expect(subtitleBackground(t.player.config.subtitles)).toBe('rgba(0,0,0,0.6)');
+    const behind = row('subtitles.background'), edge = () => row('subtitles.edgeColor');
+    expect(edge()).toBeUndefined(); // there is no edge to colour yet
+    t.player.configure({ subtitles: { edge: 'outline' } });
+    const line = edge();
+    if (behind.kind === 'colours') behind.pick('#20304f');
+    if (line.kind === 'colours') line.pick('#ffffff');
+    expect(subtitleBackground(t.player.config.subtitles)).toBe('rgba(32,48,79,0.6)');
+    expect(t.player.config.subtitles.edgeColor).toBe('#ffffff');
+    expect(row('subtitles.background')).toMatchObject({ colours: expect.arrayContaining([{ value: '#20304f', name: 'Navy', selected: true }]) });
+    // Written by an app, with its own strength.
+    expect(subtitleBackground({ ...t.player.config.subtitles, background: 'rgba(1,2,3,0.2)' })).toBe('rgba(1,2,3,0.2)');
+    expect(upgradeOptions({ subtitles: { background: 'rgba(0,0,0,0.35)', bold: true } })).toEqual({ subtitles: { background: '#000000', backgroundOpacity: 0.4, bold: true } });
+    expect(upgradeOptions({ seekStep: 5 })).toEqual({ seekStep: 5 });
+  });
+  it('lays the sound out like the subtitles', async () => {
+    const t = setup();
+    await t.player.load({ src: 'a' });
+    t.sink.update({ audioTracks: [{ id: '1', label: 'English' }, { id: '2', label: 'French' }], audioTrackId: '1' } as never);
+    const rows = menuRows(t.player, 'audio');
+    expect(rows.map((r) => r.id).slice(0, 5)).toEqual(['#choose', '1', '2', '#adjust', 'volume']);
+    const loud = rows.find((r) => r.id === 'volume')!;
+    if (loud.kind === 'stepper') loud.decrease();
+    expect(menuRows(t.player, 'audio').find((r) => r.id === 'volume')).toMatchObject({ value: '90%', icon: 'volume' });
+  });
+  it('starts a subtitle search with the title of the file', async () => {
+    const search = vi.fn(async () => []), t = setup({ subtitleProvider: { search, download: vi.fn() } as never });
+    const box = () => menuRows(t.player, 'subtitleSearch').find((r) => r.id === 'query');
+    await t.player.load([{ src: 'a', title: 'Dark.S01E02.1080p' }, { src: 'b', title: 'Dune 2021' }]);
+    expect(box()).toMatchObject({ value: 'Dark.S01E02.1080p' }); // before anything was searched
+    await t.player.searchSubtitles({ query: 'something else' });
+    expect(box()).toMatchObject({ value: 'something else' });
+    await t.player.next();
+    expect(box()).toMatchObject({ value: 'Dune 2021' });
+    await t.player.searchSubtitles();
+    expect(search).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Dune', year: 2021 }));
+  });
+  it('keeps what is done to subtitles apart from the subtitles', async () => {
+    const t = setup({ files: { pick: vi.fn(), save: vi.fn() } as never });
+    await t.player.load({ src: 'a', textTracks: [{ src: 'data:text/vtt,WEBVTT', label: 'English', language: 'en', default: true }] } as never);
+    const rows = menuRows(t.player, 'subtitles'), heads = rows.filter((r) => r.kind === 'heading').map((r) => r.id);
+    expect(rows[0].id).toBe('#choose');
+    expect(heads.at(-1)).toBe('#get');
+    expect(rows.filter((r) => r.kind === 'choice').every((r) => rows.indexOf(r) < rows.findIndex((x) => x.id === heads[1]))).toBe(true);
   });
 });

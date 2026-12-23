@@ -2,6 +2,18 @@
 
 The part for a version becomes the text of its release, which the app shows before it updates.
 
+## 0.3.0
+
+- Subtitles: pick the colour of the background and of the edge too, by colour instead of by name, with a preview in the player.
+- The subtitle menu keeps the list of subtitles apart from size, delay, style, finding, adding and saving.
+- The sound menu is laid out the same way, with the volume in it.
+- Finding subtitles starts with the title of the file, also for videos opened from another app.
+- Skip times from 3 to 90 seconds, and a different one for going back.
+- Play and pause between the skip buttons at the bottom.
+- The brightness and volume sliders are more see-through, and you choose how much.
+- Customise the player from its own menu while you watch.
+- A new About page, with links to the code, the versions and reporting a problem.
+
 ## 0.2.0
 
 - Updates: the app finds new versions by itself and installs them with one tap.

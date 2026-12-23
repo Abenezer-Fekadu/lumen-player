@@ -254,7 +254,8 @@ void main() {
     expect(platform.calls.where((x) => x.startsWith('seek')).last, 'seek 20');
     c.poke();
     await t.pump(const Duration(milliseconds: 200));
-    await t.tap(find.byTooltip('Pause'));
+    expect(find.byTooltip('Pause'), findsNWidgets(2)); // in the middle, and between the skip buttons
+    await t.tap(find.byTooltip('Pause').last);
     await t.pump(const Duration(milliseconds: 700));
     expect([c.wantsPlay, platform.playing], [false, false]);
     final bar = t.getRect(find.bySemanticsLabel('Seek'));
@@ -333,7 +334,7 @@ void main() {
     await t.pump(const Duration(milliseconds: 100));
     await t.pump(const Duration(milliseconds: 100));
     expect([c.index, c.ended, c.wantsPlay], [1, true, false]);
-    expect(find.byTooltip('Watch again'), findsOneWidget);
+    expect(find.byTooltip('Watch again'), findsNWidgets(2));
     await finish(t, c);
   });
 

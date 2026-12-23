@@ -4,24 +4,29 @@ import { episodesOf } from './episodes';
 import { languageName, subtitleLanguages } from './languages';
 import { fitBadge, fitIcon, fits } from './fit';
 import type { IconName } from './icons';
-import { getSetting, settingGroups, withSetting } from './settings';
+import { getSetting, matters, settingGroups, settingParts, withSetting, type SettingField } from './settings';
 import { fill, formatTime } from './util';
 
 /** Menus are described here once; each interface only decides how rows look. */
-export type MenuPage = 'root' | 'quality' | 'speed' | 'subtitles' | 'audio' | 'markers' | 'sleep' | 'fit' | 'cast' | 'rotation' | 'subtitleStyle' | 'episodes' | 'subtitleSearch' | 'subtitleLanguage';
+export type MenuPage = 'root' | 'quality' | 'speed' | 'subtitles' | 'audio' | 'markers' | 'sleep' | 'fit' | 'cast' | 'rotation' | 'subtitleStyle' | 'episodes' | 'subtitleSearch' | 'subtitleLanguage' | 'customise';
 export type MenuRow =
-  | { kind: 'link'; id: string; label: string; value: string; page: MenuPage }
+  | { kind: 'link'; id: string; label: string; value: string; page: MenuPage; icon?: IconName }
   | { kind: 'choice'; id: string; label: string; detail?: string; selected: boolean; busy?: boolean; icon?: IconName; badge?: string; /** A small picture, empty when there is none. Rows without this field have no place for one. */ picture?: string; /** The menu is done after this. */ closes?: boolean; select(): void; /** Where to go after choosing. */ page?: MenuPage }
-  | { kind: 'action'; id: string; label: string; value?: string; closes?: boolean; run(): void }
+  | { kind: 'action'; id: string; label: string; value?: string; icon?: IconName; closes?: boolean; run(): void }
   | { kind: 'note'; id: string; text: string }
+  /** The name of the rows that follow. */
+  | { kind: 'heading'; id: string; text: string }
+  /** A line of subtitles as it looks now. */
+  | { kind: 'sample'; id: string; text: string }
+  | { kind: 'colours'; id: string; label: string; colours: { value: string; name: string; selected: boolean }[]; pick(value: string): void }
   | { kind: 'input'; id: string; label: string; value: string; button: string; submit(value: string): void }
   | { kind: 'toggle'; id: string; label: string; on: boolean; toggle(): void }
-  | { kind: 'stepper'; id: string; label: string; value: string; decrease(): void; increase(): void };
+  | { kind: 'stepper'; id: string; label: string; value: string; icon?: IconName; decrease(): void; increase(): void };
 
 export function menuTitle(player: Player, page: MenuPage): string {
   const l = player.labels;
   return { root: l.settings, quality: l.quality, speed: l.speed, subtitles: l.subtitles, audio: l.audio,
-    markers: l.markers, sleep: l.sleep, fit: l.fit, cast: l.cast, rotation: l.rotation, subtitleStyle: l.subtitleStyle, episodes: isSeries(player.getState().playlist) ? l.episodes : l.upNext, subtitleSearch: l.findSubtitles, subtitleLanguage: l.language }[page];
+    markers: l.markers, sleep: l.sleep, fit: l.fit, cast: l.cast, rotation: l.rotation, subtitleStyle: l.subtitleStyle, episodes: isSeries(player.getState().playlist) ? l.episodes : l.upNext, customise: l.customise, subtitleSearch: l.findSubtitles, subtitleLanguage: l.language }[page];
 }
 /** Where "back" goes from a page. */
 export const menuParent = (page: MenuPage): MenuPage =>
@@ -46,6 +51,23 @@ export const offersCast = (player: Player) => player.config.controls.cast && !!p
 export const offersSnapshot = (player: Player) => player.config.controls.snapshot && !!player.engine.snapshot && !player.getState().audioOnly && player.getState().cast.status !== 'on';
 /** The engine can turn a player that fills the screen. */
 const turns = (player: Player) => player.engine.name === 'expo-video';
+
+/** A row that changes one of the settings. */
+function settingRow(player: Player, f: SettingField): MenuRow {
+  const now = getSetting(player.config, f.path), set = (v: unknown) => player.configure(withSetting({}, f.path, v)), id = f.path, { label } = f;
+  if (f.type === 'toggle') return { kind: 'toggle', id, label, on: now === true, toggle: () => set(!now) };
+  if (f.type === 'color') return { kind: 'colours', id, label, colours: f.presets.map((value, i) => ({ value, name: f.names?.[i] ?? value, selected: value === now })), pick: set };
+  if (f.type === 'range') {
+    const step = (d: number) => set(Math.min(f.max, Math.max(f.min, Math.round((Number(now) + d * f.step) * 100) / 100)));
+    return { kind: 'stepper', id, label, value: `${Math.round(Number(now) * 100)}%`, decrease: () => step(-1), increase: () => step(1) };
+  }
+  const { options } = f, at = options.findIndex(([, v]) => v === now), go = (d: number) => set(options[(Math.max(0, at) + d + options.length) % options.length][1]);
+  return { kind: 'stepper', id, label, value: options[at]?.[0] ?? String(now), decrease: () => go(-1), increase: () => go(1) };
+}
+/** Rows under a heading, or nothing when there are none. */
+const section = (id: string, text: string, rows: MenuRow[]): MenuRow[] => (rows.length ? [{ kind: 'heading', id, text }, ...rows] : []);
+/** What viewers want to change without leaving the video. */
+const handy = ['seekStep', 'seekBackStep', 'gestures.longPressRate', 'gestures.doubleTapSeek', 'layout.seekButtons', 'layout.sliderShade', 'hideDelay'];
 
 const signed = (n: number) => `${n > 0 ? '+' : ''}${n.toFixed(2)} s`;
 
@@ -95,6 +117,7 @@ export function menuRows(player: Player, page: MenuPage): MenuRow[] {
       if (player.engine.setPicture) rows.push({ kind: 'toggle', id: 'audioOnly', label: l.audioOnly, on: s.audioOnly, toggle: () => player.setAudioOnly(!s.audioOnly) });
       if (c.pip && player.engine.features.pip && !s.audioOnly) rows.push({ kind: 'action', id: 'pip', label: l.pip, closes: true, run: () => void Promise.resolve(player.setPip(true)).catch(() => {}) });
       if (!s.audioOnly) rows.push({ kind: 'toggle', id: 'ambient', label: l.ambient, on: player.config.ambient, toggle: () => player.configure({ ambient: !player.config.ambient }) });
+      rows.push({ kind: 'link', id: 'customise', page: 'customise', label: l.customise, value: '' });
       rows.push({
         kind: 'toggle', id: 'saver', label: l.batterySaver, on: s.powerSave,
         toggle: () => player.configure({ power: { saver: s.powerSave ? 'off' : 'on' } }),
@@ -118,17 +141,21 @@ export function menuRows(player: Player, page: MenuPage): MenuRow[] {
       return rates.map((r): MenuRow => ({
         kind: 'choice', id: String(r), label: speedLabel(player, r), selected: r === s.rate, select: () => player.setRate(r),
       }));
-    case 'audio':
+    case 'audio': {
+      const adjust: MenuRow[] = [{
+        kind: 'stepper', id: 'volume', icon: 'volume', label: l.volume, value: `${Math.round((s.muted ? 0 : s.volume) * 100)}%`,
+        decrease: () => player.setVolume(Math.round((player.getState().volume - 0.1) * 10) / 10), increase: () => player.setVolume(Math.round((player.getState().volume + 0.1) * 10) / 10),
+      }];
+      if (s.audioTrackId?.startsWith('ext:')) adjust.push({
+        kind: 'stepper', id: 'audioDelay', icon: 'clock', label: l.audioDelay, value: signed(s.audioOffset),
+        decrease: () => player.setAudioOffset(player.getState().audioOffset - 0.1), increase: () => player.setAudioOffset(player.getState().audioOffset + 0.1),
+      });
       return [
-        ...s.audioTracks.map((t): MenuRow => ({
-          kind: 'choice', id: t.id, label: t.label, selected: t.id === s.audioTrackId, select: () => player.setAudioTrack(t.id),
-        })),
-        ...(s.audioTrackId?.startsWith('ext:') ? [{
-          kind: 'stepper', id: 'audioDelay', label: l.audioDelay, value: signed(s.audioOffset),
-          decrease: () => player.setAudioOffset(player.getState().audioOffset - 0.1), increase: () => player.setAudioOffset(player.getState().audioOffset + 0.1),
-        } satisfies MenuRow] : []),
-        ...(player.canAddAudio ? [{ kind: 'action', id: 'addAudio', label: l.addAudio, run: () => void player.pickTracks('audio') } satisfies MenuRow] : []),
+        ...section('#choose', l.choose, s.audioTracks.map((t) => ({ kind: 'choice', id: t.id, label: t.label, selected: t.id === s.audioTrackId, select: () => player.setAudioTrack(t.id) }))),
+        ...section('#adjust', l.adjust, adjust),
+        ...section('#get', l.getAudio, player.canAddAudio ? [{ kind: 'action', id: 'addAudio', icon: 'folder', label: l.addAudio, run: () => void player.pickTracks('audio') }] : []),
       ];
+    }
     case 'fit':
       return fits.map((f): MenuRow => ({ kind: 'choice', id: f, label: l.fits[f], icon: fitIcon(f), badge: fitBadge(f), selected: f === s.fit, select: () => player.setFit(f) }));
     case 'rotation':
@@ -147,18 +174,18 @@ export function menuRows(player: Player, page: MenuPage): MenuRow[] {
       if (cast?.mirror) rows.push({ kind: 'action', id: 'mirror', label: l.mirror, run: () => cast.mirror!() });
       return rows;
     }
-    case 'subtitleStyle':
-      return settingGroups.find((g) => g.title === 'Subtitles')!.fields.filter((f) => f.path !== 'subtitles.scale').map((f): MenuRow => {
-        const now = getSetting(player.config, f.path), set = (v: unknown) => player.configure(withSetting({}, f.path, v));
-        if (f.type === 'toggle') return { kind: 'toggle', id: f.path, label: f.label, on: now === true, toggle: () => set(!now) };
-        if (f.type === 'range') {
-          const step = (d: number) => set(Math.min(f.max, Math.max(f.min, Math.round((Number(now) + d * f.step) * 100) / 100)));
-          return { kind: 'stepper', id: f.path, label: f.label, value: `${Math.round(Number(now) * 100)}%`, decrease: () => step(-1), increase: () => step(1) };
-        }
-        const options: [string, unknown][] = f.type === 'color' ? f.presets.map((p, i) => [f.names?.[i] ?? p, p]) : f.options;
-        const at = Math.max(0, options.findIndex(([, v]) => v === now)), go = (d: number) => set(options[(at + d + options.length) % options.length][1]);
-        return { kind: 'stepper', id: f.path, label: f.label, value: options[at][0], decrease: () => go(-1), increase: () => go(1) };
-      });
+    case 'subtitleStyle': {
+      const group = settingGroups.find((g) => g.title === 'Subtitles')!;
+      return [{ kind: 'sample', id: 'sample', text: l.subtitleSample }, ...settingParts(group).flatMap((part): MenuRow[] => [
+        { kind: 'heading', id: `#${part.title}`, text: part.title },
+        // The size is one step up, next to the subtitles themselves.
+        ...part.fields.filter((f) => f.path !== 'subtitles.scale' && matters(player.config, f)).map((f) => settingRow(player, f)),
+      ])];
+    }
+    case 'customise': {
+      const all = settingGroups.flatMap((g) => g.fields);
+      return handy.map((path) => settingRow(player, all.find((f) => f.path === path)!));
+    }
     case 'sleep':
       return [
         ...(s.sleepAt ? [
@@ -192,7 +219,7 @@ export function menuRows(player: Player, page: MenuPage): MenuRow[] {
         return rows;
       }
       rows.push(
-        { kind: 'input', id: 'query', label: l.title, value: search.query, button: l.search, submit: (query) => void player.searchSubtitles({ query }) },
+        { kind: 'input', id: 'query', label: l.title, value: search.query || (s.item?.title ?? ''), button: l.search, submit: (query) => void player.searchSubtitles({ query }) },
         { kind: 'link', id: 'language', page: 'subtitleLanguage', label: l.language, value: languageName(search.language) },
       );
       if (search.error) rows.push({ kind: 'note', id: 'error', text: l.subtitleErrors[search.error] });
@@ -208,29 +235,32 @@ export function menuRows(player: Player, page: MenuPage): MenuRow[] {
         select: () => void player.searchSubtitles({ language: code }),
       }));
     case 'subtitles': {
-      const rows: MenuRow[] = [
-        { kind: 'choice', id: 'off', label: l.off, selected: s.textTrackId === null, select: () => player.setTextTrack(null) },
-        ...s.textTracks.map((t): MenuRow => ({
-          kind: 'choice', id: t.id, label: t.label, selected: t.id === s.textTrackId, select: () => player.setTextTrack(t.id),
-        })),
-      ];
-      if (s.textTrackId?.startsWith('ext:'))
-        rows.push({
-          kind: 'stepper', id: 'delay', label: l.subtitleDelay, value: signed(s.textOffset),
-          decrease: () => player.setTextOffset(player.getState().textOffset - 0.25),
-          increase: () => player.setTextOffset(player.getState().textOffset + 0.25),
-        });
+      const adjust: MenuRow[] = [], get: MenuRow[] = [], own = !!s.textTrackId?.startsWith('ext:');
       if (s.textTrackId)
-        rows.push({
-          kind: 'stepper', id: 'size', label: l.subtitleSize, value: `${Math.round(s.textScale * 100)}%`,
+        adjust.push({
+          kind: 'stepper', id: 'size', icon: 'letters', label: l.subtitleSize, value: `${Math.round(s.textScale * 100)}%`,
           decrease: () => player.setTextScale(player.getState().textScale - 0.25),
           increase: () => player.setTextScale(player.getState().textScale + 0.25),
         });
-      if (s.textTrackId) rows.push({ kind: 'link', id: 'style', page: 'subtitleStyle', label: l.subtitleStyle, value: '' });
-      if (player.config.subtitleProvider) rows.push({ kind: 'link', id: 'find', page: 'subtitleSearch', label: l.findSubtitles, value: '' });
-      if (player.config.files?.pick) rows.push({ kind: 'action', id: 'add', label: l.addSubtitles, run: () => void player.pickTracks('subtitles') });
-      if (player.config.files?.save && s.textTrackId?.startsWith('ext:')) rows.push({ kind: 'action', id: 'save', label: l.saveSubtitles, run: () => void player.saveSubtitle() });
-      return rows;
+      if (own)
+        adjust.push({
+          kind: 'stepper', id: 'delay', icon: 'clock', label: l.subtitleDelay, value: signed(s.textOffset),
+          decrease: () => player.setTextOffset(player.getState().textOffset - 0.25),
+          increase: () => player.setTextOffset(player.getState().textOffset + 0.25),
+        });
+      if (s.textTrackId) adjust.push({ kind: 'link', id: 'style', icon: 'palette', page: 'subtitleStyle', label: l.subtitleStyle, value: '' });
+      if (player.config.subtitleProvider) get.push({ kind: 'link', id: 'find', icon: 'search', page: 'subtitleSearch', label: l.findSubtitles, value: '' });
+      if (player.config.files?.pick) get.push({ kind: 'action', id: 'add', icon: 'folder', label: l.addSubtitles, run: () => void player.pickTracks('subtitles') });
+      if (player.config.files?.save && own) get.push({ kind: 'action', id: 'save', icon: 'download', label: l.saveSubtitles, run: () => void player.saveSubtitle() });
+      return [
+        ...section('#choose', l.choose, [
+          { kind: 'choice', id: 'off', label: l.off, selected: s.textTrackId === null, select: () => player.setTextTrack(null) },
+          ...s.textTracks.map((t): MenuRow => ({
+            kind: 'choice', id: t.id, label: t.label, selected: t.id === s.textTrackId, select: () => player.setTextTrack(t.id),
+          })),
+        ]),
+        ...section('#adjust', l.adjust, adjust), ...section('#get', l.getSubtitles, get),
+      ];
     }
   }
 }
@@ -248,5 +278,5 @@ export function markerAction(player: Player): { label: string; run(): void } | n
 /** What a menu depends on; interfaces redraw an open menu when it changes. */
 export const menuState = (s: PlayerState) => [
   s.qualities, s.qualityId, s.activeHeight, s.rate, s.audioTracks, s.audioTrackId, s.audioOffset, s.textTracks, s.textTrackId, s.textOffset, s.textScale,
-  s.powerSave, s.markers, s.brightness, s.sleep, s.subtitleSearch, s.duration > 0, s.playlist, s.index, s.fit, s.cast, s.audioOnly, s.sleepAt && Math.ceil((s.sleepAt - Date.now()) / 60_000),
+  s.powerSave, s.volume, s.muted, s.markers, s.brightness, s.sleep, s.subtitleSearch, s.duration > 0, s.playlist, s.index, s.fit, s.cast, s.audioOnly, s.sleepAt && Math.ceil((s.sleepAt - Date.now()) / 60_000),
 ];

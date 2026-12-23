@@ -1,5 +1,5 @@
 import {
-  clamp, fill, fitBadge, fitBox, fitIcon, formatTime, icons, markerAction, menuParent, menuRows, menuState, menuTitle, offersAudio, offersCast, offersEpisodes, offersSnapshot, offersSubtitles, parseThumbnails, shallowEqual,
+  clamp, fill, fitBadge, fitBox, fitIcon, formatTime, icons, markerAction, menuParent, menuRows, menuState, menuTitle, offersAudio, offersCast, offersEpisodes, offersSnapshot, offersSubtitles, parseThumbnails, stepOf, subtitleBackground, shallowEqual,
   type IconName, type MenuPage, type MenuRow, type Player, type PlayerConfig, type PlayerState, type Thumbnail,
 } from '@lumen-player/core';
 import * as Orientation from 'expo-screen-orientation';
@@ -253,9 +253,9 @@ function Controls({ player, edge, pad, busy, onMenu, onClose }: { player: Player
     text: x.textTrackId !== null, fit: x.fit, full: x.fullscreen, custom: x.customControls, audioOnly: x.audioOnly, cast: x.cast, sleep: x.sleep, left: player.sleepLeft,
   }));
   const { config, labels: l } = player;
-  const { theme, controls: c, seekStep } = config, low = config.layout.seekButtons === 'bottom';
+  const { theme, controls: c } = config, low = config.layout.seekButtons === 'bottom';
   const step = (dir: 1 | -1, size: number) => (
-    <Button player={player} icon={dir < 0 ? icons.back : icons.forward} label={fill(dir < 0 ? l.back : l.forward, seekStep)} size={size} badge={String(seekStep)} onPress={() => player.seekBy(dir * seekStep)} />
+    <Button player={player} icon={dir < 0 ? icons.back : icons.forward} label={fill(dir < 0 ? l.back : l.forward, stepOf(config, dir))} size={size} badge={String(stepOf(config, dir))} onPress={() => player.seekBy(dir * stepOf(config, dir))} />
   );
   const color = { color: theme.foreground, fontFamily: theme.fontFamily ?? undefined };
   const opacity = useRef(new Animated.Value(0)).current;
@@ -268,7 +268,7 @@ function Controls({ player, edge, pad, busy, onMenu, onClose }: { player: Player
   const { width } = useWindowDimensions();
   const have = { audio: offersAudio(player), subtitles: offersSubtitles(player), fit: c.fit && !s.audioOnly };
   const pip = c.pip && player.engine.features.pip && !s.audioOnly;
-  const room = Math.floor(((edge ? width : 360) - pad.left - pad.right - 16) / (44 * theme.scale) - (c.seekButtons && low ? 2.1 : c.time ? 2.6 : 0));
+  const room = Math.floor(((edge ? width : 360) - pad.left - pad.right - 16) / (44 * theme.scale) - (low && (c.seekButtons || c.playButton) ? (c.seekButtons ? 2.1 : 0) + (c.playButton ? 1 : 0) : c.time ? 2.6 : 0));
   const wanted = Object.values(have).filter(Boolean).length + Number(c.lock) + Number(c.fullscreen) + s.custom.filter((x) => (x.slot ?? 'bottom') === 'bottom').length;
   if (wanted > room) have.audio = false;
   const sleeping = s.sleep !== null, beside = [!!onClose, offersCast(player), offersSnapshot(player), pip, offersEpisodes(player), c.settings].filter(Boolean).length + s.custom.length;
@@ -319,7 +319,7 @@ function Controls({ player, edge, pad, busy, onMenu, onClose }: { player: Player
       {edge && c.sideSliders && <><Rail player={player} side="left" pad={pad} /><Rail player={player} side="right" pad={pad} /></>}
 
       <View pointerEvents="box-none" style={[styles.bottom, { paddingBottom: pad.bottom + 4, paddingLeft: pad.left + 8, paddingRight: pad.right + 8 }]}>
-        <Timeline player={player} start={c.seekButtons && low && <>{step(-1, 30)}{step(1, 30)}</>}>
+        <Timeline player={player} start={low && (c.seekButtons || c.playButton) && <>{c.seekButtons && step(-1, 30)}{c.playButton && <Button player={player} icon={icons[playIcon]} label={playLabel} size={29} onPress={() => player.toggle()} />}{c.seekButtons && step(1, 30)}</>}>
           {custom('bottom')}
           {have.subtitles && <Button player={player} icon={icons.subtitles} label={l.subtitles} active={s.text} onPress={() => onMenu('subtitles')} />}
           {have.audio && <Button player={player} icon={icons.audio} label={l.audio} onPress={() => onMenu('audio')} />}
@@ -375,7 +375,7 @@ function Rail({ player, side, pad }: { player: Player; side: 'left' | 'right'; p
   const now = Math.round(value * 100);
   return (
     <View pointerEvents="box-none" style={[styles.rails, side === 'left' ? { left: pad.left + 14 } : { right: pad.right + 14 }]}>
-      <View {...pan.panHandlers} style={styles.rail} onLayout={(e) => { height.current = e.nativeEvent.layout.height; }} hitSlop={{ left: 10, right: 10 }}
+      <View {...pan.panHandlers} style={[styles.rail, { backgroundColor: `rgba(16,17,20,${player.config.layout.sliderShade})` }]} onLayout={(e) => { height.current = e.nativeEvent.layout.height; }} hitSlop={{ left: 10, right: 10 }}
         accessible accessibilityRole="adjustable" accessibilityLabel={side === 'left' ? labels.brightness : labels.volume} accessibilityValue={{ min: 0, max: 100, now }}
         accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]} onAccessibilityAction={(e) => setLevel(player, side, value + (e.nativeEvent.actionName === 'increment' ? 0.1 : -0.1))}>
         <Text style={[styles.level, { color: theme.foreground, fontFamily: theme.fontFamily ?? undefined }]}>{now}</Text>
@@ -442,7 +442,7 @@ function Timeline({ player, start, children }: { player: Player; start: ReactNod
   const s = usePlayerState(player, (x) => ({ time: x.currentTime, duration: x.duration, buffered: x.bufferedEnd, live: x.isLive, chapters: x.item?.chapters, w: x.videoWidth, h: x.videoHeight }));
   const [drag, setDrag] = useState<number | null>(null);
   const width = useRef(1), origin = useRef(0), latest = useRef(0);
-  const { theme, controls, seekStep } = player.config;
+  const { theme, controls } = player.config;
 
   const pan = useMemo(() => {
     const move = (x: number) => { latest.current = clamp(x / width.current, 0, 1) * player.getState().duration; setDrag(latest.current); };
@@ -474,7 +474,7 @@ function Timeline({ player, start, children }: { player: Player; start: ReactNod
         accessible accessibilityRole="adjustable" accessibilityLabel={player.labels.seek}
         accessibilityValue={{ text: `${formatTime(s.time)} / ${formatTime(s.duration)}` }}
         accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-        onAccessibilityAction={(e) => player.seekBy(e.nativeEvent.actionName === 'increment' ? seekStep : -seekStep)}>
+        onAccessibilityAction={(e) => player.seekBy(e.nativeEvent.actionName === 'increment' ? stepOf(player.config, 1) : -stepOf(player.config, -1))}>
         {drag !== null && (
           <View pointerEvents="none" onLayout={(e) => setBubble(e.nativeEvent.layout.width)}
             style={[styles.bubble, { opacity: bubble ? 1 : 0, left: clamp(under * width.current - bubble / 2, 0, Math.max(0, width.current - bubble)) }]}>
@@ -541,14 +541,15 @@ function Gestures({ player, edge, pad }: { player: Player; edge: boolean; pad: P
   useEffect(() => () => { clearTimeout(timer.current); player.boost(null); }, [player]);
 
   const press = (e: GestureResponderEvent) => {
-    const { seekStep, gestures } = player.config, { locked, controlsVisible } = player.getState();
+    const { gestures } = player.config, { locked, controlsVisible } = player.getState();
     const x = e.nativeEvent.locationX / width.current, now = Date.now(), quick = now - last.current < 320;
     last.current = now;
     if (!locked && gestures.doubleTapSeek && quick && (x < 0.38 || x > 0.62)) {
       const dir = x < 0.5 ? -1 : 1;
       taps.current++;
-      player.seekBy(dir * seekStep);
-      setHint({ text: `${dir < 0 ? '−' : '+'}${taps.current * seekStep} s`, side: dir < 0 ? 'left' : 'right' });
+      const step = stepOf(player.config, dir);
+      player.seekBy(dir * step);
+      setHint({ text: `${dir < 0 ? '−' : '+'}${taps.current * step} s`, side: dir < 0 ? 'left' : 'right' });
       clearTimeout(timer.current);
       timer.current = setTimeout(() => setHint(null), 600);
       return;
@@ -591,13 +592,13 @@ export function SubtitleText({ config, size, children }: { config: PlayerConfig;
   const text: TextStyle = {
     fontSize: size, lineHeight: size * 1.35, color: look.color, fontWeight: look.bold ? '700' : '400', textAlign: 'center',
     fontFamily: look.font === 'standard' ? theme.fontFamily ?? undefined : faces[look.font],
-    ...(look.edge === 'shadow' && { textShadowColor: 'rgba(0,0,0,0.95)', textShadowOffset: { width: edge * 0.6, height: edge * 0.8 }, textShadowRadius: size * 0.16 }),
+    ...(look.edge === 'shadow' && { textShadowColor: look.edgeColor, textShadowOffset: { width: edge * 0.6, height: edge * 0.8 }, textShadowRadius: size * 0.16 }),
   };
   return (
-    <View style={[styles.cue, { backgroundColor: look.background }]}>
-      {/* Phones cannot draw a line around letters, so dark copies stand behind them. */}
+    <View style={[styles.cue, { backgroundColor: subtitleBackground(look) }]}>
+      {/* Phones cannot draw a line around letters, so copies in the colour of the edge stand behind them. */}
       {look.edge === 'outline' && [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 1.3], [0, -1.3], [1.3, 0], [-1.3, 0]].map(([x, y]) => (
-        <Text key={`${x},${y}`} accessible={false} aria-hidden importantForAccessibility="no" style={[text, styles.behind, { color: '#000', transform: [{ translateX: x * edge * 0.7 }, { translateY: y * edge * 0.7 }] }]}>{children}</Text>
+        <Text key={`${x},${y}`} accessible={false} aria-hidden importantForAccessibility="no" style={[text, styles.behind, { color: look.edgeColor, transform: [{ translateX: x * edge * 0.7 }, { translateY: y * edge * 0.7 }] }]}>{children}</Text>
       ))}
       <Text style={text}>{children}</Text>
     </View>
@@ -692,11 +693,18 @@ function Menu({ player, page, opener, pad, onPage }: { player: Player; page: Men
   const enter = useRef(new Animated.Value(0)).current;
   useEffect(() => { Animated.timing(enter, { toValue: 1, duration: 200, useNativeDriver: true }).start(); }, [enter]);
   const slide = enter.interpolate({ inputRange: [0, 1], outputRange: [60, 0] });
+  // Marks what is done to a track apart from the tracks themselves.
+  const sign = (name?: IconName) => name && (
+    <View style={[styles.sign, styles.center]}>
+      <View style={[StyleSheet.absoluteFill, { borderRadius: theme.radius * 0.8, backgroundColor: theme.accent, opacity: 0.16 }]} /><Icon path={icons[name]} size={19} color={theme.accent} />
+    </View>
+  );
+  const rows = menuRows(player, page), inside = { paddingHorizontal: 8, paddingBottom: 8 };
   const draw = (r: MenuRow) => {
     switch (r.kind) {
       case 'link': return (
         <Pressable key={r.id} accessibilityRole="button" style={row} onPress={() => onPage(r.page)}>
-          <Text style={[text, styles.grow]}>{r.label}</Text><Text numberOfLines={1} style={[text, styles.value]}>{r.value}</Text>
+          {sign(r.icon)}<Text style={[text, styles.grow]}>{r.label}</Text><Text numberOfLines={1} style={[text, styles.value]}>{r.value}</Text>
           <Icon path={icons.chevron} size={18} color={theme.foreground} />
         </Pressable>
       );
@@ -727,22 +735,38 @@ function Menu({ player, page, opener, pad, onPage }: { player: Player; page: Men
       );
       case 'action': return (
         <Pressable key={r.id} accessibilityRole="button" style={row} onPress={() => { r.run(); if (r.closes) onPage(null); }}>
-          <Text style={[text, styles.grow]}>{r.label}</Text>{!!r.value && <Text style={[text, styles.value]}>{r.value}</Text>}
+          {sign(r.icon)}<Text style={[text, styles.grow]}>{r.label}</Text>{!!r.value && <Text style={[text, styles.value]}>{r.value}</Text>}
         </Pressable>
+      );
+      case 'heading': return <Text key={r.id} accessibilityRole="header" style={[text, styles.partName, { color: theme.accent }, r.id !== rows[0].id && rows[0].kind !== 'sample' && styles.line]}>{r.text}</Text>;
+      case 'sample': return (
+        <View key={r.id} style={[styles.sample, { borderRadius: theme.radius }]} accessible={false}>
+          <View style={[StyleSheet.absoluteFill, { flexDirection: 'row' }]}>{['#3b5f8a', '#7d7470', '#c98a5b', '#deb27f', '#f3d9a4'].map((x) => <View key={x} style={{ flex: 1, backgroundColor: x }} />)}</View>
+          <SubtitleText config={player.config} size={18}>{r.text}</SubtitleText>
+        </View>
+      );
+      case 'colours': return (
+        <View key={r.id} accessibilityRole="radiogroup" accessibilityLabel={r.label} style={styles.colours}>
+          <Text style={text}>{r.label}</Text>
+          <View style={styles.dots}>{r.colours.map((x) => (
+            <Pressable key={x.value} accessibilityRole="radio" accessibilityLabel={`${r.label}: ${x.name}`} accessibilityState={{ checked: x.selected }} onPress={() => r.pick(x.value)} style={[styles.ring, { borderColor: x.selected ? theme.accent : 'transparent' }]}>
+              <View style={[styles.colour, { backgroundColor: x.value }]} />
+            </Pressable>
+          ))}</View>
+        </View>
       );
       case 'note': return <Text key={r.id} style={[text, styles.note]}>{r.text}</Text>;
       case 'input': return <Ask key={r.id} player={player} row={r} />;
       case 'stepper': return (
         <View key={r.id} style={styles.item}>
-          <Text style={[text, styles.grow]}>{r.label}</Text>
+          {sign(r.icon)}<Text style={[text, styles.grow]}>{r.label}</Text>
           <Button player={player} icon={icons.minus} label={`${r.label} −`} size={18} onPress={r.decrease} />
-          <Text style={[text, { minWidth: 66, textAlign: 'center', fontVariant: ['tabular-nums'] }]}>{r.value}</Text>
+          <Text style={[text, { minWidth: 66, maxWidth: 130, textAlign: 'center', fontVariant: ['tabular-nums'] }]}>{r.value}</Text>
           <Button player={player} icon={icons.plus} label={`${r.label} +`} size={18} onPress={r.increase} />
         </View>
       );
     }
   };
-  const rows = menuRows(player, page), inside = { paddingHorizontal: 8, paddingBottom: 8 };
   return (
     <KeyboardAvoidingView behavior="padding" style={[StyleSheet.absoluteFill, { justifyContent: 'flex-end' }]}>
       <Pressable style={[StyleSheet.absoluteFill, styles.dim]} accessibilityLabel={player.labels.close} onPress={() => onPage(null)} />
@@ -829,11 +853,19 @@ const styles = StyleSheet.create({
   small: { fontSize: 13, opacity: 0.65, marginTop: 2 },
   item: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 50, paddingHorizontal: 14, borderRadius: 12 },
   grow: { flex: 1 },
+  partName: { fontSize: 12.5, fontWeight: '700', letterSpacing: 0.6, textTransform: 'uppercase', marginHorizontal: 14, paddingTop: 12, paddingBottom: 4 },
+  line: { marginTop: 8, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.1)' },
+  sign: { width: 36, height: 36 },
+  sample: { height: 84, marginHorizontal: 6, marginBottom: 4, paddingBottom: 12, overflow: 'hidden', alignItems: 'center', justifyContent: 'flex-end' },
+  colours: { paddingHorizontal: 14, paddingVertical: 9, gap: 8 },
+  dots: { flexDirection: 'row', flexWrap: 'wrap', gap: 3, marginLeft: -5 },
+  ring: { width: 40, height: 40, borderRadius: 20, borderWidth: 2.5, alignItems: 'center', justifyContent: 'center' },
+  colour: { width: 28, height: 28, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(255,255,255,0.35)' },
   note: { opacity: 0.72, fontSize: 14, lineHeight: 20, paddingHorizontal: 14, paddingVertical: 8 },
   input: { flex: 1, backgroundColor: 'rgba(255,255,255,0.1)', paddingHorizontal: 12, paddingVertical: 10, fontSize: 15 },
   rails: { position: 'absolute', top: 0, bottom: 0, justifyContent: 'center' },
-  rail: { width: 44, height: '46%', minHeight: 130, maxHeight: 200, borderRadius: 22, alignItems: 'center', backgroundColor: 'rgba(16,17,20,0.55)' },
-  level: { height: 34, paddingTop: 10, fontSize: 12, lineHeight: 16, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  rail: { width: 44, height: '46%', minHeight: 130, maxHeight: 200, borderRadius: 22, alignItems: 'center', opacity: 0.88 },
+  level: { textShadowColor: 'rgba(0,0,0,0.6)', textShadowRadius: 4, height: 34, paddingTop: 10, fontSize: 12, lineHeight: 16, fontWeight: '600', fontVariant: ['tabular-nums'] },
   groove: { flex: 1, width: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.28)' },
   filled: { position: 'absolute', left: 0, right: 0, bottom: 0, borderRadius: 2 },
   grip: { position: 'absolute', left: -5, width: 14, height: 14, borderRadius: 7, marginBottom: -7 },

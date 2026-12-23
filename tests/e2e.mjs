@@ -219,7 +219,7 @@ test('customise panel changes the player live', async (page, t) => {
   await open('What the player shows');
   await page.getByRole('checkbox', { name: 'Volume', exact: true }).uncheck();
   await open('Skipping, resuming');
-  await page.getByLabel('Skip by').selectOption({ label: '30 seconds' });
+  await page.getByLabel('Skip forward by').selectOption({ label: '30 seconds' });
   await page.waitForTimeout(3500);
   assert.ok((await t.state()).controlsVisible, 'controls hid while being customised');
   await t.shot('customise');
@@ -388,6 +388,8 @@ test('audio file picked together with a video', async (page, t) => {
   await page.mouse.move(600, 300);
   const lp = page.locator('lumen-player');
   await lp.locator('button[aria-label="Audio"]').click();
+  assert.deepEqual((await lp.locator('.menu .part').allTextContents()).slice(-2), ['Adjust', 'Add']);
+  await page.waitForTimeout(250); await t.shot('menu-audio');
   await lp.getByText('Episode 2.am').click();
   await t.until((s) => s.audioTrackId === 'ext:0');
   await page.waitForTimeout(1500);
@@ -516,6 +518,22 @@ test('picture sizes, subtitle style, sleep button', async (page, t) => {
   const look = await lp.getByText('Hello there').evaluate((e) => { const s = getComputedStyle(e); return [s.color, s.fontWeight, s.textShadow !== 'none', s.fontFamily.includes('Georgia')]; });
   assert.deepEqual(look, ['rgb(255, 224, 102)', '700', true, true]);
   await t.shot('subtitle-style');
+  // Colours are picked by their colour, and what is done to subtitles stands apart from the subtitles.
+  await page.mouse.move(500, 310);
+  await lp.locator('.bar button[aria-label="Subtitles"]').click();
+  assert.deepEqual(await lp.locator('.menu .part').allTextContents(), ['Choose', 'Adjust', 'Add and save']);
+  await page.waitForTimeout(250); await t.shot('menu-subtitles');
+  await lp.getByText('Colours and style').click();
+  await lp.locator('button[aria-label="Background colour: Navy"]').click();
+  await lp.locator('button[aria-label="Edge colour: White"]').click();
+  assert.equal(await lp.locator('.cues').evaluate((e) => getComputedStyle(e.querySelector('span')).backgroundColor), 'rgba(32, 48, 79, 0.6)');
+  assert.equal(await lp.locator('button[aria-label="Background colour: Navy"]').getAttribute('aria-checked'), 'true');
+  await page.waitForTimeout(250); await t.shot('menu-style');
+  await page.keyboard.press('Escape');
+  await t.do((p) => { p.seek(20); p.configure({ seekStep: 15, seekBackStep: 5 }); });
+  await page.mouse.move(510, 310);
+  await lp.locator('.bar button[aria-label="Back 5 seconds"]').click();
+  assert.equal(Math.round(await t.do((p) => p.getState().currentTime)) <= 16, true);
 });
 
 test('a picture of the moment under the pointer', async (page, t) => {

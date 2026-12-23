@@ -87,18 +87,19 @@ All are optional and can be changed while playing with `player.configure({ … }
 | `controls` | Turn each control on or off: `seekButtons`, `subtitles`, `quality`, `pip`, `lock`, … |
 | `labels` | Every word on screen, for translation |
 | `layout.seekButtons` | `'bottom'` (default) or `'center'` |
+| `layout.sliderShade` | How dark it is behind the brightness and volume sliders, 0 to 1. Default 0.3 |
 | `gestures` | Double-tap to skip, hold to speed up, swipe on the left for brightness and on the right for volume |
 | `autoSkip` | Skip intros, recaps and outros without asking |
 | `ambient` | Soft light in the colours of the video in the empty bars. Off while saving battery. On phones the colours come from a still of a local file every 10 seconds, or from the poster or accent colour for streams and in Flutter |
 | `reconnect` | How often to try again when the connection drops |
 | `subtitleProvider`, `files` | Online subtitle search, and picking or saving files. See below |
-| `seekStep`, `rates`, `hideDelay`, `keyboard` | Behaviour |
+| `seekStep`, `seekBackStep`, `rates`, `hideDelay`, `keyboard` | Behaviour |
 | `fit` | `'contain'`, `'cover'`, `'fill'`, `'16:9'`, `'4:3'`, `'21:9'` or `'original'`. The button goes through them, and `player.cycleFit()` does the same |
 | `preferredAudioLanguage`, `preferredTextLanguage` | Chosen automatically when available |
 | `remember`, `storage` | Resume position, history and preferences; `storage` can be your own server |
 | `background` | What happens when the app is left: `true` plays on, `'pip'` shrinks to a small window, `false` pauses (mobile) |
 | `rotation` | `'auto'` turns to landscape in full screen for wide videos, `'system'` follows the phone, or `'landscape'` / `'portrait'` (React Native) |
-| `subtitles` | `color`, `background`, `edge`, `font`, `bold`, `scale`, `position` |
+| `subtitles` | `color`, `background`, `backgroundOpacity`, `edge`, `edgeColor`, `font`, `bold`, `scale`, `position` |
 | `incognito` | Nothing is remembered while it is on. What was kept before stays |
 | `power` | See below |
 | `plugins` | See below (web and React Native) |

@@ -1,11 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Linking from 'expo-linking';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
 import { initialWindowMetrics, SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
-  defaultConfig, episodesOf, getSetting, getTheme, mergeConfig, playerColours, publicSubtitles, settingGroups, usePlayer, usePlayerState, VideoPlayer, withSetting,
+  defaultConfig, episodesOf, fileName, getSetting, getTheme, mergeConfig, upgradeOptions, playerColours, publicSubtitles, settingGroups, usePlayer, usePlayerState, VideoPlayer, withSetting,
   type HistoryEntry, type PlayerOptions, type StorageAdapter,
 } from '@lumen-player/react-native';
 import { asksTwice, paintBars, remove, stopAskingTwice } from './src/device';
@@ -46,7 +46,7 @@ export default function Root() {
   useEffect(() => {
     void (async () => {
       let custom: PlayerOptions = {};
-      try { custom = JSON.parse(await AsyncStorage.getItem(CUSTOM) ?? '{}') as PlayerOptions; } catch { /* start fresh */ }
+      try { custom = upgradeOptions(JSON.parse(await AsyncStorage.getItem(CUSTOM) ?? '{}') as PlayerOptions); } catch { /* start fresh */ }
       setSaved({ custom, look: await readLook(custom.theme?.accent) });
     })();
   }, []);
@@ -143,9 +143,13 @@ function App({ saved }: { saved: PlayerOptions }) {
   };
   const forget = (key?: string) => void player.clearHistory(key);
 
+  const asked = useRef(0);
   // Videos opened or shared from other apps ("Open with Lumen").
   const incoming = useCallback((url: string | null) => {
-    if (url && /^(content|file|https?):/.test(url)) void player.load({ src: url, ref: /^http/.test(url) ? url : undefined, title: /^content:/.test(url) ? 'Video' : titleOf(url) });
+    if (!url || !/^(content|file|https?):/.test(url)) return;
+    const turn = ++asked.current, open = (title: string) => { if (turn === asked.current) void player.load({ src: url, ref: /^http/.test(url) ? url : undefined, title }); };
+    // The address of a file in another app says nothing about its name.
+    if (/^content:/.test(url)) void fileName(url).then((name) => open(name ? base(name) : 'Video')); else open(titleOf(url));
   }, [player]);
   useEffect(() => {
     if (Platform.OS === 'web') return; // there, this is the page's own address

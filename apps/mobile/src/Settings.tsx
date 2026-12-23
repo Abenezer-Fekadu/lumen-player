@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { findSettings, getSetting, getTheme, settingGroups, settingParts, SubtitleText, themes, type AppTheme, type Player, type SettingField, type SettingGroup } from '@lumen-player/react-native';
+import { findSettings, getSetting, getTheme, matters, settingGroups, settingParts, SubtitleText, themes, type AppTheme, type Player, type SettingField, type SettingGroup } from '@lumen-player/react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { About } from './About';
 import { VideoRow } from './FileList';
@@ -147,7 +147,7 @@ export function Settings({ player, onTheme, onChange, onReset, updates, onUpdate
           </View>
         )}
         {section === ABOUT && <About updates={updates} onUpdates={onUpdates} />}
-        {page && settingParts(page).map((part) => <Card key={part.title} title={part.title}>{part.fields.filter(native).map(field)}</Card>)}
+        {page && settingParts(page).map((part) => <Card key={part.title} title={part.title}>{part.fields.filter((f) => native(f) && matters(player.config, f)).map(field)}</Card>)}
         {page?.title === 'Appearance' && (
           <Card title="Lists of videos">
             <View style={{ padding: 16, gap: 12 }}>
@@ -187,7 +187,7 @@ const s = themed(() => StyleSheet.create({
   tall: { paddingHorizontal: 16, paddingVertical: 15 },
   label: { color: c.ink, fontSize: 16, flexShrink: 1 },
   value: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1 },
-  swatches: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, paddingTop: 10, marginLeft: -4 },
+  swatches: { flexDirection: 'row', flexWrap: 'wrap', gap: 1, paddingTop: 10, marginLeft: -4 },
   swatch: { width: 40, height: 40, borderRadius: 20, borderWidth: 2.5, alignItems: 'center', justifyContent: 'center' },
   colour: { width: 29, height: 29, borderRadius: 15, borderWidth: 1, borderColor: c.line },
   step: { width: 44, height: 44, borderRadius: 15, backgroundColor: c.raised, alignItems: 'center', justifyContent: 'center' },
