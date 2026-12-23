@@ -7,10 +7,12 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.util.Log
 import android.webkit.MimeTypeMap
 import androidx.mediarouter.media.MediaRouteSelector
 import androidx.mediarouter.media.MediaRouter
 import com.google.android.gms.cast.CastMediaControlIntent
+import com.google.android.gms.cast.MediaError
 import com.google.android.gms.cast.MediaInfo
 import com.google.android.gms.cast.MediaLoadRequestData
 import com.google.android.gms.cast.MediaMetadata
@@ -24,6 +26,7 @@ import com.google.android.gms.cast.framework.OptionsProvider
 import com.google.android.gms.cast.framework.SessionManagerListener
 import com.google.android.gms.cast.framework.SessionProvider
 import com.google.android.gms.cast.framework.media.CastMediaOptions
+import com.google.android.gms.cast.framework.media.RemoteMediaClient
 import com.google.android.gms.common.images.WebImage
 import java.io.File
 import java.io.FileInputStream
@@ -43,7 +46,10 @@ class CastOptionsProvider : OptionsProvider {
   override fun getAdditionalSessionProviders(context: Context): List<SessionProvider>? = null
 }
 
-data class Remote(val time: Double = 0.0, val duration: Double = 0.0, val paused: Boolean = true, val waiting: Boolean = true, val ended: Boolean = false, val failed: Boolean = false)
+data class Remote(val time: Double = 0.0, val duration: Double = 0.0, val paused: Boolean = true, val waiting: Boolean = true, val ended: Boolean = false, val failed: Boolean = false, /** `network` when the TV never came for the file, else `format`. */ val reason: String = "", val code: Int = 0)
+
+/** What to call a file when the TV refused it under its own name. Receivers judge by the name, while most can read what is inside. */
+internal fun namesFor(mime: String): List<String> = if (mime.startsWith("video/") && mime != "video/mp4") listOf(mime, "video/mp4") else listOf(mime)
 data class CastItem(val uri: String, val type: String, val title: String, val artwork: String, val start: Double, val text: String?)
 
 /** Finds TVs, and plays on the chosen one. Everything here happens on the main thread, except talking to DLNA devices. */
@@ -72,6 +78,10 @@ class Caster(private val context: Context, private val emit: (String, Bundle) ->
   private var wifi: WifiManager.WifiLock? = null
   /** Grows with every item, so that late answers about an earlier one are ignored. */
   private var turn = 0
+  /** How often the present item was refused. */
+  private var refused = 0
+  private var error: MediaError? = null
+  private val errors = object : RemoteMediaClient.Callback() { override fun onMediaError(e: MediaError) { error = e } }
 
   // ---- finding devices ----
 
@@ -143,7 +153,7 @@ class Caster(private val context: Context, private val emit: (String, Bundle) ->
   }
 
   private val sessions = object : SessionManagerListener<CastSession> {
-    override fun onSessionStarted(s: CastSession, id: String) { session = s; s.castDevice?.friendlyName?.let { name = it }; started() }
+    override fun onSessionStarted(s: CastSession, id: String) { session = s; s.remoteMediaClient?.registerCallback(errors); s.castDevice?.friendlyName?.let { name = it }; started() }
     override fun onSessionStartFailed(s: CastSession, error: Int) = tell("off", failed = true)
     override fun onSessionEnded(s: CastSession, error: Int) { if (session != null) { session = null; ended() } }
     override fun onSessionStarting(s: CastSession) {}
@@ -190,6 +200,7 @@ class Caster(private val context: Context, private val emit: (String, Bundle) ->
   fun load(next: CastItem) {
     item = next
     begun = false
+    refused = 0
     remote = Remote(time = next.start, paused = !playing)
     send(next)
   }
@@ -204,11 +215,12 @@ class Caster(private val context: Context, private val emit: (String, Bundle) ->
 
   private fun send(what: CastItem) {
     val mine = ++turn
+    error = null
     network.execute {
       try {
         val (address, mime) = reachable(what)
         val text = what.text?.toByteArray()?.let { bytes -> serve().share(Shared("text/vtt; charset=utf-8", bytes.size.toLong()) { from -> bytes.inputStream().apply { skip(from) } }, "vtt") }
-        main.post { if (mine == turn) session?.let { google(it, what, address, mime, text) } }
+        main.post { if (mine == turn) session?.let { google(it, what, address, namesFor(mime), text) } }
         val tv = renderer ?: return@execute
         runCatching { tv.stop() } // some refuse a new video while one plays
         tv.load(address, mime, what.title)
@@ -224,7 +236,10 @@ class Caster(private val context: Context, private val emit: (String, Bundle) ->
     }
   }
 
-  private fun google(s: CastSession, what: CastItem, address: String, mime: String, text: String?) {
+  private fun google(s: CastSession, what: CastItem, address: String, names: List<String>, text: String?) {
+    val client = s.remoteMediaClient ?: return failed()
+    val mime = names[refused.coerceAtMost(names.lastIndex)]
+    tries = names.size
     val about = MediaMetadata(if (mime.startsWith("audio")) MediaMetadata.MEDIA_TYPE_MUSIC_TRACK else MediaMetadata.MEDIA_TYPE_MOVIE)
     about.putString(MediaMetadata.KEY_TITLE, what.title)
     if (what.artwork.startsWith("http")) about.addImage(WebImage(Uri.parse(what.artwork)))
@@ -233,10 +248,37 @@ class Caster(private val context: Context, private val emit: (String, Bundle) ->
     val request = MediaLoadRequestData.Builder().setMediaInfo(info.build()).setAutoplay(playing).setCurrentTime((what.start * 1000).toLong())
     if (text != null) request.setActiveTrackIds(longArrayOf(1))
     val mine = turn
-    s.remoteMediaClient?.load(request.build())?.setResultCallback { if (mine == turn) { if (it.status.isSuccess) begun = true else failed() } }
+    client.load(request.build()).setResultCallback { if (mine == turn) { if (it.status.isSuccess) begun = true else { error = it.mediaError ?: error; failed() } } }
   }
 
-  private fun failed() = report(remote.copy(failed = true))
+  private var tries = 1
+
+  /**
+   * Ending the session closes the player on the TV, which then shows its home screen. So before that, the file is
+   * offered under another name, and then the way that DLNA does, which hands it to the TV's own player.
+   */
+  private fun failed() {
+    val what = item
+    val here = what != null && !Regex("^https?:", RegexOption.IGNORE_CASE).containsMatchIn(what.uri)
+    val code = error?.detailedErrorCode ?: 0
+    // Without having seen the file, no other name for it would help.
+    val unseen = here && server?.asked != true
+    Log.w("Lumen", "The TV refused ${what?.type}: error $code, came for the file: ${!unseen}")
+    if (what != null && session != null && !unseen) {
+      refused++
+      begun = false
+      val now = what.copy(start = if (remote.time > 0) remote.time else what.start)
+      if (refused < tries) return send(now)
+      val other = renderers.values.firstOrNull { it.name == name }
+      if (other != null) {
+        session = null // so that its end is not taken for the end of casting
+        renderer = other
+        google?.sessionManager?.endCurrentSession(true)
+        return main.postDelayed({ if (renderer === other && item != null) send(now) }, 1500).let {}
+      }
+    }
+    report(remote.copy(failed = true, reason = if (!unseen) "format" else if (server != null || wifiAddress() == null) "network" else "", code = code))
+  }
 
   fun play() {
     playing = true
@@ -301,6 +343,7 @@ class Caster(private val context: Context, private val emit: (String, Bundle) ->
     emit("remote", Bundle().apply {
       putDouble("time", now.time); putDouble("duration", now.duration); putBoolean("paused", now.paused)
       putBoolean("waiting", now.waiting); putBoolean("ended", now.ended); putBoolean("failed", now.failed)
+      putString("reason", now.reason); putInt("code", now.code)
     })
     changed()
   }
@@ -315,7 +358,9 @@ class Caster(private val context: Context, private val emit: (String, Bundle) ->
     }
     val uri = Uri.parse(what.uri).let { if (it.scheme == null) Uri.fromFile(File(what.uri)) else it }
     val mime = context.contentResolver.getType(uri) ?: typeOf(uri.lastPathSegment.orEmpty().substringAfterLast('.', ""))
-    val length = context.contentResolver.openAssetFileDescriptor(uri, "r")!!.use { it.length }
+    // Some apps leave the length out.
+    val length = context.contentResolver.openAssetFileDescriptor(uri, "r")!!.use { if (it.length >= 0) it.length else it.parcelFileDescriptor.statSize }
+    if (length <= 0) throw IllegalStateException("No length")
     val address = serve().share(
       Shared(mime, length) { from ->
         val file = context.contentResolver.openAssetFileDescriptor(uri, "r")!!

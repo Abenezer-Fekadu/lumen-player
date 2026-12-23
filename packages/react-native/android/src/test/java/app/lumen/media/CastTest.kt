@@ -25,6 +25,7 @@ class CastTest {
     val film = ByteArray(1_000_000) { (it % 251).toByte() }
     val server = FileServer(here)
     try {
+      assertEquals(false, server.asked)
       val url = server.share(Shared("video/mp4", film.size.toLong()) { from -> film.inputStream().apply { skip(from) } }, "mp4")
       open(url).let { assertEquals(200, it.responseCode); assertEquals("video/mp4", it.contentType); assertArrayEquals(film, it.inputStream.readBytes()) }
       open(url, range = "bytes=1000-1999").let {
@@ -39,6 +40,19 @@ class CastTest {
       assertEquals(404, open(url.replaceAfterLast('/', "2.mp4")).responseCode)
       assertEquals(404, open(url.substringBefore("//") + "//" + url.substringAfter("//").substringBefore('/') + "/").responseCode)
     } finally { server.close() }
+  }
+
+  @Test fun letsAPageOnTheTvIn() {
+    val server = FileServer(here)
+    try {
+      val url = server.share(Shared("video/mp4", 1) { byteArrayOf(1).inputStream() }, "mp4")
+      open(url, "OPTIONS").let { assertEquals(204, it.responseCode); assertEquals("true", it.getHeaderField("Access-Control-Allow-Private-Network")) }
+      assertEquals(false, server.asked) // only asking whether it may
+      open(url).responseCode
+      assertEquals(true, server.asked)
+    } finally { server.close() }
+    assertEquals(listOf("video/x-matroska", "video/mp4"), namesFor("video/x-matroska"))
+    assertEquals(listOf("audio/mpeg"), namesFor("audio/mpeg"))
   }
 
   @Test fun findsAndControlsATv() {

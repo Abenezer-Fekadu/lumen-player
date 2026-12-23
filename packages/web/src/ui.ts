@@ -1,6 +1,6 @@
 import {
-  clamp, detectType, fill, fitBadge, fitIcon, formatTime, icons, markerAction, menuParent, menuRows, menuState, menuTitle, offersAudio, offersCast, offersEpisodes, offersSubtitles, parseThumbnails, shallowEqual, stepOf, subtitleBackground,
-  type IconName, type MenuPage, type Player, type Thumbnail,
+  buttonOrder, clamp, detectType, fill, fitBadge, fitIcon, formatTime, icons, markerAction, menuParent, menuRows, menuState, menuTitle, offersAudio, offersCast, offersEpisodes, offersSubtitles, parseThumbnails, shallowEqual, stepOf, subtitleBackground,
+  type ButtonName, type IconName, type MenuPage, type MenuRow, type Player, type Thumbnail,
 } from '@lumen-player/core';
 
 type Props = Record<string, string | number | boolean | EventListener | undefined>;
@@ -103,14 +103,27 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
         airplay.hidden = (e as Event & { availability?: string }).availability !== 'available';
       }, { signal: view.signal });
     }
+    const bookmarks = button('btn', l.bookmarks, icon('bookmark'), () => toggleMenu('bookmarks', bookmarks));
+    const speeds = button('btn', l.speed, icon('speed'), () => toggleMenu('speed', speeds));
+    /** The buttons that can stand in either row. */
+    const movable: Partial<Record<ButtonName, [on: boolean, HTMLElement]>> = {
+      cast: [true, cast], sleep: [c.sleep, sleep], snapshot: [c.snapshot && !!player.engine.snapshot, camera], bookmarks: [c.bookmarks, bookmarks], pip: [c.pip && player.engine.features.pip, pip], speed: [c.speed, speeds],
+      subtitles: [c.subtitles, subtitles], audio: [c.audio, audio], fit: [c.fit, fit], episodes: [true, episodes], settings: [c.settings, settings], fullscreen: [c.fullscreen, full],
+    };
+    const placed = (place: 'top' | 'bottom') => buttonOrder.flatMap((name) => {
+      const it = movable[name];
+      if (!it?.[0] || config.layout.buttons[name] !== place) return [];
+      it[1].dataset.short = l.short[name];
+      return [it[1]];
+    });
     const customTop = h('div', { class: 'row' }), customBottom = h('div', { class: 'row' });
 
     // ---- timeline ----
     const buffered = h('div', { class: 'buffered' }), played = h('div', { class: 'played' }), knob = h('div', { class: 'knob' });
     const thumb = h('div', { class: 'thumb', hidden: true }), tipText = h('b'), tip = h('div', { class: 'tip' }, thumb, tipText);
-    const ticks = h('div');
+    const ticks = h('div'), pins = h('div');
     const seek = h('div', { class: 'seek', role: 'slider', tabindex: 0, 'aria-label': l.seek, 'aria-valuemin': 0 },
-      h('div', { class: 'track' }, buffered, played), ticks, knob, tip);
+      h('div', { class: 'track' }, buffered, played), ticks, pins, knob, tip);
     let thumbs: Thumbnail[] = [];
     // Without a sheet of thumbnails, a second, silent copy of the file looks up the moment under the pointer.
     let peek: HTMLVideoElement | null = null, peekWant = 0, peekTimer: ReturnType<typeof setTimeout> | undefined;
@@ -249,14 +262,15 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
 
     const surface = h('div', { class: 'surface', style: 'position:absolute;inset:0' });
     const chrome = h('div', { class: 'chrome' },
-      h('div', { class: 'top' }, h('div', { class: 'titles' }, c.title && title, c.title && sub), config.incognito && h('span', { class: 'private', role: 'img', 'aria-label': 'Incognito' }, icon('incognito')), cast, c.sleep && sleep, c.snapshot && !!player.engine.snapshot && camera, episodes, c.airplay && airplay, c.pip && player.engine.features.pip && pip, c.settings && settings, customTop),
+      h('div', { class: 'top' }, h('div', { class: 'titles' }, c.title && title, c.title && sub), config.incognito && h('span', { class: 'private', role: 'img', 'aria-label': 'Incognito' }, icon('incognito')), c.airplay && airplay, h('div', { class: 'row placed' }, ...placed('top'), customTop)),
       h('div', { class: 'bar' }, seek,
         h('div', { class: 'row' }, c.playlist && prev, c.seekButtons && stepButton('btn', -1), c.playButton && play, c.seekButtons && stepButton('btn', 1), c.playlist && next,
           c.volume && player.engine.features.volume && vol, c.time && time, h('div', { class: 'spacer' }),
-          customBottom, c.subtitles && subtitles, c.audio && audio, c.fit && fit, c.fullscreen && full)));
+          h('div', { class: 'row placed' }, customBottom, ...placed('bottom')))));
     const center = h('div', { class: 'center' }, c.seekButtons && stepButton('', -1), big, c.seekButtons && stepButton('', 1));
     const rails = h('div', { class: 'rails' }, canDim && (c.sideSliders || config.gestures.brightness) && dimRail.el, canVolume && (c.sideSliders || config.gestures.volume) && volRail.el);
     root.classList.toggle('low', low);
+    root.classList.toggle('named', config.layout.buttonLabels);
     root.classList.toggle('no-sliders', !c.sideSliders);
     const layers: HTMLElement[] = [poster, shade, cues, surface, chrome, center, rails, spin, skip, toast, menu, error];
     root.append(...layers);
@@ -292,24 +306,34 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
     function renderMenu() {
       if (!page) return;
       const at = page, focused = (menu.getRootNode() as ShadowRoot).activeElement?.getAttribute('data-id');
-      const rows = menuRows(player, at).map((r) => {
+      const draw = (r: MenuRow): HTMLElement => {
         const id = r.id;
         switch (r.kind) {
+          case 'tiles':
+            return h('div', { class: 'tiles' }, ...r.tiles.map((x) => h('button', { class: 'tile', type: 'button', ...(x.on !== undefined && { role: 'switch', 'aria-checked': String(x.on) }), 'data-id': x.id, onclick: () => { x.run(); if (x.closes) closeMenu(); } }, icon(x.icon), h('span', {}, x.label))));
+          case 'options': {
+            const inline = r.options.length <= 3 && r.options.reduce((n, o) => n + o.label.length, 0) <= 18;
+            return h('div', { class: inline ? 'item' : 'item stack', role: 'radiogroup', 'aria-label': r.label },
+              h('span', { class: 'line' }, r.icon && h('span', { class: 'sign' }, icon(r.icon)), h('span', { class: 'grow' }, r.label)),
+              h('span', { class: inline ? 'parts' : 'chips' }, ...r.options.map((o, i) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(o.selected), 'aria-label': `${r.label}: ${o.label}`, 'data-id': `${id}:${i}`, onclick: () => r.pick(i) }, o.label))));
+          }
           case 'link':
             return h('button', { class: 'item', type: 'button', 'data-id': id, onclick: () => openMenu(r.page) },
               r.icon && h('span', { class: 'sign' }, icon(r.icon)), h('span', { class: 'grow' }, r.label), h('span', { class: 'val' }, r.value), icon('chevron'));
-          case 'choice':
-            return h('button', { class: r.picture !== undefined ? 'item episode' : r.detail && r.label.length > 24 ? 'item tall' : 'item', type: 'button', role: 'menuitemradio', 'aria-checked': String(r.selected), 'data-id': id, onclick: () => { r.select(); if (r.closes) closeMenu(); else if (r.page) openMenu(r.page); } },
+          case 'choice': {
+            const main = h('button', { class: r.picture !== undefined ? 'item episode' : r.detail && r.label.length > 24 ? 'item tall' : 'item', type: 'button', role: 'menuitemradio', 'aria-checked': String(r.selected), 'data-id': id, onclick: () => { r.select(); if (r.closes) closeMenu(); else if (r.page) openMenu(r.page); } },
               r.picture !== undefined && h('span', { class: 'pic' }, icon('file'), !!r.picture && h('img', { src: r.picture, alt: '', loading: 'lazy' })),
               r.icon && h('span', { class: 'mark' }, icon(r.icon), !!r.badge && h('span', { class: 'shape' }, r.badge)),
               h('span', { class: 'grow' }, r.label, (r.picture !== undefined || r.label.length > 24) && !!r.detail && h('small', {}, r.detail)), r.picture === undefined && r.label.length <= 24 && r.detail && h('small', {}, r.detail),
               h('span', { class: 'tick2' }, r.busy ? h('span', { class: 'busy2' }) : r.selected && icon(r.picture === undefined ? 'check' : 'play')));
+            return r.extras ? h('div', { class: 'both' }, main, ...r.extras.map((x) => h('button', { class: 'round', type: 'button', 'aria-label': `${x.label}: ${r.label}`, title: x.label, 'data-id': `${id}:${x.icon}`, onclick: () => x.run() }, icon(x.icon)))) : main;
+          }
           case 'toggle':
             return h('button', { class: 'item', type: 'button', role: 'switch', 'aria-checked': String(r.on), 'data-id': id, onclick: () => r.toggle() },
-              h('span', { class: 'grow' }, r.label), h('span', { class: 'switch' }));
+              r.icon && h('span', { class: 'sign' }, icon(r.icon)), h('span', { class: 'grow' }, r.label), h('span', { class: 'switch' }));
           case 'action':
             return h('button', { class: 'item', type: 'button', 'data-id': id, onclick: () => { r.run(); if (r.closes) closeMenu(); } },
-              r.icon && h('span', { class: 'sign' }, icon(r.icon)), h('span', { class: 'grow' }, r.label), r.value && h('span', { class: 'val' }, r.value));
+              r.icon && h('span', { class: 'sign act' }, icon(r.icon)), h('span', { class: 'grow' }, r.label), r.value && h('span', { class: 'val' }, r.value));
           case 'heading':
             return h('h3', { class: 'part' }, r.text);
           case 'sample':
@@ -323,7 +347,7 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
             const field = h('input', { type: 'text', 'aria-label': r.label, placeholder: r.label, 'data-id': id, autocomplete: 'off', spellcheck: 'false' });
             field.value = r.value;
             const form = h('form', { class: 'ask' }, field, h('button', { type: 'submit', 'data-id': `${id}!` }, r.button));
-            form.addEventListener('submit', (e) => { e.preventDefault(); if (field.value.trim()) r.submit(field.value.trim()); });
+            form.addEventListener('submit', (e) => { e.preventDefault(); if (field.value.trim() || r.empty) r.submit(field.value.trim()); });
             return form;
           }
           case 'stepper':
@@ -332,7 +356,15 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
               h('span', { class: 'stepv' }, r.value),
               h('button', { class: 'round', type: 'button', 'aria-label': `${r.label} +`, 'data-id': `${id}+`, onclick: () => r.increase() }, icon('plus')));
         }
-      });
+      };
+      // Rows that belong together share a card. Thousands of episodes do without.
+      const all = menuRows(player, at), rows: HTMLElement[] = [];
+      let card: HTMLElement | null = null;
+      for (const r of all) {
+        if (at === 'episodes' || r.kind === 'heading' || r.kind === 'note' || r.kind === 'sample' || r.kind === 'tiles') { card = null; rows.push(draw(r)); continue; }
+        if (!card) rows.push((card = h('div', { class: 'card' })));
+        card.append(draw(r));
+      }
       const name = menuTitle(player, at);
       const head = at === opener ? h('div', { class: 'head' }, name)
         : h('button', { class: 'head', type: 'button', 'aria-label': l.backToMenu, onclick: () => openMenu(menuParent(at)) }, icon('chevronLeft'), name);
@@ -420,7 +452,7 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
     });
     const endSwipe = () => { swipe = null; root.classList.remove('swipe-left', 'swipe-right'); };
     for (const e of ['pointerup', 'pointercancel']) surface.addEventListener(e, endSwipe);
-    subs.push(player.on('notice', (text) => { say(text, 'mid', 2200); }));
+    subs.push(player.on('notice', (text) => { say(text, 'mid', Math.max(2200, text.length * 65)); }));
 
     let lastTap = 0, taps = 0, holdTimer: ReturnType<typeof setTimeout>, boosting = false;
     root.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') { root.classList.remove('touch'); player.poke(); } }, { signal: view.signal });
@@ -492,7 +524,7 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
         ' ': !onButton && (() => player.toggle()), k: () => player.toggle(), j: () => nudge(-stepOf(config, -1)), l: () => nudge(stepOf(config, 1)),
         ArrowLeft: !onRange && (() => nudge(-stepOf(config, -1))), ArrowRight: !onRange && (() => nudge(stepOf(config, 1))),
         ArrowUp: !onRange && (() => loud(0.1)), ArrowDown: !onRange && (() => loud(-0.1)),
-        m: () => player.toggleMute(), f: c.fullscreen && (() => void toggleFullscreen()),
+        m: () => player.toggleMute(), b: c.bookmarks && (() => player.addBookmark()), f: c.fullscreen && (() => void toggleFullscreen()),
         c: () => player.setTextTrack(s.textTrackId ? null : s.textTracks[0]?.id ?? null),
         '<': () => speed(-1), '>': () => speed(1), n: () => player.next(), p: () => player.previous(),
       };
@@ -572,6 +604,12 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
       ticks.replaceChildren(...(item?.chapters ?? []).filter((ch) => ch.start > 0 && ch.start < duration)
         .map((ch) => h('div', { class: 'tick', style: `left:${(ch.start / duration) * 100}%` })));
     });
+    select((s) => [s.bookmarks, s.duration], () => {
+      const { bookmarks: marks, duration } = player.getState();
+      pins.replaceChildren(...(duration > 0 ? marks : []).map((b) => h('div', { class: 'pin', style: `left:${clamp(b.time / duration, 0, 1) * 100}%` })));
+    });
+    select((s) => s.isLive, (live) => { bookmarks.hidden = live; });
+    select((s) => s.rate, (r) => { speeds.setAttribute('aria-pressed', String(r !== 1)); });
     // Nothing below runs while the controls are hidden, so plain playback causes no DOM work at all.
     select((s) => (s.controlsVisible ? [s.currentTime, s.duration, s.bufferedEnd, s.isLive] : null), () => {
       const { currentTime, duration, bufferedEnd, isLive, controlsVisible } = player.getState();
@@ -638,6 +676,7 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
     if (page) {
       menu.hidden = false;
       renderMenu();
+      root.focus({ preventScroll: true }); // what had it is gone, and Escape should still close the menu
     }
 
     return () => {

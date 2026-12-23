@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, AppState, BackHandler, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
-import { formatTime, historyLabel, type HistoryEntry, type MediaItem } from '@lumen-player/react-native';
+import { formatTime, historyLabel, type BookmarkEntry, type HistoryEntry, type MediaItem } from '@lumen-player/react-native';
 import { FolderChoice, readHidden, writeHidden } from './folders';
 import { access, library, open, openSettings, pickFolder, type Access } from './device';
 import { FileList, VideoRow, type Actions, type Play, type Seen } from './FileList';
@@ -11,7 +11,7 @@ import type { Playlists } from './playlists';
 import { samples } from './samples';
 import { useLook } from './theme';
 import { useShown, useTools } from './tools';
-import { Ask, Bar, c, Chip, confirm, Fab, Glyph, Heading, LongList, Option, Primary, Row, Sheet, Tile, Toggle, ui, useStable } from './ui';
+import { Ask, Bar, c, Chip, confirm, Empty, Fab, Glyph, Heading, IconButton, LongList, Option, Pills, Primary, Row, Sheet, Tile, Toggle, ui, useStable } from './ui';
 
 // ---- what is on the phone, shared by the two file screens ----
 export interface Phone { access: Access | null; videos: Entry[]; albums: Place[];
@@ -204,12 +204,12 @@ export function PlaylistsScreen({ phone, lists, ...rest }: FileScreen & { lists:
     <>
       {back}
       <Bar title={here.name} onBack={() => { setAt(null); tools.clear(); }} search={tools.search} filter={{ on: tools.filtered, open: tools.open }} />
-      <FileList ordered entries={here.entries} tools={tools} {...rest} empty="This playlist is empty. Add videos from this phone, or use “Add to playlist” in a file's details."
+      <FileList ordered entries={here.entries} tools={tools} {...rest} empty={<Empty icons={['file', 'plus', 'globe']} title="Ready for its first video" text="Add videos below, or use “Add to playlist” in the menu of any file." />}
         header={(
           <View style={{ flexDirection: 'row', gap: 10, paddingBottom: 14 }}>
             {here.entries.length > 0 && <Chip icon="play" label="Play all" main onPress={() => rest.play(here.entries, here.entries[0])} />}
             {here.entries.length > 1 && <Chip icon="shuffle" label="Shuffle" onPress={() => { const mixed = shuffle(here.entries); rest.play(mixed, mixed[0]); }} />}
-            <Chip icon="more" label="More" onPress={() => setAsk('menu')} />
+            <Chip snug={!here.entries.length} icon="more" label="More" onPress={() => setAsk('menu')} />
           </View>
         )}
         extra={(entry, done) => (
@@ -238,13 +238,19 @@ export function PlaylistsScreen({ phone, lists, ...rest }: FileScreen & { lists:
           const total = p.entries.reduce((n, e) => n + (e.duration ?? 0), 0);
           return <Row key={p.id} icon="list" thumb={p.entries[0]?.thumb ?? ''} title={p.name} detail={`${p.entries.length} video${p.entries.length === 1 ? '' : 's'}${total ? `, ${formatTime(total)}` : ''}`} onPress={() => setAt(p.id)} />;
         })}
-        {!shown.length && <Text style={[ui.text, { paddingTop: 8 }]}>{lists.all.length ? 'Nothing here matches.' : 'Put videos and links together to play them one after another.'}</Text>}
+        {!shown.length && lists.all.length > 0 && <Text style={[ui.text, { paddingTop: 8 }]}>Nothing here matches.</Text>}
+        {!lists.all.length && (
+          <Empty icons={['audio', 'play', 'file']} title="Line up what plays next" text="Put videos, songs and links together and they play one after another. Start with one of these, or make your own.">
+            {starters.map(([icon, name]) => <Chip snug key={name} icon={icon} label={name} onPress={() => setAt(lists.create(name))} />)}
+          </Empty>
+        )}
       </ScrollView>
       <Fab icon="plus" label="New playlist" onPress={() => setAsk('new')} />
       {ask === 'new' && <Sheet title="New playlist" onClose={close}><Ask label="Name" button="Create" onSubmit={(name) => { setAt(lists.create(name)); close(); }} /></Sheet>}
     </>
   );
 }
+const starters = [['clock', 'Watch later'], ['heart', 'Favourites'], ['audio', 'Music']] as const;
 const shuffle = <T,>(list: T[]) => {
   const mixed = [...list];
   for (let i = mixed.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [mixed[i], mixed[j]] = [mixed[j], mixed[i]]; }
@@ -320,12 +326,28 @@ function Past({ entry, again, forget, addTo, onClose }: { entry: HistoryEntry; a
   );
 }
 
-export function History({ history, again, forget, addTo, incognito, onIncognito }: { incognito: boolean; onIncognito: (on: boolean) => void; history: HistoryEntry[]; again: (e: HistoryEntry) => void; forget: (key?: string) => void; addTo: (entry: Entry) => void }) {
+/** The saved moments of one video. */
+function Moments({ entry, again, forget, onClose }: { entry: BookmarkEntry; again: (e: HistoryEntry, at?: number) => void; forget: (key: string, time?: number) => void; onClose: () => void }) {
+  return (
+    <Sheet title={entry.title ?? 'Video'} onClose={onClose}>
+      {entry.marks.map((m) => (
+        <View key={m.time} style={{ flexDirection: 'row', alignItems: 'center' }}>
+          <View style={{ flex: 1 }}><Option icon="bookmark" label={m.name ? `${m.name}, ${formatTime(m.time)}` : formatTime(m.time)} onPress={() => { onClose(); again(asWatched(entry), m.time); }} /></View>
+          <IconButton icon="trash" label={`Remove ${m.name ?? formatTime(m.time)}`} size={19} onPress={() => { forget(entry.key, m.time); if (entry.marks.length === 1) onClose(); }} />
+        </View>
+      ))}
+    </Sheet>
+  );
+}
+const asWatched = (e: BookmarkEntry): HistoryEntry => ({ key: e.key, title: e.title, ref: e.ref, poster: e.poster, duration: e.duration, time: e.marks[0]?.time ?? 0, at: e.at, finished: false });
+
+export function History({ history, bookmarks, onForgetBookmark, again, forget, addTo, incognito, onIncognito }: { bookmarks: BookmarkEntry[]; onForgetBookmark: (key: string, time?: number) => void; incognito: boolean; onIncognito: (on: boolean) => void; history: HistoryEntry[]; again: (e: HistoryEntry, at?: number) => void; forget: (key?: string) => void; addTo: (entry: Entry) => void }) {
   const [about, setAbout] = useState<HistoryEntry | null>(null), tools = useTools();
+  const [saved, setSaved] = useState(false), [marked, setMarked] = useState<string | null>(null), open = bookmarks.find((e) => e.key === marked);
   return (
     <>
-      <Bar title="History" search={history.length ? tools.search : undefined} />
-      <LongList data={history.filter((e) => tools.match(e.title ?? ''))} keyExtractor={(e) => e.key}
+      <Bar title="History" search={history.length || bookmarks.length ? tools.search : undefined} />
+      <LongList data={(saved ? bookmarks.map(asWatched) : history).filter((e) => tools.match(e.title ?? ''))} extraData={bookmarks} keyExtractor={(e) => e.key}
         ListHeaderComponent={(<>
           <Pressable accessibilityRole="switch" accessibilityLabel="Incognito mode" accessibilityState={{ checked: incognito }} onPress={() => onIncognito(!incognito)} style={ui.notice}>
             <Tile icon="incognito" size={42} color={incognito ? c.accent : c.dim} />
@@ -335,7 +357,8 @@ export function History({ history, again, forget, addTo, incognito, onIncognito 
             </View>
             <View pointerEvents="none"><Toggle label="" on={incognito} onChange={() => {}} /></View>
           </Pressable>
-          {history.length > 0 && !tools.search.value && (
+          <View style={{ paddingTop: 14 }}><Pills options={{ watched: 'Watched', saved: 'Bookmarks' }} on={(k) => (k === 'saved') === saved} press={(k) => setSaved(k === 'saved')} /></View>
+          {!saved && history.length > 0 && !tools.search.value && (
             <View style={ui.listHead}>
               <Text accessibilityRole="header" style={ui.headingText}>{`${history.length} watched`}</Text>
               <Pressable accessibilityRole="button" accessibilityLabel="Clear watch history" hitSlop={8} onPress={() => confirm('Clear watch history?', 'This also forgets where every video stopped.', 'Clear', () => forget())} style={({ pressed }) => [ui.clear, pressed && { opacity: 0.6 }]}>
@@ -344,10 +367,14 @@ export function History({ history, again, forget, addTo, incognito, onIncognito 
             </View>
           )}
         </>)}
-        ListEmptyComponent={<Text style={ui.text}>{history.length ? 'Nothing here matches.' : 'Videos you watch show up here, with the place where you stopped.'}</Text>}
-        renderItem={({ item: e }) => (
+        ListEmptyComponent={<Text style={ui.text}>{(saved ? bookmarks : history).length ? 'Nothing here matches.' : saved ? 'Moments you save in the player show up here. Press the bookmark button while a video plays.' : 'Videos you watch show up here, with the place where you stopped.'}</Text>}
+        renderItem={({ item: e }) => saved ? (
+          <Row icon="bookmark" thumb={fromHistory(e)?.thumb ?? ''} title={e.title ?? 'Video'} detail={((n) => `${n} saved moment${n === 1 ? '' : 's'}`)(bookmarks.find((b) => b.key === e.key)?.marks.length ?? 0)} onPress={() => setMarked(e.key)}
+            action={{ icon: 'trash', label: `Remove the bookmarks of ${e.title ?? 'this video'}`, run: () => confirm('Remove these bookmarks?', `All saved moments in “${e.title ?? 'this video'}” are forgotten.`, 'Remove', () => onForgetBookmark(e.key)) }} />
+        ) : (
           <Row icon={/^https?:/.test(e.ref ?? '') ? 'globe' : 'file'} thumb={fromHistory(e)?.thumb ?? ''} title={e.title ?? 'Video'} detail={historyLabel(e)} entry={e} onPress={() => again(e)} action={{ icon: 'more', label: `Options for ${e.title ?? 'this video'}`, run: () => setAbout(e) }} />
         )} />
+      {open && <Moments entry={open} again={again} forget={onForgetBookmark} onClose={() => setMarked(null)} />}
       {about && <Past entry={about} {...{ again, forget, addTo }} onClose={() => setAbout(null)} />}
     </>
   );

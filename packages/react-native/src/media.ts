@@ -4,8 +4,8 @@ import type { VideoPlayer as NativePlayer } from 'expo-video';
 import type { CastAdapter, CastDevice, CastState, EngineSink, MediaItem, SourceType } from '@lumen-player/core';
 
 interface Shown { title: string; artist: string; artwork: string; uri: string; next: boolean; previous: boolean; step: number; stepBack: number }
-interface Sound { skipSilence: boolean; equaliser: string; boost: number; level: boolean; unplug: boolean }
-interface Remote { time: number; duration: number; paused: boolean; waiting: boolean; ended: boolean; failed: boolean }
+interface Sound { skipSilence: boolean; equaliser: string; boost: number; level: boolean; unplug: boolean; channels: string }
+interface Remote { time: number; duration: number; paused: boolean; waiting: boolean; ended: boolean; failed: boolean; reason: '' | 'network' | 'format'; code: number }
 interface Events {
   /** Another app shared something while this one runs. Ask with `takeShared`. */
   shared: Record<string, never>;
@@ -22,6 +22,8 @@ export interface MediaModule {
   setPicture(on: boolean): void;
   /** How a player sounds. */
   tune(player: NativePlayer, sound: Sound): void;
+  /** Hides the system's own buttons while a video fills the screen. */
+  setImmersive(on: boolean): void;
   /** Call this before a player other than the attached one is released. */
   untune(player: NativePlayer): void;
   /** Answers once the phone is held this way. False when another question replaced it. */
@@ -79,7 +81,7 @@ export class DeviceCast implements CastAdapter {
       }),
       this.native.addListener('remote', (r) => {
         if (!this.on) return;
-        if (r.failed) { sink.castFailed(); return this.disconnect(); }
+        if (r.failed) { sink.castFailed(r.reason || undefined, r.code); return this.disconnect(); }
         this.time = r.time;
         sink.update({ ready: true, currentTime: r.time, bufferedEnd: r.time, paused: r.paused, waiting: r.waiting, ...(r.duration > 0 && { duration: r.duration }) });
         if (r.ended) sink.ended();

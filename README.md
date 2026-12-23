@@ -107,12 +107,14 @@ All are optional and can be changed while playing with `player.configure({ … }
 | `controls` | Turn each control on or off: `seekButtons`, `subtitles`, `quality`, `pip`, `lock`, … |
 | `labels` | Every word on screen, for translation |
 | `layout.seekButtons` | `'bottom'` (default) or `'center'` |
+| `layout.buttons` | Where each button stands: `{ bookmarks: 'bottom', pip: 'off' }`. `'top'`, `'bottom'` or `'off'`, which leaves it in the menu |
+| `layout.buttonLabels` | Names under the icons. The words are in `labels.short` |
 | `layout.sliderShade` | How dark it is behind the brightness and volume sliders, 0 to 1. Default 0.3 |
 | `gestures` | Double-tap to skip, hold to speed up, swipe on the left for brightness and on the right for volume |
 | `autoSkip` | Skip intros, recaps and outros without asking |
 | `ambient` | Soft light in the colours of the video in the empty bars. Off while saving battery. On phones the colours come from a still of a local file every 10 seconds, or from the poster or accent colour for streams and in Flutter |
 | `reconnect` | How often to try again when the connection drops |
-| `audio` | Music and sound only: `cover` (`square` or `disc`), `only`, `background`, and on Android `equaliser`, `boost`, `level`, `skipSilence`, `unplug`, `others` |
+| `audio` | Music and sound only: `cover` (`square` or `disc`), `only`, `background`, and on Android `channels` (`stereo`, `mono`, `left`, `right`, `swap`), `equaliser`, `boost`, `level`, `skipSilence`, `unplug`, `others` |
 | `subtitleProvider`, `files` | Online subtitle search, and picking or saving files. See below |
 | `seekStep`, `seekBackStep`, `rates`, `hideDelay`, `keyboard` | Behaviour |
 | `fit` | `'contain'`, `'cover'`, `'fill'`, `'16:9'`, `'4:3'`, `'21:9'` or `'original'`. The button goes through them, and `player.cycleFit()` does the same |
@@ -133,6 +135,7 @@ All are optional and can be changed while playing with `player.configure({ … }
 ## History, intro marks and subtitles
 
 - **History**: `await player.history()` lists what was watched and where it stopped, `historyLabel(entry)` puts that in words, and `player.clearHistory(key?)` forgets one or all. Listen to `historychange` to refresh a list.
+- **Bookmarks**: viewers save moments of a video, name them, and find them on the timeline. `player.addBookmark(time?, name?)`, `removeBookmark(time)` and `nameBookmark(time, name)` do the same, `getState().bookmarks` has those of the present video and `await player.allBookmarks()` those of all. Turn it off with `controls.bookmarks`.
 - **Skip intro and outro**: buttons come from `markers`, from chapter names, or from what viewers mark themselves under Settings > Intro and outro.
 - **Online subtitles**: `subtitleProvider: publicSubtitles()` finds subtitles from [OpenSubtitles](https://www.opensubtitles.com) by the title of the video, without an account or key. It uses two public services of Stremio, which sees the titles that are searched; pass your own `catalogue` and `subtitles` addresses for other add-ons of the same protocol. `openSubtitles({ apiKey })` uses the official API instead, which needs a key. Downloaded subtitles are kept for the video and can be saved as a file. Any other service works if it implements `SubtitleProvider`.
 - **Lyrics** (React Native): `lyricsProvider: lrclib()` finds the words of a song on [LRCLIB](https://lrclib.net), without an account or key, once the viewer opens them. Timed lyrics follow the song. The name of the song and the artist are sent there. Any object with `search(song)` can take its place, and `parseLyrics` reads LRC files.
@@ -141,7 +144,7 @@ All are optional and can be changed while playing with `player.configure({ … }
 ## Notification, casting and previews
 
 - **Notification and lock screen** (Android, React Native): title, picture, play, skip, next and previous. The picture is the item's `poster`, or a frame of a local file. iOS shows Apple's own controls. On the web the browser's media controls are used.
-- **Casting** (Android, React Native): the cast button lists Chromecasts and TVs that speak DLNA on the same Wi-Fi. The TV loads links itself; files on the phone are served to it by the app, only while casting and under an address with a random part. Android asks for no extra permission. Subtitles are sent to Chromecasts, not to DLNA TVs. In browsers the button opens the browser's own list of screens, where it has one.
+- **Casting** (Android, React Native): the cast button lists Chromecasts and TVs that speak DLNA on the same Wi-Fi. The TV loads links itself; files on the phone are served to it by the app, only while casting and under an address with a random part. Android asks for no extra permission. Subtitles are sent to Chromecasts, not to DLNA TVs. When a Chromecast refuses a file, it is offered once more under another name and then over DLNA, if the TV has that. If nothing works, the player says whether the TV could not reach the phone or could not play the format. In browsers the button opens the browser's own list of screens, where it has one.
 - **Pictures**: the camera button saves the present frame in the video's own size: on Android under Pictures/Lumen, in browsers as a download, in Flutter through `saveSnapshot`. Not offered on iOS yet. Browsers refuse it for links whose server does not allow other sites to read the video, and protected (DRM) video cannot be saved anywhere.
 - **Previews**: dragging the timeline shows the moment under the finger. Files are looked up directly; HLS and DASH streams need `thumbnails`. Turn it off with `controls.preview`.
 

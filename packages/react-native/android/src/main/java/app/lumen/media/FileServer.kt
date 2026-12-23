@@ -25,6 +25,10 @@ class FileServer(address: InetAddress) {
   private val count = AtomicInteger()
   private val base = "http://${address.hostAddress}:${socket.localPort}"
 
+  /** Whether anyone came for a file. */
+  @Volatile var asked = false
+    private set
+
   init {
     threads.execute {
       while (!socket.isClosed) {
@@ -66,28 +70,31 @@ class FileServer(address: InetAddress) {
     }
     val out = client.getOutputStream()
     fun head(status: String, vararg headers: String) {
-      val all = listOf("HTTP/1.1 $status", *headers, "Access-Control-Allow-Origin: *", "Access-Control-Allow-Headers: Range, Content-Type", "Connection: close", "", "")
+      val all = listOf("HTTP/1.1 $status", *headers, "Access-Control-Allow-Origin: *", "Access-Control-Allow-Headers: Range, Content-Type, Accept-Encoding", "Connection: close", "", "")
       out.write(all.joinToString("\r\n").toByteArray())
     }
-    if (method == "OPTIONS") return head("204 No Content", "Access-Control-Allow-Methods: GET, HEAD, OPTIONS")
+    if (method == "OPTIONS") return head("204 No Content", "Access-Control-Allow-Methods: GET, HEAD, OPTIONS",
+      // The player on a Chromecast is a web page, and browsers ask before such a page may reach into a home network.
+      "Access-Control-Allow-Private-Network: true")
     val what = shared[path]
     if (what == null || (method != "GET" && method != "HEAD")) return head("404 Not Found", "Content-Length: 0")
 
     var from = 0L
     var to = what.length - 1
-    val asked = range?.let { Regex("bytes=(\\d*)-(\\d*)").find(it) }
-    if (asked != null) {
-      val (a, b) = asked.destructured
+    asked = true
+    val part = range?.let { Regex("bytes=(\\d*)-(\\d*)").find(it) }
+    if (part != null) {
+      val (a, b) = part.destructured
       if (a.isEmpty()) from = maxOf(0, what.length - (b.toLongOrNull() ?: 0))
       else { from = a.toLongOrNull() ?: 0; if (b.isNotEmpty()) to = minOf(to, b.toLongOrNull() ?: to) }
       if (from > to) return head("416 Range Not Satisfiable", "Content-Range: bytes */${what.length}", "Content-Length: 0")
     }
     val left = to - from + 1
     head(
-      if (asked != null) "206 Partial Content" else "200 OK",
+      if (part != null) "206 Partial Content" else "200 OK",
       *listOfNotNull(
         "Content-Type: ${what.type}", "Content-Length: $left", "Accept-Ranges: bytes",
-        if (asked != null) "Content-Range: bytes $from-$to/${what.length}" else null,
+        if (part != null) "Content-Range: bytes $from-$to/${what.length}" else null,
         // What DLNA devices look for: seeking by bytes is possible, and nothing was converted.
         "transferMode.dlna.org: Streaming", "contentFeatures.dlna.org: DLNA.ORG_OP=01;DLNA.ORG_CI=0"
       ).toTypedArray()
@@ -96,12 +103,12 @@ class FileServer(address: InetAddress) {
     // A paused TV stops reading, which can take as long as it likes.
     client.soTimeout = 0
     what.open(from).use { file ->
-      val part = ByteArray(128 * 1024)
+      val piece = ByteArray(128 * 1024)
       var rest = left
       while (rest > 0) {
-        val n = file.read(part, 0, minOf(part.size.toLong(), rest).toInt())
+        val n = file.read(piece, 0, minOf(piece.size.toLong(), rest).toInt())
         if (n < 0) break
-        out.write(part, 0, n)
+        out.write(piece, 0, n)
         rest -= n
       }
     }

@@ -1,6 +1,6 @@
 import {
-  clamp, fill, fitBadge, fitBox, fitIcon, formatTime, icons, markerAction, menuParent, menuRows, menuState, menuTitle, offersAudio, offersCast, offersEpisodes, offersSnapshot, offersSubtitles, parseThumbnails, stepOf, subtitleBackground, shallowEqual,
-  type IconName, type MenuPage, type MenuRow, type Player, type PlayerConfig, type PlayerState, type Thumbnail,
+  clamp, fill, fitBox, formatTime, icons, markerAction, menuParent, menuRows, menuState, menuTitle, parseThumbnails, playerButtons, stepOf, subtitleBackground, shallowEqual,
+  type IconName, type MenuPage, type MenuRow, type Player, type PlayerButton, type PlayerConfig, type PlayerState, type Thumbnail,
 } from '@lumen-player/core';
 import * as Orientation from 'expo-screen-orientation';
 import { Image as Picture } from 'expo-image';
@@ -66,6 +66,12 @@ export function VideoPlayer({ player, presentation = 'inline', style, onClose, c
     setForced(false);
     return release;
   }, [screen, rotation]);
+  // The phone's own buttons would stand on one side, over the controls there.
+  useEffect(() => {
+    if (!screen || !lying) return;
+    media?.setImmersive(true);
+    return () => media?.setImmersive(false);
+  }, [screen, lying]);
   useEffect(() => { if (screen) { seen.current = lying; player.setFullscreen(lying); } }, [screen, lying, player]);
   useEffect(() => {
     if (!screen || seen.current === null || fullscreen === seen.current) return;
@@ -82,7 +88,7 @@ export function VideoPlayer({ player, presentation = 'inline', style, onClose, c
     return () => sub.remove();
   }, [fullscreen, modal, forced, player]);
 
-  const surface = <Surface player={player} edge={modal || presentation === 'screen'} onClose={modal ? undefined : onClose}>{children}</Surface>;
+  const surface = <Surface player={player} edge={modal || screen} bleeds={screen} onClose={modal ? undefined : onClose}>{children}</Surface>;
   return (
     <View style={[presentation === 'screen' ? styles.fill : styles.inline, { backgroundColor: player.config.theme.backdrop }, style]}>
       {/* Only one view may show the player at a time. */}
@@ -106,7 +112,7 @@ const locks: Record<PlayerConfig['rotation'], Orientation.OrientationLock> = {
 const turn = (lock: Orientation.OrientationLock) => Orientation.lockAsync(lock).catch(() => {});
 const release = () => { void Orientation.unlockAsync().catch(() => {}); };
 
-function Surface({ player, edge, onClose, children }: { player: Player; edge: boolean; onClose?: () => void; children?: ReactNode }) {
+function Surface({ player, edge, bleeds, onClose, children }: { player: Player; edge: boolean; /** Nothing of the system stands at the sides. */ bleeds: boolean; onClose?: () => void; children?: ReactNode }) {
   const engine = player.engine as ExpoVideoEngine;
   const s = usePlayerState(player, (x) => ({
     fit: x.fit, w: x.videoWidth, h: x.videoHeight, audioOnly: x.audioOnly || isMusic(player), cast: x.cast.status, visible: x.controlsVisible, status: x.status, error: x.error, locked: x.locked, pip: x.pip,
@@ -116,10 +122,12 @@ function Surface({ player, edge, onClose, children }: { player: Player; edge: bo
   const opener = useRef<MenuPage>('root');
   const insets = useSafeAreaInsets();
   const pad = edge ? insets : { top: 0, bottom: 0, left: 0, right: 0 };
-  const { theme } = player.config;
+  const { theme } = player.config, [bar, setBar] = useState(0);
   const [area, setArea] = useState({ width: 0, height: 0 }), away = s.audioOnly || s.cast !== 'off';
   // On another screen, or in a small box in a page, the usual controls do.
   const music = edge && s.audioOnly && s.cast === 'off';
+  // On its side the camera is in the middle of a short edge, where the bars have nothing: they take the whole width.
+  const bars = bleeds && area.width > area.height ? { ...pad, left: MARGIN, right: MARGIN } : { ...pad, left: pad.left + 8, right: pad.right + 8 };
   const { mode, size } = fitBox(s.fit, area, { width: s.w, height: s.h }, PixelRatio.get());
 
   const open = (page: MenuPage) => { opener.current = page; setMenu(page); };
@@ -149,7 +157,7 @@ function Surface({ player, edge, onClose, children }: { player: Player; edge: bo
       {away && !music && !s.pip && <Elsewhere player={player} />}
       {!s.pip && (
         <>
-          {!music && <Cues player={player} raised={s.visible && !s.locked} pad={pad} />}
+          {!music && <Cues player={player} raised={s.visible && !s.locked} pad={pad} bar={bar} />}
           {!music && <Gestures player={player} edge={edge} pad={pad} />}
           {children}
           {s.busy && !music && <Spinner color={theme.accent} />}
@@ -158,15 +166,18 @@ function Surface({ player, edge, onClose, children }: { player: Player; edge: bo
             : s.status !== 'idle' && (music ? <Music player={player} pad={pad} busy={s.busy} showsPicture={!isMusic(player) && !!player.engine.setPicture} onMenu={open} onClose={onClose} /> : s.locked
               ? s.visible && <Unlock player={player} bottom={pad.bottom} />
               // Unmounted while hidden, so playing a film costs no rendering at all.
-              : s.visible && <Controls player={player} edge={edge} pad={pad} busy={s.busy} onMenu={open} onClose={onClose} />)}
+              : s.visible && <Controls player={player} edge={edge} pad={pad} bars={bars} width={area.width} busy={s.busy} onBar={setBar} onMenu={open} onClose={onClose} />)}
           <Notice player={player} />
-          {!s.locked && <Skip player={player} pad={pad} />}
+          {!s.locked && <Skip player={player} pad={pad} bar={bar} />}
           {menu && s.status !== 'error' && <Menu player={player} page={menu} opener={opener.current} pad={pad} onPage={setMenu} />}
         </>
       )}
     </View>
   );
 }
+
+/** Between the controls and the round corners of a phone on its side. */
+const MARGIN = 20;
 
 /** A file that has only sound. */
 const isMusic = (player: Player) => !!(player.engine as Partial<ExpoVideoEngine>).music;
@@ -227,39 +238,60 @@ export const Icon = memo(({ path, size, color }: { path: string; size: number; c
   <Svg width={size} height={size} viewBox="0 0 24 24"><Path d={path} fill={color} /></Svg>
 ));
 
-function Button({ player, icon, label, onPress, size = 24, active, disabled, badge, framed }: {
-  player: Player; icon: string; label: string; onPress(): void; size?: number; active?: boolean; disabled?: boolean; badge?: string;
+/** How far below its middle the ring of a round arrow has its own middle, as a part of the icon. */
+const RING = 1 / 24;
+/** The number inside a round arrow. */
+export const Seconds = ({ text, size, color }: { text: string; size: number; color: string }) => (
+  <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.center, { transform: [{ translateY: size * RING }] }]}>
+    <Text allowFontScaling={false} style={{ fontSize: size * (text.length > 2 ? 0.24 : 0.3), lineHeight: size * 0.4, fontWeight: '800', letterSpacing: -0.3, textAlign: 'center', textAlignVertical: 'center', includeFontPadding: false, fontVariant: ['tabular-nums'], color }}>{text}</Text>
+  </View>
+);
+
+function Button({ player, icon, label, onPress, onLongPress, size = 24, width, active, disabled, badge, framed, caption, note }: {
+  player: Player; icon: string; label: string; onPress(): void; onLongPress?: () => void; size?: number; width?: number; active?: boolean; disabled?: boolean; badge?: string;
   /** The badge stands inside a frame instead of a round arrow. */
   framed?: boolean;
+  /** A name under the icon. */
+  caption?: string;
+  /** A few letters beside the icon. */
+  note?: string;
 }) {
-  const { theme } = player.config;
+  const { theme } = player.config, big = size * theme.scale;
   const box = Math.max(44, size * 1.5) * theme.scale;
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled, selected: active }} disabled={disabled} hitSlop={4}
-      onPress={() => { onPress(); player.poke(); }}
-      style={({ pressed }) => [styles.center, { width: box, height: box, borderRadius: box / 2, opacity: disabled ? 0.35 : 1 }, pressed && styles.pressed]}>
-      <Icon path={icon} size={size * theme.scale} color={theme.foreground} />
-      {badge && !framed && <Text style={{ position: 'absolute', top: box / 2 - size * 0.06, fontSize: size * 0.27 * theme.scale, fontWeight: '700', color: theme.foreground }}>{badge}</Text>}
-      {badge && framed && <Badge text={badge} size={size * theme.scale} color={theme.foreground} />}
-      {active && <View style={[styles.dot, { backgroundColor: theme.accent }]} />}
+    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled, selected: active }} disabled={disabled} hitSlop={caption ? 0 : 4}
+      onPress={() => { onPress(); player.poke(); }} onLongPress={onLongPress}
+      style={({ pressed }) => [styles.center, { width: note ? undefined : width ?? box, minWidth: width ?? box, height: caption ? 46 * theme.scale : box, borderRadius: caption ? 14 : box / 2, opacity: disabled ? 0.35 : 1 }, pressed && styles.pressed]}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: note ? 6 : 0 }}>
+        <View style={{ width: big, height: big }}>
+          <Icon path={icon} size={big} color={note && active ? theme.accent : theme.foreground} />
+          {badge && !framed && <Seconds text={badge} size={big} color={theme.foreground} />}
+          {badge && framed && <Badge text={badge} size={big} color={theme.foreground} />}
+        </View>
+        {!!note && <Text maxFontSizeMultiplier={1.2} style={{ color: theme.accent, fontSize: 13, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{note}</Text>}
+      </View>
+      {!!caption && <Text numberOfLines={1} allowFontScaling={false} style={{ marginTop: 1, maxWidth: '100%', fontSize: 10 * theme.scale, lineHeight: 13 * theme.scale, fontWeight: '500', color: active ? theme.accent : theme.foreground, fontFamily: theme.fontFamily ?? undefined }}>{caption}</Text>}
+      {active && !caption && !note && <View style={[styles.dot, { backgroundColor: theme.accent }]} />}
     </Pressable>
   );
 }
 
 /** Words such as "16:9" in the middle of an icon. */
 const Badge = ({ text, size, color }: { text: string; size: number; color: string }) => (
-  <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.center]}><Text allowFontScaling={false} style={{ fontSize: size * 0.27, lineHeight: size * 0.36, letterSpacing: -0.3, fontWeight: '800', color }}>{text}</Text></View>
+  <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.center]}><Text allowFontScaling={false} style={{ fontSize: size * 0.27, lineHeight: size * 0.36, letterSpacing: -0.3, fontWeight: '800', includeFontPadding: false, color }}>{text}</Text></View>
 );
 
 export interface Pad { top: number; bottom: number; left: number; right: number }
 
-function Controls({ player, edge, pad, busy, onMenu, onClose }: { player: Player; edge: boolean; pad: Pad; busy: boolean; onMenu(p: MenuPage): void; onClose?: () => void }) {
+function Controls({ player, edge, pad, bars, width, busy, onBar, onMenu, onClose }: {
+  player: Player; edge: boolean; pad: Pad; /** Where the rows at the top and bottom begin and end. */ bars: Pad; width: number; busy: boolean; /** Tells how high the row at the bottom is. */ onBar(height: number): void; onMenu(p: MenuPage): void; onClose?: () => void;
+}) {
   const s = usePlayerState(player, (x) => ({
     item: x.item, on: x.wantsPlay, ended: x.ended, started: x.started, many: x.playlist.length > 1, index: x.index, texts: x.textTracks.length, audios: x.audioTracks.length,
-    text: x.textTrackId !== null, fit: x.fit, full: x.fullscreen, custom: x.customControls, audioOnly: x.audioOnly, cast: x.cast, sleep: x.sleep, left: player.sleepLeft,
+    text: x.textTrackId !== null, fit: x.fit, full: x.fullscreen, custom: x.customControls, audioOnly: x.audioOnly, cast: x.cast, sleep: x.sleep, left: player.sleepLeft, rate: x.rate, live: x.isLive,
   }));
   const { config, labels: l } = player;
-  const { theme, controls: c } = config, low = config.layout.seekButtons === 'bottom';
+  const { theme, controls: c } = config, low = config.layout.seekButtons === 'bottom', named = config.layout.buttonLabels;
   const step = (dir: 1 | -1, size: number) => (
     <Button player={player} icon={dir < 0 ? icons.back : icons.forward} label={fill(dir < 0 ? l.back : l.forward, stepOf(config, dir))} size={size} badge={String(stepOf(config, dir))} onPress={() => player.seekBy(dir * stepOf(config, dir))} />
   );
@@ -267,51 +299,61 @@ function Controls({ player, edge, pad, busy, onMenu, onClose }: { player: Player
   const opacity = useRef(new Animated.Value(0)).current;
   useEffect(() => { Animated.timing(opacity, { toValue: 1, duration: 140, useNativeDriver: true }).start(); }, [opacity]);
   const [playIcon, playLabel]: [IconName, string] = s.ended ? ['replay', l.replay] : s.on ? ['pause', l.pause] : ['play', l.play];
-  const custom = (slot: 'top' | 'bottom') => s.custom.filter((x) => (x.slot ?? 'bottom') === slot)
-    .map((x) => <Button key={x.id} player={player} icon={x.icon} label={x.label} active={x.active} onPress={() => x.onPress(player)} />);
-
-  // On a narrow phone the buttons that are also in the menu give way.
-  const { width } = useWindowDimensions();
-  const have = { audio: offersAudio(player), subtitles: offersSubtitles(player), fit: c.fit && !s.audioOnly };
-  const pip = c.pip && player.engine.features.pip && !s.audioOnly;
-  const room = Math.floor(((edge ? width : 360) - pad.left - pad.right - 16) / (44 * theme.scale) - (low && (c.seekButtons || c.playButton) ? (c.seekButtons ? 2.1 : 0) + (c.playButton ? 1 : 0) : c.time ? 2.6 : 0));
-  const wanted = Object.values(have).filter(Boolean).length + Number(c.lock) + Number(c.fullscreen) + s.custom.filter((x) => (x.slot ?? 'bottom') === 'bottom').length;
-  if (wanted > room) have.audio = false;
-  const sleeping = s.sleep !== null, beside = [!!onClose, offersCast(player), offersSnapshot(player), pip || s.audioOnly, offersEpisodes(player), c.settings].filter(Boolean).length + s.custom.length;
-  // The title keeps some room for itself.
-  const roomy = width - pad.left - pad.right - 16 - (beside + 1) * 44 * theme.scale > 120;
+  const press = ({ name, page }: PlayerButton) => {
+    if (page) return onMenu(page);
+    if (name === 'snapshot') void player.snapshot();
+    else if (name === 'pip') void Promise.resolve(player.setPip(true)).catch(() => {});
+    else if (name === 'lock') player.setLocked(true);
+    else if (name === 'fit') player.cycleFit();
+    else if (name === 'fullscreen') player.setFullscreen(!s.full);
+  };
+  const row = (slot: 'top' | 'bottom') => {
+    const own = s.custom.filter((x) => (x.slot ?? 'bottom') === slot), placed = playerButtons(player, slot), last = placed.findIndex((b) => b.name === 'settings' || b.name === 'fullscreen');
+    const back = slot === 'top' && s.audioOnly && !isMusic(player) && !!player.engine.setPicture;
+    const draw = (cell: number) => {
+      const all = placed.map((b) => (
+        <Button key={b.name} player={player} icon={icons[b.icon]} label={b.label} active={b.active} badge={b.badge} framed size={named ? 22 : 24} width={cell} caption={named ? (b.name === 'sleep' && s.left !== null ? `${s.left} min` : b.short) : undefined}
+          note={!named && b.name === 'sleep' && s.left !== null ? `${s.left}m` : undefined} onPress={() => press(b)} onLongPress={() => (b.name === 'bookmarks' ? player.addBookmark() : onMenu('buttons'))} />
+      ));
+      const extra = [
+        back && <Button key="picture" player={player} icon={icons.file} label={l.showPicture} width={cell} caption={named ? l.picture : undefined} onPress={() => player.setAudioOnly(false)} />,
+        ...own.map((x) => <Button key={x.id} player={player} icon={x.icon} label={x.label} active={x.active} width={cell} caption={named ? x.label : undefined} onPress={() => x.onPress(player)} />),
+        slot === 'top' && c.airplay && Platform.OS === 'ios' && <VideoAirPlayButton key="airplay" tint={theme.foreground} activeTint={theme.accent} prioritizeVideoDevices style={styles.airplay} />,
+      ];
+      // Settings and full screen keep the corner.
+      return last < 0 ? [...all, ...extra] : [...all.slice(0, last), ...extra, ...all.slice(last)];
+    };
+    return { count: placed.length + own.length + Number(back) + Number(slot === 'top' && c.airplay && Platform.OS === 'ios'), draw };
+  };
+  // Buttons move closer together before they take a second line.
+  const most = (named ? 56 : 44) * theme.scale, least = named ? 48 : 38, across = (width || 360) - bars.left - bars.right;
+  const fits = (count: number, space: number) => clamp(space / Math.max(1, count), least, most);
+  const top = row('top'), beside = across - (onClose ? 44 * theme.scale : 0) - (config.incognito ? 30 : 0), topCell = fits(top.count, beside);
   // Upright there is no room beside that many buttons, but plenty under them.
-  const below = edge && width - pad.left - pad.right - 16 - beside * 44 * theme.scale < 120;
+  const below = edge && beside - top.count * topCell < 120;
+  const starts = low && (c.seekButtons || c.playButton);
+  const bottom = row('bottom'), rest = across - (starts ? ((c.seekButtons ? 2 : 0) + (c.playButton ? 1 : 0)) * 45 * theme.scale : c.time ? 116 : 0), apart = bottom.count * least > rest;
   const titles = (
-      <View style={below ? { position: 'absolute', top: pad.top + 6 + 46 * theme.scale, left: pad.left + 20, right: pad.right + 20 } : styles.titles} pointerEvents="none">
+      <View style={below ? { paddingLeft: 12, paddingRight: 12, paddingTop: 2 } : styles.titles} pointerEvents="none">
         {c.title && !!s.item?.title && <Text numberOfLines={below ? 2 : 1} style={[styles.title, color, { fontSize: 17 * theme.scale }]}>{s.item.title}</Text>}
         {c.title && !!s.item?.subtitle && <Text numberOfLines={1} style={[color, { opacity: 0.72, fontSize: 13 * theme.scale }]}>{s.item.subtitle}</Text>}
       </View>
   );
+  // As far in as the camera, on both sides.
+  const inset = Math.max(pad.left, pad.right), sides = { ...pad, left: inset, right: inset };
   return (
     <Animated.View style={[StyleSheet.absoluteFill, { opacity }]} pointerEvents="box-none">
       {/* A drawing keeps its first size on Android when the phone turns, so it is made anew. */}
       <Scrim key={width} />
-      <View pointerEvents="box-none" style={[styles.top, { paddingTop: pad.top + 6, paddingLeft: pad.left + 8, paddingRight: pad.right + 8 }]}>
-        {onClose && <Button player={player} icon={icons.chevronLeft} label={l.close} onPress={onClose} />}
-        {below ? <View style={{ flex: 1 }} /> : titles}
-        {config.incognito && <View accessible accessibilityLabel="Incognito" style={[styles.center, { width: 30 }]}><Icon path={icons.incognito} size={20} color={theme.accent} /></View>}
-        {offersCast(player) && <Button player={player} icon={icons.cast} label={s.cast.device ? fill(l.casting, s.cast.device) : l.cast} active={s.cast.status === 'on'} onPress={() => onMenu('cast')} />}
-        {c.sleep && (sleeping || roomy) && (
-          <Pressable accessibilityRole="button" accessibilityLabel={s.left ? `${l.sleep}, ${fill(l.sleepLeft, s.left)}` : l.sleep} onPress={() => { onMenu('sleep'); player.poke(); }} style={({ pressed }) => [styles.center, styles.sleep, pressed && styles.pressed]}>
-            <Icon path={icons.moon} size={22 * theme.scale} color={sleeping ? theme.accent : theme.foreground} />
-            {s.left !== null && <Text maxFontSizeMultiplier={1.2} style={{ color: theme.accent, fontSize: 13, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{s.left}m</Text>}
-          </Pressable>
-        )}
-        {offersSnapshot(player) && <Button player={player} icon={icons.camera} label={l.snapshot} onPress={() => void player.snapshot()} />}
-        {s.audioOnly && !isMusic(player) && player.engine.setPicture && <Button player={player} icon={icons.file} label={l.showPicture} onPress={() => player.setAudioOnly(false)} />}
-        {pip && <Button player={player} icon={icons.pip} label={l.pip} onPress={() => void Promise.resolve(player.setPip(true)).catch(() => {})} />}
-        {offersEpisodes(player) && <Button player={player} icon={icons.list} label={l.episodes} onPress={() => onMenu('episodes')} />}
-        {c.airplay && Platform.OS === 'ios' && <VideoAirPlayButton tint={theme.foreground} activeTint={theme.accent} prioritizeVideoDevices style={styles.airplay} />}
-        {c.settings && <Button player={player} icon={icons.settings} label={l.settings} onPress={() => onMenu('root')} />}
-        {custom('top')}
+      <View testID="top" pointerEvents="box-none" style={[styles.top, { paddingTop: bars.top + 6, paddingLeft: bars.left, paddingRight: bars.right }]}>
+        <View pointerEvents="box-none" style={{ flexDirection: 'row', alignItems: named ? 'flex-start' : 'center' }}>
+          {onClose && <Button player={player} icon={icons.chevronLeft} label={l.close} onPress={onClose} />}
+          {below ? <View style={{ flex: 1 }} /> : <View pointerEvents="none" style={{ flex: 1, minHeight: 44 * theme.scale, justifyContent: 'center' }}>{titles}</View>}
+          {config.incognito && <View accessible accessibilityLabel="Incognito" style={[styles.center, { width: 30, height: 44 }]}><Icon path={icons.incognito} size={20} color={theme.accent} /></View>}
+          <View pointerEvents="box-none" style={[styles.buttons, { maxWidth: beside }]}>{top.draw(topCell)}</View>
+        </View>
+        {below && titles}
       </View>
-      {below && titles}
 
       <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, styles.middle]}>
         {c.playlist && s.many && <Button player={player} icon={icons.previous} label={l.previous} size={28} disabled={!player.hasPrevious} onPress={() => player.previous()} />}
@@ -330,17 +372,13 @@ function Controls({ player, edge, pad, busy, onMenu, onClose }: { player: Player
         {c.playlist && s.many && <Button player={player} icon={icons.next} label={l.next} size={28} disabled={!player.hasNext} onPress={() => player.next()} />}
       </View>
 
-      {edge && c.sideSliders && <><Rail player={player} side="left" pad={pad} /><Rail player={player} side="right" pad={pad} /></>}
+      {edge && c.sideSliders && <><Rail player={player} side="left" pad={sides} /><Rail player={player} side="right" pad={sides} /></>}
 
-      <View pointerEvents="box-none" style={[styles.bottom, { paddingBottom: pad.bottom + 4, paddingLeft: pad.left + 8, paddingRight: pad.right + 8 }]}>
-        <Timeline player={player} start={low && (c.seekButtons || c.playButton) && <>{c.seekButtons && step(-1, 30)}{c.playButton && <Button player={player} icon={icons[playIcon]} label={playLabel} size={29} onPress={() => player.toggle()} />}{c.seekButtons && step(1, 30)}</>}>
-          {custom('bottom')}
-          {have.subtitles && <Button player={player} icon={icons.subtitles} label={l.subtitles} active={s.text} onPress={() => onMenu('subtitles')} />}
-          {have.audio && <Button player={player} icon={icons.audio} label={l.audio} onPress={() => onMenu('audio')} />}
-          {c.lock && <Button player={player} icon={icons.lock} label={l.lock} onPress={() => player.setLocked(true)} />}
-          {have.fit && <Button player={player} icon={icons[fitIcon(s.fit)]} badge={fitBadge(s.fit)} framed label={`${l.fit}: ${l.fits[s.fit]}`} active={s.fit !== 'contain'} onPress={() => player.cycleFit()} />}
-          {c.fullscreen && <Button player={player} icon={icons[s.full ? 'exitFullscreen' : 'fullscreen']} label={s.full ? l.exitFullscreen : l.fullscreen} onPress={() => player.setFullscreen(!s.full)} />}
+      <View testID="bottom" pointerEvents="box-none" onLayout={(e) => onBar(e.nativeEvent.layout.height)} style={[styles.bottom, { paddingBottom: bars.bottom + 6, paddingLeft: bars.left, paddingRight: bars.right }]}>
+        <Timeline player={player} start={starts && <>{c.seekButtons && step(-1, 30)}{c.playButton && <Button player={player} icon={icons[playIcon]} label={playLabel} size={29} onPress={() => player.toggle()} />}{c.seekButtons && step(1, 30)}</>}>
+          {!apart && <View pointerEvents="box-none" style={styles.buttons}>{bottom.draw(fits(bottom.count, rest))}</View>}
         </Timeline>
+        {apart && <View pointerEvents="box-none" style={[styles.buttons, { justifyContent: 'space-around' }]}>{bottom.draw(fits(bottom.count, across))}</View>}
       </View>
     </Animated.View>
   );
@@ -413,7 +451,7 @@ function Notice({ player }: { player: Player }) {
   const [text, setText] = useState('');
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
-    const off = player.on('notice', (t) => { setText(t); clearTimeout(timer); timer = setTimeout(() => setText(''), 2200); });
+    const off = player.on('notice', (t) => { setText(t); clearTimeout(timer); timer = setTimeout(() => setText(''), Math.max(2200, t.length * 65)); });
     return () => { off(); clearTimeout(timer); };
   }, [player]);
   if (!text) return null;
@@ -455,7 +493,7 @@ function usePreview(player: Player, at: number | null) {
 }
 
 function Timeline({ player, start, children }: { player: Player; start: ReactNode; children: ReactNode }) {
-  const s = usePlayerState(player, (x) => ({ time: x.currentTime, duration: x.duration, buffered: x.bufferedEnd, live: x.isLive, chapters: x.item?.chapters, w: x.videoWidth, h: x.videoHeight }));
+  const s = usePlayerState(player, (x) => ({ time: x.currentTime, duration: x.duration, buffered: x.bufferedEnd, live: x.isLive, chapters: x.item?.chapters, bookmarks: x.bookmarks, w: x.videoWidth, h: x.videoHeight }));
   const [drag, setDrag] = useState<number | null>(null);
   const width = useRef(1), origin = useRef(0), latest = useRef(0);
   const { theme, controls } = player.config;
@@ -508,6 +546,7 @@ function Timeline({ player, start, children }: { player: Player; start: ReactNod
           {s.duration > 0 && s.chapters?.filter((ch) => ch.start > 0 && ch.start < s.duration)
             .map((ch) => <View key={ch.start} style={[styles.tick, { left: pct(ch.start) }]} />)}
         </View>
+        {s.duration > 0 && s.bookmarks.map((b) => <View key={b.time} testID="bookmark" pointerEvents="none" style={[styles.pin, { left: pct(b.time), backgroundColor: theme.foreground }]} />)}
         <View pointerEvents="none" style={[styles.knob, { left: pct(at), backgroundColor: theme.accent, transform: [{ scale: drag === null ? 1 : 1.4 }] }]} />
       </View>
       <View style={styles.row} pointerEvents="box-none">
@@ -621,15 +660,15 @@ export function SubtitleText({ config, size, children }: { config: PlayerConfig;
   );
 }
 
-function Cues({ player, raised, pad }: { player: Player; raised: boolean; pad: Pad }) {
+function Cues({ player, raised, pad, bar }: { player: Player; raised: boolean; pad: Pad; bar: number }) {
   const s = usePlayerState(player, (x) => ({ cues: x.cues, scale: x.textScale, casting: x.cast.status === 'on' }));
   const [{ width, height }, setBox] = useState({ width: 0, height: 0 });
-  const { subtitles, theme, layout } = player.config;
+  const { subtitles, theme } = player.config;
   // The short side, so that the letters are as large upright as they are sideways.
   const size = clamp(Math.min(width, height) * 0.052, 14, 30) * s.scale, up = height * subtitles.position;
   if (s.casting) return null; // shown there
   return (
-    <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.cues, { paddingBottom: raised ? Math.max(pad.bottom + (layout.seekButtons === 'bottom' ? 106 : 88) * theme.scale, up) : up }]}
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.cues, { paddingBottom: raised ? Math.max(bar ? bar + 8 : pad.bottom + 106 * theme.scale, up) : up }]}
       onLayout={(e) => { const box = e.nativeEvent.layout; setBox({ width: box.width, height: box.height }); }}>
       {s.cues.map((text, i) => (
         <SubtitleText key={i} config={player.config} size={size}>{text}</SubtitleText>
@@ -638,14 +677,14 @@ function Cues({ player, raised, pad }: { player: Player; raised: boolean; pad: P
   );
 }
 
-function Skip({ player, pad }: { player: Player; pad: Pad }) {
+function Skip({ player, pad, bar }: { player: Player; pad: Pad; bar: number }) {
   usePlayerState(player, (s) => [s.marker, s.index]);
   const action = markerAction(player);
   if (!action) return null;
   const { theme } = player.config;
   return (
     <Pressable accessibilityRole="button" onPress={action.run}
-      style={({ pressed }) => [styles.skip, { right: pad.right + (player.config.controls.sideSliders ? 68 : 16), bottom: pad.bottom + 92 * theme.scale, borderRadius: theme.radius, backgroundColor: pressed ? theme.accent : theme.foreground }]}>
+      style={({ pressed }) => [styles.skip, { right: pad.right + (player.config.controls.sideSliders ? 68 : 16), bottom: Math.max(pad.bottom + 92 * theme.scale, bar + 6), borderRadius: theme.radius, backgroundColor: pressed ? theme.accent : theme.foreground }]}>
       <Text style={styles.skipText}>{action.label}</Text>
     </Pressable>
   );
@@ -701,7 +740,8 @@ function Menu({ player, page, opener, pad, onPage }: { player: Player; page: Men
   useEffect(() => { if (page !== 'cast') return; player.engine.cast?.scan?.(true); return () => player.engine.cast?.scan?.(false); }, [page, player]);
   const { theme } = player.config;
   const text = { color: theme.foreground, fontSize: 15, fontFamily: theme.fontFamily ?? undefined };
-  const row = ({ pressed }: { pressed: boolean }) => [styles.item, { borderRadius: theme.radius }, pressed && styles.pressed];
+  const row = ({ pressed }: { pressed: boolean }) => [styles.item, pressed && styles.pressed];
+  const round = theme.radius * 1.35;
   const back = () => onPage(page === opener ? null : menuParent(page));
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => { back(); return true; });
@@ -711,27 +751,57 @@ function Menu({ player, page, opener, pad, onPage }: { player: Player; page: Men
   const enter = useRef(new Animated.Value(0)).current;
   useEffect(() => { Animated.timing(enter, { toValue: 1, duration: 200, useNativeDriver: true }).start(); }, [enter]);
   const slide = enter.interpolate({ inputRange: [0, 1], outputRange: [60, 0] });
-  // Marks what is done to a track apart from the tracks themselves.
-  const sign = (name?: IconName) => name && (
-    <View style={[styles.sign, styles.center]}>
-      <View style={[StyleSheet.absoluteFill, { borderRadius: theme.radius * 0.8, backgroundColor: theme.accent, opacity: 0.16 }]} /><Icon path={icons[name]} size={19} color={theme.accent} />
+  /** Every icon has the same place, so that the words stand in one column. */
+  const sign = (name?: IconName, on = false) => name && (
+    <View style={[styles.sign, styles.center, { borderRadius: Math.min(17, theme.radius * 0.85) }]}>
+      {on && <View style={[StyleSheet.absoluteFill, { borderRadius: Math.min(17, theme.radius * 0.85), backgroundColor: theme.accent, opacity: 0.2 }]} />}<Icon path={icons[name]} size={17} color={on ? theme.accent : theme.foreground} />
     </View>
   );
-  const rows = menuRows(player, page), inside = { paddingHorizontal: 8, paddingBottom: 8 };
+  const small = (icon: IconName, label: string, run: () => void) => (
+    <Pressable key={label} accessibilityRole="button" accessibilityLabel={label} hitSlop={6} onPress={() => { run(); player.poke(); }} style={({ pressed }) => [styles.round, styles.center, pressed && { opacity: 0.6 }]}><Icon path={icons[icon]} size={17} color={theme.foreground} /></Pressable>
+  );
+  const rows = menuRows(player, page), inside = { paddingHorizontal: 12, paddingBottom: 14 };
   const draw = (r: MenuRow) => {
     switch (r.kind) {
+      case 'tiles': return (
+        <View key={r.id} style={styles.tiles}>{r.tiles.map((x) => (
+          <Pressable key={x.id} accessibilityRole={x.on === undefined ? 'button' : 'switch'} accessibilityLabel={x.label} accessibilityState={x.on === undefined ? {} : { checked: x.on }} onPress={() => { x.run(); if (x.closes) onPage(null); }}
+            style={({ pressed }) => [styles.tile, { borderRadius: round, backgroundColor: x.on ? theme.accent : FIELD }, pressed && { opacity: 0.75 }]}>
+            <Icon path={icons[x.icon]} size={22} color={x.on ? theme.onAccent : theme.foreground} />
+            <Text numberOfLines={2} maxFontSizeMultiplier={1.15} style={[text, styles.tileText, x.on && { color: theme.onAccent }]}>{x.label}</Text>
+          </Pressable>
+        ))}</View>
+      );
+      case 'options': {
+        const inline = r.options.length <= 3 && r.options.reduce((n, o) => n + o.label.length, 0) <= 18, many = r.options.length > 6;
+        const chips = r.options.map((o, i) => (
+          <Pressable key={o.label} accessibilityRole="radio" accessibilityLabel={`${r.label}: ${o.label}`} accessibilityState={{ checked: o.selected }} onPress={() => r.pick(i)}
+            style={({ pressed }) => [inline ? styles.part3 : styles.chip, { borderRadius: Math.max(6, theme.radius * 0.75), backgroundColor: o.selected ? theme.accent : inline ? 'transparent' : FIELD }, pressed && { opacity: 0.7 }]}>
+            <Text numberOfLines={1} maxFontSizeMultiplier={1.15} style={[text, { fontSize: inline ? 13 : 14, fontWeight: '600' }, o.selected && { color: theme.onAccent }]}>{o.label}</Text>
+          </Pressable>
+        ));
+        const head = <>{sign(r.icon)}<Text numberOfLines={2} style={[text, styles.grow]}>{r.label}</Text></>;
+        return inline
+          ? <View key={r.id} accessibilityRole="radiogroup" accessibilityLabel={r.label} style={styles.item}>{head}<View style={[styles.parts, { borderRadius: Math.max(8, theme.radius * 0.95) }]}>{chips}</View></View>
+          : (
+            <View key={r.id} accessibilityRole="radiogroup" accessibilityLabel={r.label} style={{ paddingBottom: 12 }}>
+              <View style={styles.item}>{head}</View>
+              {many ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>{chips}</ScrollView> : <View style={[styles.strip, { flexWrap: 'wrap' }]}>{chips}</View>}
+            </View>
+          );
+      }
       case 'link': return (
         <Pressable key={r.id} accessibilityRole="button" style={row} onPress={() => onPage(r.page)}>
-          {sign(r.icon)}<Text style={[text, styles.grow]}>{r.label}</Text><Text numberOfLines={1} style={[text, styles.value]}>{r.value}</Text>
-          <Icon path={icons.chevron} size={18} color={theme.foreground} />
+          {sign(r.icon)}<Text numberOfLines={2} style={[text, styles.grow]}>{r.label}</Text>{!!r.value && <Text numberOfLines={1} style={[text, styles.value]}>{r.value}</Text>}
+          <View style={{ opacity: 0.45 }}><Icon path={icons.chevron} size={16} color={theme.foreground} /></View>
         </Pressable>
       );
       case 'choice': return (
         <Pressable key={r.id} accessibilityRole="radio" accessibilityState={{ checked: r.selected }} style={(p) => [row(p), r.picture !== undefined && styles.episode]}
           onPress={() => { r.select(); if (r.closes) onPage(null); else if (r.page) onPage(r.page); }}>
-          {r.selected && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: theme.radius, backgroundColor: theme.accent, opacity: 0.17 }]} />}
+          {r.selected && <View pointerEvents="none" style={[StyleSheet.absoluteFill, r.picture !== undefined && { borderRadius: theme.radius }, { backgroundColor: theme.accent, opacity: 0.15 }]} />}
           {r.picture !== undefined && (
-            <View style={[styles.shot, styles.center, { borderRadius: theme.radius * 0.7 }]}>
+            <View style={[styles.still, styles.center, { borderRadius: theme.radius * 0.7 }]}>
               <Icon path={icons.file} size={22} color="rgba(255,255,255,0.45)" />
               {!!r.picture && <Still uri={r.picture} style={StyleSheet.absoluteFill} />}
             </View>
@@ -742,21 +812,21 @@ function Menu({ player, page, opener, pad, onPage }: { player: Player; page: Men
             {!!r.detail && (r.picture !== undefined || r.label.length > 24) && <Text numberOfLines={1} style={[text, styles.small, r.selected && { color: theme.accent, opacity: 1 }]}>{r.detail}</Text>}
           </View>
           {!!r.detail && r.picture === undefined && r.label.length <= 24 && <Text numberOfLines={1} style={[text, styles.value]}>{r.detail}</Text>}
-          <View style={{ width: 20 }}>{r.busy ? <ActivityIndicator size="small" color={theme.accent} /> : r.selected && <Icon path={r.picture === undefined ? icons.check : icons.play} size={18} color={theme.accent} />}</View>
+          {r.extras ? r.extras.map((x) => small(x.icon, `${x.label}: ${r.label}`, x.run)) : <View style={{ width: 20 }}>{r.busy ? <ActivityIndicator size="small" color={theme.accent} /> : r.selected && <Icon path={r.picture === undefined ? icons.check : icons.play} size={18} color={theme.accent} />}</View>}
         </Pressable>
       );
       case 'toggle': return (
         <Pressable key={r.id} accessibilityRole="switch" accessibilityState={{ checked: r.on }} style={row} onPress={r.toggle}>
-          <Text style={[text, styles.grow]}>{r.label}</Text>
+          {sign(r.icon)}<Text style={[text, styles.grow]}>{r.label}</Text>
           <View style={[styles.switch, { backgroundColor: r.on ? theme.accent : 'rgba(255,255,255,0.25)', alignItems: r.on ? 'flex-end' : 'flex-start' }]}><View style={styles.thumb} /></View>
         </Pressable>
       );
       case 'action': return (
         <Pressable key={r.id} accessibilityRole="button" style={row} onPress={() => { r.run(); if (r.closes) onPage(null); }}>
-          {sign(r.icon)}<Text style={[text, styles.grow]}>{r.label}</Text>{!!r.value && <Text style={[text, styles.value]}>{r.value}</Text>}
+          {sign(r.icon, true)}<Text style={[text, styles.grow]}>{r.label}</Text>{!!r.value && <Text style={[text, styles.value]}>{r.value}</Text>}
         </Pressable>
       );
-      case 'heading': return <Text key={r.id} accessibilityRole="header" style={[text, styles.partName, { color: theme.accent }, r.id !== rows[0].id && rows[0].kind !== 'sample' && styles.line]}>{r.text}</Text>;
+      case 'heading': return <Text key={r.id} accessibilityRole="header" style={[text, styles.partName]}>{r.text}</Text>;
       case 'sample': return (
         <View key={r.id} style={[styles.sample, { borderRadius: theme.radius }]} accessible={false}>
           <View style={[StyleSheet.absoluteFill, { flexDirection: 'row' }]}>{['#3b5f8a', '#7d7470', '#c98a5b', '#deb27f', '#f3d9a4'].map((x) => <View key={x} style={{ flex: 1, backgroundColor: x }} />)}</View>
@@ -778,39 +848,55 @@ function Menu({ player, page, opener, pad, onPage }: { player: Player; page: Men
       case 'stepper': return (
         <View key={r.id} style={styles.item}>
           {sign(r.icon)}<Text style={[text, styles.grow]}>{r.label}</Text>
-          <Button player={player} icon={icons.minus} label={`${r.label} −`} size={18} onPress={r.decrease} />
-          <Text style={[text, { minWidth: 66, maxWidth: 130, textAlign: 'center', fontVariant: ['tabular-nums'] }]}>{r.value}</Text>
-          <Button player={player} icon={icons.plus} label={`${r.label} +`} size={18} onPress={r.increase} />
+          {small('minus', `${r.label} −`, r.decrease)}
+          <Text style={[text, { width: 58, textAlign: 'center', fontWeight: '600', fontVariant: ['tabular-nums'] }]}>{r.value}</Text>
+          {small('plus', `${r.label} +`, r.increase)}
         </View>
       );
     }
   };
+  /** Rows that belong together share a card. */
+  const cards = () => {
+    const out: ReactNode[] = [];
+    let card: MenuRow[] = [];
+    const close = () => {
+      if (!card.length) return;
+      const [first] = card, inset = 'icon' in first && first.icon ? 56 : 14;
+      out.push(<View key={`card:${first.id}`} style={[styles.card, { borderRadius: round }]}>{card.map((r, i) => <View key={r.id}>{i > 0 && <View style={[styles.hair, { marginLeft: inset }]} />}{draw(r)}</View>)}</View>);
+      card = [];
+    };
+    for (const r of rows) if (r.kind === 'heading' || r.kind === 'note' || r.kind === 'sample' || r.kind === 'tiles') { close(); out.push(draw(r)); } else card.push(r);
+    close();
+    return out;
+  };
   return (
     <KeyboardAvoidingView behavior="padding" style={[StyleSheet.absoluteFill, { justifyContent: 'flex-end' }]}>
       <Pressable style={[StyleSheet.absoluteFill, styles.dim]} accessibilityLabel={player.labels.close} onPress={() => onPage(null)} />
-      <Animated.View style={[styles.sheet, side ? { alignSelf: 'flex-end', width: 380, maxHeight: undefined, flex: 1, marginTop: pad.top + 10, marginRight: pad.right + 10 } : screen.width <= 500 ? { alignSelf: 'stretch', marginHorizontal: 10 } : { width: 480 },
-        { backgroundColor: theme.surface, borderRadius: theme.radius * 2, marginBottom: pad.bottom + 10, opacity: enter, transform: [side ? { translateX: slide } : { translateY: slide }] }]}>
+      <Animated.View style={[styles.sheet, side ? { alignSelf: 'flex-end', width: 360, maxHeight: undefined, flex: 1, marginTop: pad.top + 10, marginRight: pad.right + 10 } : screen.width <= 500 ? { alignSelf: 'stretch', marginHorizontal: 10 } : { width: 480 },
+        { backgroundColor: theme.surface, borderRadius: theme.radius * 2.2, marginBottom: pad.bottom + 10, opacity: enter, transform: [side ? { translateX: slide } : { translateY: slide }] }]}>
         <View style={styles.sheetHead}>
           {page !== opener && <Button player={player} icon={icons.chevronLeft} label={player.labels.backToMenu} size={20} onPress={back} />}
-          <Text accessibilityRole="header" style={[text, styles.sheetTitle, { paddingLeft: page === opener ? 14 : 0 }]}>{menuTitle(player, page)}</Text>
+          <Text accessibilityRole="header" style={[text, styles.sheetTitle, { paddingLeft: page === opener ? 12 : 2 }]}>{menuTitle(player, page)}</Text>
           <Pressable accessibilityRole="button" accessibilityLabel={player.labels.close} hitSlop={8} onPress={() => onPage(null)} style={({ pressed }) => [styles.shut, styles.center, pressed && styles.pressed]}><Icon path={icons.close} size={15} color={theme.foreground} /></Pressable>
         </View>
         {page === 'episodes'
           // Only what is on the screen is drawn, as a folder can hold thousands of videos.
           ? <FlatList data={rows} keyExtractor={(r) => r.id} renderItem={({ item }) => draw(item)} getItemLayout={(_d, i) => ({ length: EPISODE, offset: EPISODE * i, index: i })}
               initialScrollIndex={Math.max(0, Math.min(player.getState().index - 1, rows.length - 4))} initialNumToRender={8} windowSize={5} bounces={false} contentContainerStyle={inside} />
-          : <ScrollView key={page} bounces={false} keyboardShouldPersistTaps="handled" contentContainerStyle={inside}>{rows.map(draw)}</ScrollView>}
+          : <ScrollView key={page} bounces={false} keyboardShouldPersistTaps="handled" contentContainerStyle={inside}>{cards()}</ScrollView>}
       </Animated.View>
     </KeyboardAvoidingView>
   );
 }
 const EPISODE = 72;
+/** Behind things that can be pressed. */
+const FIELD = 'rgba(255,255,255,0.09)';
 
 function Ask({ player, row }: { player: Player; row: Extract<ReturnType<typeof menuRows>[number], { kind: 'input' }> }) {
   const [value, setValue] = useState(row.value);
   useEffect(() => setValue(row.value), [row.value]);
   const { theme } = player.config;
-  const submit = () => { if (value.trim()) row.submit(value.trim()); };
+  const submit = () => { if (value.trim() || row.empty) row.submit(value.trim()); };
   return (
     <View style={[styles.item, { paddingVertical: 6 }]}>
       <TextInput value={value} onChangeText={setValue} onSubmitEditing={submit} accessibilityLabel={row.label} placeholder={row.label} placeholderTextColor="rgba(255,255,255,0.5)"
@@ -830,11 +916,22 @@ const styles = StyleSheet.create({
   pressed: { backgroundColor: 'rgba(255,255,255,0.14)' },
   dot: { position: 'absolute', bottom: 5, width: 16, height: 3, borderRadius: 2 },
   row: { flexDirection: 'row', alignItems: 'center' },
-  sleep: { flexDirection: 'row', gap: 4, minWidth: 44, height: 44, paddingHorizontal: 6, borderRadius: 22 },
+  buttons: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', flexShrink: 1 },
+  pin: { position: 'absolute', top: 9, width: 4, height: 12, marginLeft: -2, borderRadius: 2, borderWidth: 0.5, borderColor: 'rgba(0,0,0,0.5)' },
+  tiles: { flexDirection: 'row', gap: 8, paddingTop: 2 },
+  tile: { flex: 1, minHeight: 62, alignItems: 'center', justifyContent: 'center', gap: 5, paddingHorizontal: 5, paddingVertical: 8 },
+  tileText: { fontSize: 12, lineHeight: 15, fontWeight: '600', textAlign: 'center' },
+  card: { backgroundColor: 'rgba(255,255,255,0.055)', overflow: 'hidden' },
+  hair: { height: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.16)' },
+  round: { width: 34, height: 34, borderRadius: 17, backgroundColor: 'rgba(255,255,255,0.1)' },
+  parts: { flexDirection: 'row', padding: 3, backgroundColor: 'rgba(255,255,255,0.08)' },
+  part3: { height: 30, justifyContent: 'center', paddingHorizontal: 9 },
+  strip: { flexDirection: 'row', gap: 7, paddingHorizontal: 12 },
+  chip: { height: 36, justifyContent: 'center', paddingHorizontal: 13 },
   behind: { position: 'absolute', left: 8, right: 8, top: 0 },
-  choice: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
-  top: { position: 'absolute', top: 0, left: 0, right: 0, flexDirection: 'row', alignItems: 'center' },
-  titles: { flex: 1, paddingHorizontal: 8 },
+  choice: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
+  top: { position: 'absolute', top: 0, left: 0, right: 0 },
+  titles: { paddingHorizontal: 8 },
   title: { fontWeight: '700', letterSpacing: -0.2 },
   airplay: { width: 44, height: 44 },
   middle: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 14 },
@@ -862,20 +959,19 @@ const styles = StyleSheet.create({
   ambient: { overflow: 'hidden' },
   glow: { position: 'absolute', left: '-8%', right: '-8%', top: '-8%', bottom: '-8%' },
   dusk: { backgroundColor: 'rgba(0,0,0,0.32)' },
-  sheet: { alignSelf: 'center', maxWidth: '100%', maxHeight: '86%', overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(255,255,255,0.09)' },
-  sheetHead: { flexDirection: 'row', alignItems: 'center', paddingLeft: 8, paddingRight: 14, minHeight: 60 },
+  sheet: { alignSelf: 'center', maxWidth: '100%', maxHeight: '62%', overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(255,255,255,0.09)' },
+  sheetHead: { flexDirection: 'row', alignItems: 'center', paddingLeft: 8, paddingRight: 14, minHeight: 52 },
   sheetTitle: { flex: 1, fontWeight: '700', fontSize: 18, letterSpacing: -0.3 },
   shut: { width: 34, height: 34, borderRadius: 17, backgroundColor: 'rgba(255,255,255,0.1)' },
-  episode: { height: 72, paddingHorizontal: 10 },
+  episode: { height: 72, paddingHorizontal: 10, borderRadius: 12 },
   still: { width: 88, height: 52, overflow: 'hidden', backgroundColor: 'rgba(255,255,255,0.08)' },
   small: { fontSize: 13, opacity: 0.65, marginTop: 2 },
-  item: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 50, paddingHorizontal: 14, borderRadius: 12 },
+  item: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 54, paddingHorizontal: 12, paddingVertical: 6 },
   grow: { flex: 1 },
-  partName: { fontSize: 12.5, fontWeight: '700', letterSpacing: 0.6, textTransform: 'uppercase', marginHorizontal: 14, paddingTop: 12, paddingBottom: 4 },
-  line: { marginTop: 8, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.1)' },
-  sign: { width: 36, height: 36 },
-  sample: { height: 84, marginHorizontal: 6, marginBottom: 4, paddingBottom: 12, overflow: 'hidden', alignItems: 'center', justifyContent: 'flex-end' },
-  colours: { paddingHorizontal: 14, paddingVertical: 9, gap: 8 },
+  partName: { fontSize: 13, fontWeight: '600', opacity: 0.6, marginHorizontal: 12, paddingTop: 16, paddingBottom: 7 },
+  sign: { width: 32, height: 32, backgroundColor: 'rgba(255,255,255,0.09)' },
+  sample: { height: 84, marginBottom: 4, paddingBottom: 12, overflow: 'hidden', alignItems: 'center', justifyContent: 'flex-end' },
+  colours: { paddingHorizontal: 14, paddingVertical: 11, gap: 8 },
   dots: { flexDirection: 'row', flexWrap: 'wrap', gap: 3, marginLeft: -5 },
   ring: { width: 40, height: 40, borderRadius: 20, borderWidth: 2.5, alignItems: 'center', justifyContent: 'center' },
   colour: { width: 28, height: 28, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(255,255,255,0.35)' },
@@ -889,7 +985,7 @@ const styles = StyleSheet.create({
   grip: { position: 'absolute', left: -5, width: 14, height: 14, borderRadius: 7, marginBottom: -7 },
   railIcon: { height: 44, justifyContent: 'center' },
   clock: { paddingLeft: 10 },
-  value: { opacity: 0.62, maxWidth: '55%' },
+  value: { opacity: 0.62, maxWidth: '48%', flexShrink: 1, textAlign: 'right' },
   switch: { width: 40, height: 24, borderRadius: 12, padding: 3 },
   thumb: { width: 18, height: 18, borderRadius: 9, backgroundColor: '#fff' },
 });

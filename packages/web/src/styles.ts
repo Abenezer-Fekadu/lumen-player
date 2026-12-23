@@ -44,7 +44,11 @@ svg { width:1.7em; height:1.7em; fill:currentColor; display:block; flex:none }
 .btn[disabled] { opacity:.35; pointer-events:none }
 .btn[aria-pressed=true]::after { content:""; position:absolute; bottom:4px; width:16px; height:3px; border-radius:2px; background:var(--lp-accent) }
 @media (hover:hover) { .btn:hover { background:rgba(255,255,255,.14) } }
-.step i { display:none; position:absolute; font:700 .72em/1 var(--lp-font); top:55%; transform:translateY(-32%) }
+.step i { display:none; position:absolute; left:0; right:0; top:50%; text-align:center; font:800 .72em/1 var(--lp-font); letter-spacing:-.02em; transform:translateY(calc(-50% + .12em)) }
+.placed { flex-wrap:wrap; justify-content:flex-end; min-width:0 } .bar .row { flex-wrap:wrap }
+.named .btn[data-short] { flex-direction:column; gap:2px; height:calc(46px*var(--lp-scale)); min-width:calc(48px*var(--lp-scale)); padding:0 4px }
+.named .btn[data-short]::before { content:attr(data-short); order:2; font-size:.74em; line-height:1.2; font-weight:600 } .named .btn[data-short][aria-pressed=true]::before { color:var(--lp-accent) } .named .btn[data-short]::after { display:none }
+.named .fit .shape { bottom:auto; height:calc(35px*var(--lp-scale)) } .named .sleep .left { position:absolute; top:0; right:2px; font-size:.7em }
 .time { padding:0 8px; white-space:nowrap }
 .time span { opacity:.65 }
 .live { display:inline-flex; align-items:center; gap:7px; font-weight:650 }
@@ -58,6 +62,7 @@ svg { width:1.7em; height:1.7em; fill:currentColor; display:block; flex:none }
 .knob { position:absolute; inset:0; pointer-events:none }
 .knob::after { content:""; position:absolute; left:-7px; top:6px; width:14px; height:14px; border-radius:50%; background:var(--lp-accent); transition:transform .12s; transform:scale(0) }
 .seek:hover .knob::after, .seek.drag .knob::after, .seek:focus-visible .knob::after { transform:none }
+.pin { position:absolute; top:7px; width:4px; height:12px; margin-left:-2px; border-radius:2px; background:var(--lp-fg); box-shadow:0 0 0 .5px rgba(0,0,0,.5); pointer-events:none }
 .tick { position:absolute; top:10px; width:3px; height:6px; margin-left:-1.5px; background:rgba(0,0,0,.75); pointer-events:none }
 .tip { position:absolute; bottom:28px; left:0; pointer-events:none; text-align:center; opacity:0; width:max-content; max-width:240px }
 .seek:hover .tip, .seek.drag .tip { opacity:1 }
@@ -109,14 +114,23 @@ svg { width:1.7em; height:1.7em; fill:currentColor; display:block; flex:none }
 .toast.on { opacity:1; transition:none }
 .toast.left { left:12% } .toast.right { right:12% } .toast.mid { left:50%; top:16%; transform:translate(-50%,0) }
 
-.menu { position:absolute; right:14px; bottom:calc(86px*var(--lp-scale)); width:min(330px,calc(100% - 28px)); max-height:calc(100% - 86px*var(--lp-scale) - 14px); overflow:auto; overscroll-behavior:contain;
-  background:var(--lp-surface); border:1px solid rgba(255,255,255,.09); border-radius:calc(var(--lp-radius)*1.6); padding:8px; box-shadow:0 18px 50px rgba(0,0,0,.55); scrollbar-width:thin; scrollbar-color:rgba(255,255,255,.3) transparent; animation:rise .18s ease-out }
+.menu { position:absolute; right:14px; bottom:calc(86px*var(--lp-scale)); width:min(370px,calc(100% - 28px)); max-height:calc(100% - 86px*var(--lp-scale) - 14px); overflow:auto; overscroll-behavior:contain;
+  background:var(--lp-surface); border:1px solid rgba(255,255,255,.09); border-radius:calc(var(--lp-radius)*1.6); padding:10px; box-shadow:0 18px 50px rgba(0,0,0,.55); scrollbar-width:thin; scrollbar-color:rgba(255,255,255,.3) transparent; animation:rise .18s ease-out }
 @keyframes rise { from { opacity:0; transform:translateY(12px) } }
 .head { display:flex; align-items:center; gap:8px; padding:8px 12px 10px; font-size:1.12em; font-weight:700; letter-spacing:-.01em; width:100% }
 button.head { padding-left:6px; justify-content:flex-start; border-radius:var(--lp-radius) }
 .item { display:flex; width:100%; justify-content:flex-start; align-items:center; gap:12px; min-height:46px; padding:7px 12px; border-radius:var(--lp-radius) }
-.part { margin:10px 12px 2px; padding-top:10px; border-top:1px solid rgba(255,255,255,.1); font-size:.78em; font-weight:700; letter-spacing:.05em; text-transform:uppercase; color:var(--lp-accent) } .head + .part { margin-top:0; padding-top:0; border:0 }
-.sign { width:32px; height:32px; flex:none; display:grid; place-items:center; border-radius:calc(var(--lp-radius)*.75); background:color-mix(in srgb,var(--lp-accent) 16%,transparent); color:var(--lp-accent) }
+.part { margin:14px 10px 6px; font-size:.88em; font-weight:600; opacity:.6 } .head + .part { margin-top:2px }
+.card { border-radius:calc(var(--lp-radius)*1.2); overflow:hidden; background:rgba(255,255,255,.055) } .card > * + * { box-shadow:inset 0 1px rgba(255,255,255,.08) }
+.card .item { border-radius:0; min-height:50px } .card :focus-visible { outline-offset:-2px }
+.tiles { display:flex; gap:7px } .tile { flex:1; min-width:0; min-height:60px; flex-direction:column; gap:5px; padding:7px 4px; border-radius:calc(var(--lp-radius)*1.2); background:rgba(255,255,255,.09); text-align:center; font-size:.84em; line-height:1.2; font-weight:600 }
+.tile:hover { background:rgba(255,255,255,.15) } .tile[aria-checked=true] { background:var(--lp-accent); color:var(--lp-on-accent) }
+.line { display:flex; align-items:center; gap:12px; flex:1; min-width:0 } .stack { flex-direction:column; align-items:stretch; gap:8px; padding-bottom:12px }
+.parts { display:flex; padding:3px; border-radius:calc(var(--lp-radius)*.9); background:rgba(255,255,255,.08) } .parts button { padding:5px 9px; border-radius:calc(var(--lp-radius)*.7); font-size:.9em; font-weight:600 }
+.chips { display:flex; flex-wrap:wrap; gap:6px } .chips button { padding:7px 12px; border-radius:calc(var(--lp-radius)*.7); background:rgba(255,255,255,.09); font-size:.92em; font-weight:600 }
+.parts [aria-checked=true], .chips [aria-checked=true] { background:var(--lp-accent); color:var(--lp-on-accent) }
+.both { display:flex; align-items:center; gap:6px; padding-right:12px } .both .item { flex:1; min-width:0 } .round { width:32px; height:32px; flex:none; border-radius:50%; background:rgba(255,255,255,.1) } .both .round svg { width:1.15em; height:1.15em }
+.sign { width:32px; height:32px; flex:none; display:grid; place-items:center; border-radius:calc(var(--lp-radius)*.75); background:rgba(255,255,255,.09) } .sign.act { background:color-mix(in srgb,var(--lp-accent) 18%,transparent); color:var(--lp-accent) }
 .sample { margin:4px 6px 6px; padding:22px 10px 12px; border-radius:var(--lp-radius); text-align:center; background:linear-gradient(135deg,#3b5f8a,#c98a5b 55%,#f3d9a4); font-size:calc(1.15em*var(--lp-cue-scale)); line-height:1.35; font-weight:var(--lp-cue-weight); font-family:var(--lp-cue-font); text-shadow:var(--lp-cue-edge); color:var(--lp-cue-color) }
 .sample span { background:var(--lp-cue-bg); padding:.1em .45em; border-radius:.22em; -webkit-box-decoration-break:clone; box-decoration-break:clone }
 .colours { flex-wrap:wrap; gap:8px } .item.colours .grow { flex:1 0 100% } .dots { display:flex; flex-wrap:wrap; gap:6px; padding-bottom:4px }
@@ -133,7 +147,7 @@ button.item:hover, button.head:hover { background:rgba(255,255,255,.08) }
 .busy2 { display:block; width:14px; height:14px; border-radius:50%; border:2px solid rgba(255,255,255,.3); border-top-color:var(--lp-accent); animation:spin .8s linear infinite }
 .item small, .item .val { font-size:.92em; opacity:.62; white-space:nowrap; max-width:55%; overflow:hidden; text-overflow:ellipsis }
 .item .tick2 { width:1.2em; color:var(--lp-accent) }
-.item .round { width:32px; height:32px; border-radius:50%; background:rgba(255,255,255,.1) } .stepv { min-width:62px; text-align:center }
+.item .round { width:32px; height:32px; border-radius:50%; background:rgba(255,255,255,.1) } .stepv { width:54px; font-weight:600; text-align:center }
 .switch { width:36px; height:21px; border-radius:21px; background:rgba(255,255,255,.25); position:relative; flex:none; transition:background .15s }
 .switch::after { content:""; position:absolute; left:3px; top:3px; width:15px; height:15px; border-radius:50%; background:#fff; transition:transform .15s }
 [aria-checked=true] .switch { background:var(--lp-accent) } [aria-checked=true] .switch::after { transform:translateX(15px) }

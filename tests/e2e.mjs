@@ -216,7 +216,7 @@ test('customise panel changes the player live', async (page, t) => {
   const open = (name) => page.locator('#custom summary', { hasText: name }).click();
   await open('Appearance');
   await page.getByLabel('Accent').fill('#6fd3ff');
-  await open('What the player shows');
+  await open('Top, bottom or hidden');
   await page.getByRole('checkbox', { name: 'Volume', exact: true }).uncheck();
   await open('Skipping, resuming');
   await page.getByLabel('Skip forward by').selectOption({ label: '30 seconds' });
@@ -581,11 +581,47 @@ test('incognito leaves nothing behind', async (page, t) => {
   await page.locator('#private').waitFor();
 });
 
+test('bookmarks, and buttons where the viewer wants them', async (page, t) => {
+  await t.link('/media/clip.mp4');
+  await t.until(playing);
+  const lp = page.locator('lumen-player');
+  await t.do((p) => { p.pause(); p.seek(20); });
+  await page.keyboard.press('b');
+  await page.mouse.move(600, 300);
+  await lp.locator('.top button[aria-label="Bookmarks"]').click();
+  await lp.locator('button[aria-label="Rename: 0:20"]').click();
+  await lp.locator('.ask input').fill('The harbour');
+  await lp.getByText('Save', { exact: true }).click();
+  await t.do((p) => p.seek(5));
+  await page.waitForTimeout(250); await t.shot('bookmarks');
+  await lp.getByText('The harbour').click();
+  await t.until((s) => Math.round(s.currentTime) === 20);
+  assert.equal(await lp.locator('.pin').count(), 1);
+  await page.mouse.move(500, 310);
+  await lp.locator('button[aria-label="Settings"]').click();
+  await page.waitForTimeout(250); await t.shot('menu-root');
+  await lp.getByText('Buttons', { exact: true }).click();
+  await lp.locator('button[aria-label="Bookmarks: Bottom"]').click();
+  await lp.locator('button[aria-label="Speed: Top"]').click();
+  await lp.getByText('Names under the icons').click();
+  await page.waitForTimeout(250); await t.shot('menu-buttons');
+  await page.keyboard.press('Escape');
+  await page.mouse.move(520, 310);
+  await page.waitForTimeout(250); await t.shot('names');
+  assert.equal(await lp.locator('.bar button[aria-label="Bookmarks"]').count(), 1);
+  assert.equal(await lp.locator('.top button[aria-label="Speed"]').count(), 1);
+  await page.reload();
+  await t.link('/media/clip.mp4');
+  await t.until(playing);
+  assert.deepEqual((await t.state()).bookmarks, [{ time: 20, name: 'The harbour' }]);
+  assert.equal(await lp.locator('.bar button[aria-label="Bookmarks"]').count(), 1);
+});
+
 test('settings are kept, and reset', async (page, t) => {
   page.on('dialog', (d) => d.accept());
   await page.click('#settings');
-  await page.locator('#custom summary', { hasText: 'Appearance' }).click();
-  await page.getByLabel('Skip buttons').selectOption({ label: 'In the middle' });
+  await page.locator('#custom summary', { hasText: 'Buttons' }).click();
+  await page.getByLabel('Skip and play buttons').selectOption({ label: 'Middle' });
   await page.locator('#custom summary', { hasText: 'Playback' }).click();
   await page.getByLabel('Skip intros and outros automatically').check();
   await t.shot('settings');

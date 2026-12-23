@@ -59,6 +59,19 @@ try {
   await page.getByLabel('Search', { exact: true }).fill('trip');
   if ((await visible()).join() !== 'Trip to Axum.mp4,Trip to Bahir Dar.mp4') throw new Error(`search: ${await visible()}`);
   await page.getByLabel('Close search').click();
+  // An empty page of playlists says what it is for, and starts one in a tap.
+  await tab('Playlists');
+  await page.waitForTimeout(900);
+  await shot('playlists-empty');
+  await page.getByText('Watch later').click();
+  await page.getByText('Ready for its first video').waitFor();
+  await page.waitForTimeout(900);
+  await shot('playlist-empty');
+  await page.getByText('More', { exact: true }).click();
+  await page.getByText('Delete playlist').click();
+  await page.getByText('Delete', { exact: true }).click();
+  await page.getByText('Line up what plays next').waitFor();
+  await tab('Videos');
   await page.getByLabel('Details of Trip to Axum.mp4').click();
   await page.getByText('Add to playlist').click();
   await page.getByLabel('Name of the new playlist').fill('Travel');
@@ -139,7 +152,7 @@ try {
   await shot('menu-tall');
   await page.getByRole('button', { name: 'Customise the player' }).click();
   await page.getByText('Same as forward').waitFor();
-  await page.getByLabel('Skip back by +').click(); await page.getByLabel('Skip back by +').click();
+  await page.getByLabel('Skip back by: 5 seconds').click();
   await shot('customise');
   await page.getByLabel('Back', { exact: true }).last().click();
   await page.getByRole('button', { name: /^Subtitles/ }).last().click();
@@ -150,6 +163,51 @@ try {
   await page.getByRole('switch', { name: 'Ambient light' }).click();
   await page.getByTestId('ambient').waitFor({ state: 'detached' });
   await page.getByRole('switch', { name: 'Ambient light' }).click();
+  await page.getByLabel('Close').last().click();
+  // The number stands in the middle of its ring, which is a little below the middle of the icon.
+  await show();
+  const off = await page.getByLabel('Back 5 seconds').first().evaluate((b) => {
+    const ring = b.querySelector('svg').getBoundingClientRect(), range = document.createRange();
+    range.selectNodeContents([...b.querySelectorAll('*')].find((e) => !e.children.length && e.textContent === '5'));
+    const n = range.getBoundingClientRect();
+    return [n.x + n.width / 2 - ring.x - ring.width / 2, n.y + n.height / 2 - ring.y - ring.height * 13 / 24];
+  });
+  if (off.some((x) => Math.abs(x) > 1)) throw new Error(`the seconds are off by ${off}`);
+  // A moment is saved, named, gone back to, and shown on the timeline.
+  await page.getByLabel('Bookmarks').click();
+  await page.getByText('Bookmark this moment').click();
+  await page.getByLabel(/^Rename: /).click();
+  await page.getByLabel('Name of the bookmark').fill('The harbour');
+  await page.getByText('Save', { exact: true }).click();
+  await page.waitForTimeout(300);
+  await shot('bookmarks');
+  await page.evaluate(() => { document.querySelector('video').currentTime = 30; });
+  await page.getByRole('radio', { name: /The harbour/ }).click();
+  await page.waitForFunction(() => document.querySelector('video').currentTime < 29);
+  await show();
+  await page.getByTestId('bookmark').waitFor({ state: 'attached' });
+  // Buttons move, and can have names under them. Holding one opens the choices.
+  await page.getByLabel('Sleep timer').click({ delay: 700 });
+  await page.getByText('Where each button goes').waitFor();
+  await page.getByLabel('Close').last().click();
+  await show();
+  await page.getByLabel('Settings').last().click();
+  await page.getByRole('button', { name: 'Buttons' }).click();
+  await page.getByLabel('Speed: Bottom').click();
+  await page.getByLabel('Bookmarks: Bottom').click();
+  await page.waitForTimeout(300);
+  await shot('buttons-menu');
+  await page.getByRole('switch', { name: 'Names under the icons' }).click();
+  await page.getByLabel('Close').last().click();
+  await show();
+  await shot('player-names');
+  const under = await page.getByTestId('bottom').boundingBox();
+  for (const name of [/^Speed: /, 'Bookmarks', 'Full screen']) { const b = await page.getByLabel(name).first().boundingBox(); if (b.y < under.y || b.x < 0 || b.x + b.width > 390) throw new Error(`${name} is not at the bottom: ${JSON.stringify(b)}`); }
+  await page.getByLabel('Settings').last().click();
+  await page.getByRole('button', { name: 'Buttons' }).click();
+  await page.getByLabel('Speed: Hidden').click();
+  await page.getByLabel('Bookmarks: Top').click();
+  await page.getByRole('switch', { name: 'Names under the icons' }).click();
   await page.getByLabel('Close').last().click();
   // The picture size goes round, and the button says which one it is.
   await show();
@@ -293,8 +351,23 @@ try {
   if (!(await rail.isVisible())) await page.touchscreen.tap(400, 150);
   await page.waitForTimeout(250);
   await shot('player');
+  // A camera in the middle of a short edge moves the slider, and leaves the rows at the top and bottom alone.
+  const cdp = await page.context().newCDPSession(page), spot = async (name) => (await page.getByLabel(name).last().boundingBox());
+  const plain = [await spot('Full screen'), await spot('Settings'), await spot('Close')], slider = await rail.boundingBox();
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { left: 48, right: 0, top: 0, bottom: 0 } });
+  await page.waitForTimeout(300);
+  await page.touchscreen.tap(400, 150);
+  if (!(await rail.isVisible())) await page.touchscreen.tap(400, 150);
+  const notched = [await spot('Full screen'), await spot('Settings'), await spot('Close')], pushed = await rail.boundingBox();
+  await shot('player-notch');
+  if (plain.some((b, i) => Math.abs(b.x - notched[i].x) > 1)) throw new Error(`the camera pushed the controls: ${JSON.stringify([plain, notched])}`);
+  if (slider.x - pushed.x < 40) throw new Error(`the slider is under the camera: ${slider.x} ${pushed.x}`);
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: {} });
+  await page.waitForTimeout(200);
+  if (!(await rail.isVisible())) await page.touchscreen.tap(400, 150);
   await page.getByLabel('Forward 15 seconds').first().click(); // the setting reached the player
   await page.getByLabel('Settings').last().click();
+  await page.waitForTimeout(300);
   await shot('menu');
   await page.getByText('Speed', { exact: true }).click();
   await page.getByText('1.5×').click();
@@ -314,10 +387,21 @@ try {
   await page.getByText('Recent links').waitFor();
   // Marking, finding out more, deleting, incognito.
   await page.setViewportSize({ width: 390, height: 844 });
+  // Saved moments of every video are in the history.
+  await tab('History');
+  await page.getByRole('radio', { name: 'Bookmarks' }).click();
+  await page.getByText('1 saved moment').waitFor();
+  await shot('saved');
+  await page.getByRole('button', { name: /^Episode 2/ }).filter({ hasText: 'saved moment' }).click();
+  await page.waitForTimeout(350);
+  await shot('moments');
+  await page.getByRole('button', { name: 'Remove The harbour' }).click();
+  await page.getByText(/^Moments you save/).waitFor();
+  await page.getByRole('radio', { name: 'Watched' }).click();
   await tab('Videos');
   const menu = async (name) => { await page.getByLabel(`Details of ${name}`).filter({ visible: true }).click(); await page.waitForTimeout(350); };
-  await page.getByLabel('Search', { exact: true }).click();
-  await page.getByLabel('Search', { exact: true }).fill('lake');
+  await page.getByLabel('Search', { exact: true }).filter({ visible: true }).click();
+  await page.getByLabel('Search', { exact: true }).filter({ visible: true }).fill('lake');
   await menu('Lake at sunrise.mp4');
   await page.getByText('Mark as watched').click();
   await page.getByText(/^Watched just now/).filter({ visible: true }).first().waitFor();
@@ -341,7 +425,7 @@ try {
   await page.waitForTimeout(400);
   await shot('delete-playlist');
   await page.getByText('Delete', { exact: true }).click();
-  await page.getByText('Put videos and links together').waitFor();
+  await page.getByText('Line up what plays next').waitFor();
   await tab('History');
   await page.getByRole('switch', { name: 'Incognito mode' }).click();
   await shot('incognito');

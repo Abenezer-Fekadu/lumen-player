@@ -14,7 +14,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import kotlin.math.ln
 
-data class Sound(val skipSilence: Boolean, val equaliser: String, val boost: Double, val level: Boolean, val unplug: Boolean)
+data class Sound(val skipSilence: Boolean, val equaliser: String, val boost: Double, val level: Boolean, val unplug: Boolean, val channels: String = "stereo")
 
 /** Decibels at some pitches. What lies between is drawn as a line. */
 private val curves = mapOf(
@@ -43,11 +43,15 @@ class Tuner(private val exo: ExoPlayer) : Player.Listener {
   private var louder: LoudnessEnhancer? = null
   private var level: AudioEffect? = null
 
-  init { exo.addListener(this) }
+  private val channels = Channels()
+
+  // Before the first sound, as the chain is only read when a sound begins.
+  init { exo.addListener(this); insert(exo, channels) }
 
   fun apply(next: Sound) {
     if (exo.skipSilenceEnabled != next.skipSilence) exo.skipSilenceEnabled = next.skipSilence
     if (unplug != next.unplug) { unplug = next.unplug; exo.setHandleAudioBecomingNoisy(next.unplug) }
+    channels.mode = next.channels
     sound = next
     effects(exo.audioSessionId)
   }

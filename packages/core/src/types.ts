@@ -137,7 +137,7 @@ export interface CastAdapter {
 export interface EngineSink {
   cast(patch: Partial<CastState>): void;
   /** The other screen could not play this. */
-  castFailed(): void;
+  castFailed(reason?: 'network' | 'format', code?: number): void;
   update(patch: Partial<EngineState>): void;
   ended(): void;
   error(error: PlayerError): void;
@@ -308,6 +308,10 @@ export interface PlayerState extends EngineState {
   markers: SkipMarker[];
   marker: SkipMarker | null;
   audioOffset: number;
+  /** Saved moments in this video, in order. */
+  bookmarks: Bookmark[];
+  /** The moment whose name is being changed. */
+  renaming: number | null;
   /** 0 to 1. */
   brightness: number;
   subtitleSearch: SubtitleSearchState;
@@ -326,6 +330,11 @@ export interface PlayerState extends EngineState {
   customControls: CustomControl[];
 }
 
+/** A moment the viewer saved. */
+export interface Bookmark { time: number; name?: string }
+/** The moments saved in one video. */
+export interface BookmarkEntry { key: string; title?: string; ref?: string; poster?: string; duration: number; /** When it last changed. */ at: number; marks: Bookmark[] }
+
 export interface PlayerEvents {
   play: void;
   pause: void;
@@ -337,6 +346,7 @@ export interface PlayerEvents {
   /** Fired about every 5s of playback, for "continue watching" rows. */
   progress: { item: MediaItem; time: number; duration: number };
   historychange: void;
+  bookmarkschange: void;
   /** A short message for the viewer. */
   notice: string;
   destroy: void;

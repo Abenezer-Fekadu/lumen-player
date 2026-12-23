@@ -15,6 +15,7 @@ const icons = {
   globe: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm6.900 6h-2.700a14 14 0 0 0-1.300-3.400A8 8 0 0 1 18.900 8zM12 4c.7 1 1.400 2.300 1.900 4h-3.800c.5-1.700 1.200-3 1.900-4zM4.300 14a8 8 0 0 1 0-4h3.200a17 17 0 0 0 0 4zm.8 2h2.700c.3 1.200.7 2.400 1.300 3.400A8 8 0 0 1 5.100 16zm2.700-8H5.100a8 8 0 0 1 4-3.400A14 14 0 0 0 7.800 8zM12 20c-.7-1-1.400-2.300-1.900-4h3.800c-.5 1.700-1.200 3-1.900 4zm2.400-6H9.600a15 15 0 0 1 0-4h4.800a15 15 0 0 1 0 4zm.5 5.400c.6-1 1-2.200 1.300-3.400h2.700a8 8 0 0 1-4 3.400zm1.600-5.400a17 17 0 0 0 0-4h3.200a8 8 0 0 1 0 4z',
   github: 'M12 2a10 10 0 0 0-3.160 19.490c.5.09.680-.220.680-.480v-1.700c-2.780.6-3.370-1.340-3.370-1.340-.450-1.160-1.110-1.470-1.110-1.470-.910-.620.070-.610.070-.610 1 .070 1.530 1.030 1.530 1.030.890 1.530 2.340 1.090 2.910.830.090-.650.350-1.090.630-1.340-2.220-.250-4.550-1.110-4.550-4.940 0-1.090.390-1.980 1.030-2.680-.1-.250-.450-1.270.1-2.640 0 0 .840-.270 2.750 1.020a9.600 9.600 0 0 1 5 0c1.910-1.290 2.750-1.020 2.750-1.020.550 1.370.2 2.390.1 2.640.640.7 1.030 1.590 1.030 2.680 0 3.840-2.340 4.690-4.570 4.930.360.310.680.920.680 1.850V21c0 .270.180.580.690.480A10 10 0 0 0 12 2z',
   bug: 'M12 3a4 4 0 0 0-3.900 3.100A6 6 0 0 0 7.300 7L5.700 5.400a1 1 0 0 0-1.400 1.400l2 2A7 7 0 0 0 6 11H4a1 1 0 0 0 0 2h2a7 7 0 0 0 .3 2.200l-2 2a1 1 0 0 0 1.400 1.400l1.600-1.600a6 6 0 0 0 9.400 0l1.600 1.600a1 1 0 0 0 1.400-1.400l-2-2A7 7 0 0 0 18 13h2a1 1 0 1 0 0-2h-2a7 7 0 0 0-.3-2.200l2-2a1 1 0 0 0-1.400-1.400L16.700 7a6 6 0 0 0-.8-.9A4 4 0 0 0 12 3zm-1 7a1 1 0 1 1 2 0v5a1 1 0 1 1-2 0z',
+  heart: 'M12 20.700a1.500 1.500 0 0 1-.9-.3C6.200 16.700 2.500 13.500 2.500 9.300A5.300 5.300 0 0 1 12 6.100a5.300 5.300 0 0 1 9.500 3.200c0 4.200-3.700 7.400-8.600 11.100a1.500 1.500 0 0 1-.9.3z',
   layers: 'M11.100 2.700a2 2 0 0 1 1.800 0l7.900 4.100a1 1 0 0 1 0 1.800l-7.900 4.100a2 2 0 0 1-1.800 0L3.200 8.600a1 1 0 0 1 0-1.800zM3.600 11.100a1 1 0 0 1 1.300-.4l7.100 3.700 7.100-3.700a1 1 0 0 1 .9 1.800l-7.100 3.700a2 2 0 0 1-1.800 0L4 12.500a1 1 0 0 1-.4-1.400zm0 4.300a1 1 0 0 1 1.300-.4l7.100 3.700 7.100-3.700a1 1 0 0 1 .9 1.800l-7.100 3.700a2 2 0 0 1-1.800 0L4 16.800a1 1 0 0 1-.4-1.400z',
   out: 'M9 6a1 1 0 0 0 0 2h5.600l-8.300 8.300a1 1 0 0 0 1.400 1.400L16 9.400V15a1 1 0 1 0 2 0V7a1 1 0 0 0-1-1z',
   trash: 'M9 2.5a1 1 0 0 0-1 1V5H4a1 1 0 0 0 0 2h.6l.9 12.200A3 3 0 0 0 8.500 22h7a3 3 0 0 0 3-2.800L19.400 7H20a1 1 0 1 0 0-2h-4V3.500a1 1 0 0 0-1-1zm1 2.500v-.5h4V5zM6.600 7h10.800l-.9 12.100a1 1 0 0 1-1 .9h-7a1 1 0 0 1-1-.9zM10 9.500a1 1 0 0 0-1 1v6a1 1 0 1 0 2 0v-6a1 1 0 0 0-1-1zm4 0a1 1 0 0 0-1 1v6a1 1 0 1 0 2 0v-6a1 1 0 0 0-1-1z',
@@ -82,8 +83,8 @@ export const Primary = ({ label, onPress }: { label: string; onPress: () => void
   <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [ui.primary, pressed && { opacity: 0.8 }]}><Text style={ui.primaryText}>{label}</Text></Pressable>
 );
 
-export const Chip = ({ icon, label, main, onPress }: { icon: Icon; label: string; main?: boolean; onPress: () => void }) => (
-  <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [ui.chip, main && { backgroundColor: c.accent }, pressed && { opacity: 0.7 }]}>
+export const Chip = ({ icon, label, main, snug, onPress }: { icon: Icon; label: string; main?: boolean; /** As wide as its words, instead of sharing the row. */ snug?: boolean; onPress: () => void }) => (
+  <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [ui.chip, snug && { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', minHeight: 42, paddingHorizontal: 14 }, main && { backgroundColor: c.accent }, pressed && { opacity: 0.7 }]}>
     <Glyph name={icon} size={18} color={main ? c.onAccent : c.ink} /><Text style={{ color: main ? c.onAccent : c.ink, fontSize: 15, fontWeight: '600' }}>{label}</Text>
   </Pressable>
 );
@@ -287,6 +288,29 @@ export const Fab = ({ icon, label, onPress }: { icon: Icon; label: string; onPre
     <Glyph name={icon} size={22} color={c.onAccent} /><Text style={ui.primaryText}>{label}</Text>
   </Pressable>
 );
+
+/** A page with nothing on it yet: a small fan of cards that opens once, what the page is for, and a way to begin. */
+export function Empty({ icons: [left, front, right], title, text, children }: { icons: [Icon, Icon, Icon]; title: string; text: string; children?: ReactNode }) {
+  const open = useRef(new Animated.Value(0)).current;
+  useEffect(() => { Animated.spring(open, { toValue: 1, friction: 6, tension: 50, useNativeDriver: true }).start(); }, [open]);
+  const card = (icon: Icon, side: -1 | 0 | 1) => (
+    <Animated.View key={side} style={{ position: 'absolute', width: 74, height: 96, borderRadius: 18, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: side ? c.line : 'transparent', backgroundColor: side ? c.raised : c.accent,
+      transform: [{ translateX: open.interpolate({ inputRange: [0, 1], outputRange: [0, side * 50] }) }, { translateY: side ? 8 : 0 }, { rotate: open.interpolate({ inputRange: [0, 1], outputRange: ['0deg', `${side * 13}deg`] }) }] }}>
+      <Glyph name={icon} size={side ? 24 : 32} color={side ? c.dim : c.onAccent} />
+    </Animated.View>
+  );
+  return (
+    <View style={{ alignItems: 'center', paddingTop: 44, paddingHorizontal: 12 }}>
+      <View accessible={false} style={{ width: 220, height: 128, alignItems: 'center', justifyContent: 'center' }}>
+        <View style={{ position: 'absolute', width: 128, height: 128, borderRadius: 64, backgroundColor: tint(c.accent, 0.1) }} />
+        {card(left, -1)}{card(right, 1)}{card(front, 0)}
+      </View>
+      <Text accessibilityRole="header" style={{ color: c.ink, fontSize: 19, fontWeight: '700', marginTop: 20, textAlign: 'center' }}>{title}</Text>
+      <Text style={[ui.text, { marginTop: 6, textAlign: 'center', maxWidth: 300 }]}>{text}</Text>
+      {children && <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 20 }}>{children}</View>}
+    </View>
+  );
+}
 
 /** The same function every time, running the latest version, so that rows do not have to be drawn again. */
 export function useStable<A extends unknown[], R>(run: (...a: A) => R): (...a: A) => R {

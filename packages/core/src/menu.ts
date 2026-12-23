@@ -1,17 +1,23 @@
+import type { ButtonName, ButtonPlace } from './config';
 import type { Player } from './player';
 import type { MediaItem, PlayerState } from './types';
 import { episodesOf } from './episodes';
 import { languageName, subtitleLanguages } from './languages';
 import { fitBadge, fitIcon, fits } from './fit';
 import type { IconName } from './icons';
-import { getSetting, matters, settingGroups, settingParts, withSetting, type SettingField } from './settings';
+import { getSetting, matters, offered, settingGroups, settingParts, withSetting, type SettingField } from './settings';
 import { fill, formatTime } from './util';
 
 /** Menus are described here once; each interface only decides how rows look. */
-export type MenuPage = 'root' | 'quality' | 'speed' | 'subtitles' | 'audio' | 'markers' | 'sleep' | 'fit' | 'cast' | 'rotation' | 'subtitleStyle' | 'episodes' | 'subtitleSearch' | 'subtitleLanguage' | 'customise';
+export type MenuPage = 'root' | 'quality' | 'speed' | 'subtitles' | 'audio' | 'markers' | 'sleep' | 'fit' | 'cast' | 'rotation' | 'subtitleStyle' | 'episodes' | 'subtitleSearch' | 'subtitleLanguage' | 'customise' | 'buttons' | 'bookmarks';
+/** A large button at the top of a menu. `on` makes it a switch. */
+export interface MenuTile { id: string; label: string; icon: IconName; on?: boolean; closes?: boolean; run(): void }
 export type MenuRow =
+  | { kind: 'tiles'; id: string; tiles: MenuTile[] }
+  /** A few answers, all in sight. */
+  | { kind: 'options'; id: string; label: string; icon?: IconName; options: { label: string; selected: boolean }[]; pick(index: number): void }
   | { kind: 'link'; id: string; label: string; value: string; page: MenuPage; icon?: IconName }
-  | { kind: 'choice'; id: string; label: string; detail?: string; selected: boolean; busy?: boolean; icon?: IconName; badge?: string; /** A small picture, empty when there is none. Rows without this field have no place for one. */ picture?: string; /** The menu is done after this. */ closes?: boolean; select(): void; /** Where to go after choosing. */ page?: MenuPage }
+  | { kind: 'choice'; id: string; label: string; detail?: string; selected: boolean; busy?: boolean; icon?: IconName; badge?: string; /** A small picture, empty when there is none. Rows without this field have no place for one. */ picture?: string; /** The menu is done after this. */ closes?: boolean; select(): void; /** Where to go after choosing. */ page?: MenuPage; /** Small buttons at the end of the row. */ extras?: { icon: IconName; label: string; run(): void }[] }
   | { kind: 'action'; id: string; label: string; value?: string; icon?: IconName; closes?: boolean; run(): void }
   | { kind: 'note'; id: string; text: string }
   /** The name of the rows that follow. */
@@ -19,14 +25,14 @@ export type MenuRow =
   /** A line of subtitles as it looks now. */
   | { kind: 'sample'; id: string; text: string }
   | { kind: 'colours'; id: string; label: string; colours: { value: string; name: string; selected: boolean }[]; pick(value: string): void }
-  | { kind: 'input'; id: string; label: string; value: string; button: string; submit(value: string): void }
-  | { kind: 'toggle'; id: string; label: string; on: boolean; toggle(): void }
+  | { kind: 'input'; id: string; label: string; value: string; button: string; /** Nothing is an answer too. */ empty?: boolean; submit(value: string): void }
+  | { kind: 'toggle'; id: string; label: string; icon?: IconName; on: boolean; toggle(): void }
   | { kind: 'stepper'; id: string; label: string; value: string; icon?: IconName; decrease(): void; increase(): void };
 
 export function menuTitle(player: Player, page: MenuPage): string {
   const l = player.labels;
   return { root: l.settings, quality: l.quality, speed: l.speed, subtitles: l.subtitles, audio: l.audio,
-    markers: l.markers, sleep: l.sleep, fit: l.fit, cast: l.cast, rotation: l.rotation, subtitleStyle: l.subtitleStyle, episodes: isSeries(player.getState().playlist) ? l.episodes : l.upNext, customise: l.customise, subtitleSearch: l.findSubtitles, subtitleLanguage: l.language }[page];
+    markers: l.markers, sleep: l.sleep, fit: l.fit, cast: l.cast, rotation: l.rotation, subtitleStyle: l.subtitleStyle, episodes: isSeries(player.getState().playlist) ? l.episodes : l.upNext, customise: l.customise, buttons: l.buttons, bookmarks: l.bookmarks, subtitleSearch: l.findSubtitles, subtitleLanguage: l.language }[page];
 }
 /** Where "back" goes from a page. */
 export const menuParent = (page: MenuPage): MenuPage =>
@@ -44,7 +50,8 @@ export const offersEpisodes = (player: Player) => player.config.controls.episode
 /** Whether there is anything to show for subtitles: tracks, or ways to add them. */
 export const offersSubtitles = (player: Player) =>
   player.config.controls.subtitles && (player.getState().textTracks.length > 0 || !!player.config.files?.pick || !!player.config.subtitleProvider);
-export const offersAudio = (player: Player) => player.config.controls.audio && (player.getState().audioTracks.length > 1 || player.canAddAudio);
+export const offersAudio = (player: Player) => player.config.controls.audio && (player.getState().audioTracks.length > 1 || player.canAddAudio || !!player.engine.tunes);
+export const offersBookmarks = (player: Player) => player.config.controls.bookmarks && !player.getState().isLive;
 
 export const offersCast = (player: Player) => player.config.controls.cast && !!player.engine.cast && player.getState().cast.available;
 /** Whether there is a picture here that can be saved. */
@@ -52,25 +59,30 @@ export const offersSnapshot = (player: Player) => player.config.controls.snapsho
 /** The engine can turn a player that fills the screen. */
 const turns = (player: Player) => player.engine.name === 'expo-video';
 
+const signs: Record<string, IconName> = {
+  'audio.equaliser': 'bars', 'audio.channels': 'headphones', 'audio.boost': 'volume', 'audio.level': 'sliders', 'audio.skipSilence': 'next',
+  seekStep: 'forward', seekBackStep: 'back', 'gestures.longPressRate': 'speed', 'gestures.doubleTapSeek': 'next', 'layout.sliderShade': 'sun', hideDelay: 'clock', 'layout.buttonLabels': 'letters', 'layout.seekButtons': 'play',
+};
 /** A row that changes one of the settings. */
 function settingRow(player: Player, f: SettingField): MenuRow {
-  const now = getSetting(player.config, f.path), set = (v: unknown) => player.configure(withSetting({}, f.path, v)), id = f.path, { label } = f;
-  if (f.type === 'toggle') return { kind: 'toggle', id, label, on: now === true, toggle: () => set(!now) };
+  const now = getSetting(player.config, f.path), set = (v: unknown) => player.configure(withSetting({}, f.path, v)), id = f.path, { label } = f, icon = f.icon ?? signs[f.path];
+  if (f.type === 'toggle') return { kind: 'toggle', id, icon, label, on: now === true, toggle: () => set(!now) };
   if (f.type === 'color') return { kind: 'colours', id, label, colours: f.presets.map((value, i) => ({ value, name: f.names?.[i] ?? value, selected: value === now })), pick: set };
   if (f.type === 'range') {
     const step = (d: number) => set(Math.min(f.max, Math.max(f.min, Math.round((Number(now) + d * f.step) * 100) / 100)));
-    return { kind: 'stepper', id, label, value: `${Math.round(Number(now) * 100)}%`, decrease: () => step(-1), increase: () => step(1) };
+    return { kind: 'stepper', id, icon, label, value: `${Math.round(Number(now) * 100)}%`, decrease: () => step(-1), increase: () => step(1) };
   }
-  const { options } = f, at = options.findIndex(([, v]) => v === now), go = (d: number) => set(options[(Math.max(0, at) + d + options.length) % options.length][1]);
-  return { kind: 'stepper', id, label, value: options[at]?.[0] ?? String(now), decrease: () => go(-1), increase: () => go(1) };
+  // A value of the app's own is shown too, next to the usual ones.
+  const options = f.options.some(([, v]) => v === now) ? f.options : [...f.options, [String(now), now] as [string, unknown]];
+  return { kind: 'options', id, icon, label, options: options.map(([name, v]) => ({ label: name, selected: v === now })), pick: (i) => set(options[i][1]) };
 }
 /** Rows under a heading, or nothing when there are none. */
 const section = (id: string, text: string, rows: MenuRow[]): MenuRow[] => (rows.length ? [{ kind: 'heading', id, text }, ...rows] : []);
 /** What viewers want to change without leaving the video. */
-const handy = ['seekStep', 'seekBackStep', 'gestures.longPressRate', 'gestures.doubleTapSeek', 'layout.seekButtons', 'layout.sliderShade', 'hideDelay'];
+const handy = ['seekStep', 'seekBackStep', 'gestures.longPressRate', 'gestures.doubleTapSeek', 'layout.sliderShade', 'hideDelay'];
 
 /** For the ears, in the menu for audio. */
-const sounds = ['audio.equaliser', 'audio.boost', 'audio.level', 'audio.skipSilence'];
+const sounds = ['audio.channels', 'audio.equaliser', 'audio.boost', 'audio.level', 'audio.skipSilence'];
 
 const signed = (n: number) => `${n > 0 ? '+' : ''}${n.toFixed(2)} s`;
 
@@ -84,48 +96,59 @@ export function menuRows(player: Player, page: MenuPage): MenuRow[] {
 
   switch (page) {
     case 'root': {
-      const rows: MenuRow[] = [];
-      const quality = s.qualities.find((q) => q.id === s.qualityId);
-      if (c.quality && s.qualities.length > 1)
-        rows.push({
-          kind: 'link', id: 'quality', page: 'quality', label: l.quality,
-          value: quality ? height(quality.height) : s.activeHeight ? `${l.auto} · ${s.activeHeight}p` : l.auto,
-        });
-      if (c.speed) rows.push({ kind: 'link', id: 'speed', page: 'speed', label: l.speed, value: speedLabel(player, s.rate) });
-      if (offersAudio(player))
-        rows.push({
-          kind: 'link', id: 'audio', page: 'audio', label: l.audio,
-          value: s.audioTracks.find((t) => t.id === s.audioTrackId)?.label ?? '',
-        });
-      if (offersSubtitles(player))
-        rows.push({
-          kind: 'link', id: 'subtitles', page: 'subtitles', label: l.subtitles,
-          value: s.textTracks.find((t) => t.id === s.textTrackId)?.label ?? l.off,
-        });
-      if (c.fit && !s.audioOnly) rows.push({ kind: 'link', id: 'fit', page: 'fit', label: l.fit, value: l.fits[s.fit] });
-      if (offersCast(player)) rows.push({ kind: 'link', id: 'cast', page: 'cast', label: l.cast, value: s.cast.device ?? '' });
-      if (c.skipMarkers && c.editMarkers && s.duration > 0 && !s.isLive)
-        rows.push({ kind: 'link', id: 'markers', page: 'markers', label: l.markers, value: player.config.autoSkip ? l.auto : '' });
-      if (player.engine.features.brightness && c.brightness)
-        rows.push({
-          kind: 'stepper', id: 'brightness', label: l.brightness, value: `${Math.round(s.brightness * 100)}%`,
-          decrease: () => player.setBrightness(player.getState().brightness - 0.1), increase: () => player.setBrightness(player.getState().brightness + 0.1),
-        });
-      if (c.sleep)
-        rows.push({
-          kind: 'link', id: 'sleep', page: 'sleep', label: l.sleep,
-          value: s.sleep === null ? l.off : s.sleep === 'end' ? l.endOfVideo : fill(l.sleepLeft, player.sleepLeft ?? 0),
-        });
-      if (turns(player)) rows.push({ kind: 'link', id: 'rotation', page: 'rotation', label: l.rotation, value: l.rotations[player.config.rotation] });
-      if (player.engine.setPicture) rows.push({ kind: 'toggle', id: 'audioOnly', label: l.audioOnly, on: s.audioOnly, toggle: () => player.setAudioOnly(!s.audioOnly) });
-      if (c.pip && player.engine.features.pip && !s.audioOnly) rows.push({ kind: 'action', id: 'pip', label: l.pip, closes: true, run: () => void Promise.resolve(player.setPip(true)).catch(() => {}) });
-      if (!s.audioOnly) rows.push({ kind: 'toggle', id: 'ambient', label: l.ambient, on: player.config.ambient, toggle: () => player.configure({ ambient: !player.config.ambient }) });
-      rows.push({ kind: 'link', id: 'customise', page: 'customise', label: l.customise, value: '' });
-      rows.push({
-        kind: 'toggle', id: 'saver', label: l.batterySaver, on: s.powerSave,
-        toggle: () => player.configure({ power: { saver: s.powerSave ? 'off' : 'on' } }),
+      const quality = s.qualities.find((q) => q.id === s.qualityId), tiles: MenuTile[] = [], hear: MenuRow[] = [], see: MenuRow[] = [], play: MenuRow[] = [];
+      if (player.engine.setPicture) tiles.push({ id: 'audioOnly', icon: 'headphones', label: l.audioOnly, on: s.audioOnly, run: () => player.setAudioOnly(!s.audioOnly) });
+      if (!s.audioOnly) tiles.push({ id: 'ambient', icon: 'bulb', label: l.ambient, on: player.config.ambient, run: () => player.configure({ ambient: !player.config.ambient }) });
+      tiles.push({ id: 'saver', icon: 'battery', label: l.batterySaver, on: s.powerSave, run: () => player.configure({ power: { saver: s.powerSave ? 'off' : 'on' } }) });
+      if (c.pip && player.engine.features.pip && !s.audioOnly) tiles.push({ id: 'pip', icon: 'pip', label: l.pip, closes: true, run: () => void Promise.resolve(player.setPip(true)).catch(() => {}) });
+
+      if (offersBookmarks(player)) play.push({ kind: 'link', id: 'bookmarks', icon: 'bookmark', page: 'bookmarks', label: l.bookmarks, value: s.bookmarks.length ? String(s.bookmarks.length) : '' });
+      if (c.speed) play.push({ kind: 'link', id: 'speed', icon: 'speed', page: 'speed', label: l.speed, value: speedLabel(player, s.rate) });
+      if (c.sleep) play.push({
+        kind: 'link', id: 'sleep', icon: 'moon', page: 'sleep', label: l.sleep,
+        value: s.sleep === null ? l.off : s.sleep === 'end' ? l.endOfVideo : fill(l.sleepLeft, player.sleepLeft ?? 0),
       });
-      return rows;
+      if (c.skipMarkers && c.editMarkers && s.duration > 0 && !s.isLive) play.push({ kind: 'link', id: 'markers', icon: 'next', page: 'markers', label: l.markers, value: player.config.autoSkip ? l.auto : '' });
+
+      if (offersAudio(player)) hear.push({ kind: 'link', id: 'audio', icon: 'audio', page: 'audio', label: l.audio, value: s.audioTracks.find((t) => t.id === s.audioTrackId)?.label ?? '' });
+      if (offersSubtitles(player)) hear.push({ kind: 'link', id: 'subtitles', icon: 'subtitles', page: 'subtitles', label: l.subtitles, value: s.textTracks.find((t) => t.id === s.textTrackId)?.label ?? l.off });
+
+      if (c.quality && s.qualities.length > 1) see.push({
+        kind: 'link', id: 'quality', icon: 'quality', page: 'quality', label: l.quality,
+        value: quality ? height(quality.height) : s.activeHeight ? `${l.auto} · ${s.activeHeight}p` : l.auto,
+      });
+      if (c.fit && !s.audioOnly) see.push({ kind: 'link', id: 'fit', icon: fitIcon(s.fit), page: 'fit', label: l.fit, value: l.fits[s.fit] });
+      if (turns(player)) see.push({ kind: 'link', id: 'rotation', icon: 'rotate', page: 'rotation', label: l.rotation, value: l.rotations[player.config.rotation] });
+      if (player.engine.features.brightness && c.brightness) see.push({
+        kind: 'stepper', id: 'brightness', icon: 'sun', label: l.brightness, value: `${Math.round(s.brightness * 100)}%`,
+        decrease: () => player.setBrightness(player.getState().brightness - 0.1), increase: () => player.setBrightness(player.getState().brightness + 0.1),
+      });
+      if (offersCast(player)) see.push({ kind: 'link', id: 'cast', icon: 'cast', page: 'cast', label: l.cast, value: s.cast.device ?? '' });
+      return [
+        { kind: 'tiles', id: 'tiles', tiles },
+        ...section('#play', l.watching, play), ...section('#hear', `${l.audio} · ${l.subtitles}`, hear), ...section('#see', l.picture, see),
+        ...section('#player', l.player, [
+          { kind: 'link', id: 'buttons', icon: 'sliders', page: 'buttons', label: l.buttons, value: '' },
+          { kind: 'link', id: 'customise', icon: 'settings', page: 'customise', label: l.customise, value: '' },
+        ]),
+      ];
+    }
+    case 'buttons': {
+      const [look, places] = settingParts(settingGroups.find((g) => g.title === 'Buttons')!);
+      const here = (f: SettingField) => offered(f, player.engine.name === 'expo-video' ? 'android' : 'web');
+      return [look, places].flatMap((part) => section(`#${part.title}`, part.title, part.fields.filter(here).map((f) => settingRow(player, f))));
+    }
+    case 'bookmarks': {
+      const long = s.duration >= 3600;
+      return [
+        ...(s.isLive || !(s.duration > 0) ? [] : [{ kind: 'action', id: 'addBookmark', icon: 'bookmarkAdd', label: l.addBookmark, run: () => player.addBookmark() } satisfies MenuRow]),
+        ...(s.bookmarks.length ? section('#saved', l.saved, s.bookmarks.map((b): MenuRow => (b.time === s.renaming
+          ? { kind: 'input', id: `name:${b.time}`, label: l.bookmarkName, value: b.name ?? '', button: l.save, empty: true, submit: (name) => player.nameBookmark(b.time, name) }
+          : {
+            kind: 'choice', id: `at:${b.time}`, icon: 'bookmark', label: b.name ?? formatTime(b.time, long), detail: b.name ? formatTime(b.time, long) : undefined, selected: false, closes: true, select: () => player.seek(b.time),
+            extras: [{ icon: 'edit', label: l.rename, run: () => player.renameBookmark(b.time) }, { icon: 'trash', label: l.remove, run: () => player.removeBookmark(b.time) }],
+          }))) : [{ kind: 'note', id: 'hint', text: l.noBookmarks } satisfies MenuRow]),
+      ];
     }
     case 'episodes':
       return s.playlist.map((item, i): MenuRow => ({
@@ -203,11 +226,11 @@ export function menuRows(player: Player, page: MenuPage): MenuRow[] {
       const intro = s.markers.find((m) => m.kind === 'intro'), outro = s.markers.find((m) => m.kind === 'credits');
       const long = s.duration >= 3600, show = (n?: number) => (n === undefined ? '' : formatTime(n, long));
       return [
-        { kind: 'toggle', id: 'autoSkip', label: l.autoSkip, on: player.config.autoSkip, toggle: () => player.configure({ autoSkip: !player.config.autoSkip }) },
-        { kind: 'action', id: 'introStart', label: l.introStart, value: show(intro?.start), run: () => player.setMark('introStart') },
-        { kind: 'action', id: 'introEnd', label: l.introEnd, value: show(intro?.end), run: () => player.setMark('introEnd') },
-        { kind: 'action', id: 'outro', label: l.outroStart, value: show(outro?.start), run: () => player.setMark('outro') },
-        ...(player.hasMarks ? [{ kind: 'action', id: 'clear', label: l.clearMarkers, run: () => player.setMark(null) } satisfies MenuRow] : []),
+        { kind: 'toggle', id: 'autoSkip', icon: 'forward', label: l.autoSkip, on: player.config.autoSkip, toggle: () => player.configure({ autoSkip: !player.config.autoSkip }) },
+        { kind: 'action', id: 'introStart', icon: 'play', label: l.introStart, value: show(intro?.start), run: () => player.setMark('introStart') },
+        { kind: 'action', id: 'introEnd', icon: 'next', label: l.introEnd, value: show(intro?.end), run: () => player.setMark('introEnd') },
+        { kind: 'action', id: 'outro', icon: 'replay', label: l.outroStart, value: show(outro?.start), run: () => player.setMark('outro') },
+        ...(player.hasMarks ? [{ kind: 'action', id: 'clear', icon: 'trash', label: l.clearMarkers, run: () => player.setMark(null) } satisfies MenuRow] : []),
         { kind: 'note', id: 'hint', text: l.markersHint },
       ];
     }
@@ -285,5 +308,30 @@ export function markerAction(player: Player): { label: string; run(): void } | n
 /** What a menu depends on; interfaces redraw an open menu when it changes. */
 export const menuState = (s: PlayerState) => [
   s.qualities, s.qualityId, s.activeHeight, s.rate, s.audioTracks, s.audioTrackId, s.audioOffset, s.textTracks, s.textTrackId, s.textOffset, s.textScale,
-  s.powerSave, s.volume, s.muted, s.markers, s.brightness, s.sleep, s.subtitleSearch, s.duration > 0, s.playlist, s.index, s.fit, s.cast, s.audioOnly, s.sleepAt && Math.ceil((s.sleepAt - Date.now()) / 60_000),
+  s.powerSave, s.volume, s.muted, s.markers, s.brightness, s.sleep, s.subtitleSearch, s.duration > 0, s.playlist, s.index, s.fit, s.bookmarks, s.renaming, s.cast, s.audioOnly, s.sleepAt && Math.ceil((s.sleepAt - Date.now()) / 60_000),
 ];
+
+/** One of the buttons whose place the viewer can choose. `page` opens a menu; the rest is up to the interface. */
+export interface PlayerButton { name: ButtonName; icon: IconName; label: string; short: string; badge?: string; active?: boolean; page?: MenuPage }
+export const buttonOrder: ButtonName[] = ['cast', 'sleep', 'snapshot', 'bookmarks', 'pip', 'speed', 'subtitles', 'audio', 'lock', 'fit', 'episodes', 'settings', 'fullscreen'];
+
+/** The buttons for one row of the player, in order. */
+export function playerButtons(player: Player, place: ButtonPlace): PlayerButton[] {
+  const s = player.getState(), { labels: l, config } = player, c = config.controls, left = player.sleepLeft;
+  const all: Record<ButtonName, Omit<PlayerButton, 'name' | 'short'> | false> = {
+    cast: offersCast(player) && { icon: 'cast', label: s.cast.device ? fill(l.casting, s.cast.device) : s.cast.status === 'on' ? l.castingHere : l.cast, active: s.cast.status === 'on', page: 'cast' },
+    sleep: c.sleep && { icon: 'moon', label: left === null ? l.sleep : `${l.sleep}, ${fill(l.sleepLeft, left)}`, active: s.sleep !== null, page: 'sleep' },
+    snapshot: offersSnapshot(player) && { icon: 'camera', label: l.snapshot },
+    bookmarks: offersBookmarks(player) && { icon: 'bookmark', label: l.bookmarks, page: 'bookmarks' },
+    pip: c.pip && player.engine.features.pip && !s.audioOnly && { icon: 'pip', label: l.pip, active: s.pip },
+    speed: c.speed && { icon: 'speed', label: `${l.speed}: ${speedLabel(player, s.rate)}`, active: s.rate !== 1, page: 'speed' },
+    subtitles: offersSubtitles(player) && { icon: 'subtitles', label: l.subtitles, active: s.textTrackId !== null, page: 'subtitles' },
+    audio: offersAudio(player) && { icon: 'audio', label: l.audio, page: 'audio' },
+    lock: c.lock && { icon: 'lock', label: l.lock },
+    fit: c.fit && !s.audioOnly && { icon: fitIcon(s.fit), badge: fitBadge(s.fit), label: `${l.fit}: ${l.fits[s.fit]}`, active: s.fit !== 'contain' },
+    episodes: offersEpisodes(player) && { icon: 'list', label: l.episodes, page: 'episodes' },
+    settings: c.settings && { icon: 'settings', label: l.settings, page: 'root' },
+    fullscreen: c.fullscreen && { icon: s.fullscreen ? 'exitFullscreen' : 'fullscreen', label: s.fullscreen ? l.exitFullscreen : l.fullscreen },
+  };
+  return buttonOrder.flatMap((name) => { const b = all[name]; return b && config.layout.buttons[name] === place ? [{ ...b, name, short: l.short[name] }] : []; });
+}

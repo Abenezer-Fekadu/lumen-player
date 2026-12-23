@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.5.0",
+    "lines": [
+      "Bookmarks: save a moment, give it a name, and go back to it from the list or the timeline. The History tab has a page with the bookmarks of all videos. Hold the bookmark button to save a moment at once.",
+      "Audio channels: stereo, mono, only the left or the right side in both ears, or the sides swapped. In the player's audio menu, and in the settings under Audio.",
+      "Buttons: choose for each one whether it is at the top, at the bottom or hidden, and show names under the icons. In the player under Settings > Buttons, and in the app's settings. There is a button for the speed too. Hold any button in the player to open these choices while the video goes on.",
+      "The settings in the player have a new design: switches on top, then rows in groups with icons, words and values in line. Choices show all their answers at once.",
+      "Playlists: the empty page shows what it is for, with Watch later, Favourites and Music to start from in one tap.",
+      "Held sideways, the controls use the whole width. The camera no longer pushes them aside, and the phone's own buttons step out of the way until you swipe.",
+      "The seconds stand in the middle of the skip buttons.",
+      "Casting: when a TV refuses a file, the app tries other ways to hand it over before it gives up and the TV goes back to its home screen. If nothing works, it says why: the TV could not reach the phone, or cannot play that kind of file."
+    ]
+  },
+  {
     "version": "0.4.0",
     "lines": [
       "Music has a screen of its own: the cover as a square or a turning disc, its colours behind it, and a few large buttons. Videos played as sound only use it too.",

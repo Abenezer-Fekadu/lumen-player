@@ -73,6 +73,16 @@ export function Settings({ player, phone, onTheme, onChange, onReset, updates, o
   };
   const field = (f: SettingField, i: number) => {
     const line = i > 0 && { borderTopWidth: 1, borderTopColor: c.line }, now = getSetting(player.config, f.path);
+    if (f.type === 'select' && f.chips) return (
+      <View key={f.path} accessibilityRole="radiogroup" accessibilityLabel={f.label} style={[s.row, line]}>
+        {f.icon && <Glyph name={f.icon} size={20} color={c.accent} />}<Text style={[s.label, { flex: 1 }]}>{f.label}</Text>
+        <View style={s.parts}>{f.options.map(([label, value]) => (
+          <Pressable key={label} accessibilityRole="radio" accessibilityLabel={`${f.label}: ${label}`} accessibilityState={{ checked: value === now }} onPress={() => set(f.path, value)} style={[s.part, value === now && { backgroundColor: c.accent }]}>
+            <Text maxFontSizeMultiplier={1.15} style={{ color: value === now ? c.onAccent : c.dim, fontSize: 13, fontWeight: '600' }}>{label}</Text>
+          </Pressable>
+        ))}</View>
+      </View>
+    );
     if (f.type === 'select') return (
       <Pressable key={f.path} accessibilityRole="button" accessibilityLabel={f.label} onPress={() => setChoosing(f)} style={({ pressed }) => [s.row, line, pressed && { backgroundColor: c.raised }]}><Text style={s.label}>{f.label}</Text>{control(f)}</Pressable>
     );
@@ -209,6 +219,8 @@ const s = themed(() => StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, minHeight: 58, paddingHorizontal: 16 },
   tall: { paddingHorizontal: 16, paddingVertical: 15 },
   label: { color: c.ink, fontSize: 16, flexShrink: 1 },
+  parts: { flexDirection: 'row', padding: 3, borderRadius: 12, backgroundColor: c.raised },
+  part: { height: 32, justifyContent: 'center', paddingHorizontal: 9, borderRadius: 9 },
   value: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1 },
   swatches: { flexDirection: 'row', flexWrap: 'wrap', gap: 1, paddingTop: 10, marginLeft: -4 },
   swatch: { width: 40, height: 40, borderRadius: 20, borderWidth: 2.5, alignItems: 'center', justifyContent: 'center' },

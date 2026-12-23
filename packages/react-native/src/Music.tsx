@@ -8,7 +8,7 @@ import { ActivityIndicator, Animated, AppState, BackHandler, Easing, KeyboardAvo
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { media } from './media';
 import { useStill } from './Still';
-import { Icon, usePlayerState, type Pad } from './VideoPlayer';
+import { Icon, Seconds, usePlayerState, type Pad } from './VideoPlayer';
 
 const onPhone = (uri = '') => /^(content|file):/.test(uri);
 
@@ -88,8 +88,7 @@ export function Music({ player, pad, busy, showsPicture, onMenu, onClose }: { pl
   const ink = theme.foreground, font = theme.fontFamily ?? undefined;
   const button = (icon: string, label: string, run: () => void, { size = 26, active = false, off = false, badge = 0 } = {}) => (
     <Pressable key={label} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: off, selected: active }} disabled={off} hitSlop={6} onPress={run} style={({ pressed }) => [m.button, { opacity: off ? 0.3 : pressed ? 0.5 : 1 }]}>
-      <Icon path={icon} size={size} color={active ? theme.accent : ink} />
-      {badge > 0 && <Text allowFontScaling={false} style={{ position: 'absolute', top: 24 - size * 0.06, fontSize: size * 0.27, fontWeight: '700', color: ink }}>{badge}</Text>}
+      <View style={{ width: size, height: size }}><Icon path={icon} size={size} color={active ? theme.accent : ink} />{badge > 0 && <Seconds text={String(badge)} size={size} color={ink} />}</View>
     </Pressable>
   );
   const room = wide ? Math.min(height - pad.top - pad.bottom - 90, width * 0.4) : Math.min(width - 56, height * 0.42);

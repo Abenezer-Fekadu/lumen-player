@@ -471,7 +471,7 @@ describe('phones and rooms', () => {
     const t = setup();
     const row = (id: string) => menuRows(t.player, 'subtitleStyle').find((r) => r.id === id)!;
     const edge = row('subtitles.edge');
-    if (edge.kind === 'stepper') edge.increase();
+    if (edge.kind === 'options') edge.pick(1);
     expect(t.player.config.subtitles).toMatchObject({ edge: 'shadow', color: '#ffffff' });
     const height = row('subtitles.position');
     if (height.kind === 'stepper') { for (let i = 0; i < 20; i++) { const r = row('subtitles.position'); if (r.kind === 'stepper') r.increase(); } }
@@ -481,11 +481,12 @@ describe('phones and rooms', () => {
     const t = setup({ seekStep: 30 });
     expect([stepOf(t.player.config, -1), stepOf(t.player.config, 1)]).toEqual([30, 30]);
     const back = menuRows(t.player, 'customise').find((r) => r.id === 'seekBackStep')!;
-    expect(back).toMatchObject({ kind: 'stepper', value: 'Same as forward' });
-    if (back.kind === 'stepper') { back.increase(); }
+    expect(back).toMatchObject({ kind: 'options' });
+    if (back.kind === 'options') { expect(back.options.find((o) => o.selected)?.label).toBe('Same as forward'); back.pick(1); }
     expect([stepOf(t.player.config, -1), stepOf(t.player.config, 1)]).toEqual([3, 30]);
     t.player.configure({ seekStep: 12 });
-    expect(menuRows(t.player, 'customise')[0]).toMatchObject({ value: '12' });
+    const forward = menuRows(t.player, 'customise')[0];
+    expect(forward.kind === 'options' && forward.options.find((o) => o.selected)).toMatchObject({ label: '12' });
   });
   it('colours what is behind and around the letters', () => {
     const t = setup(), row = (id: string) => menuRows(t.player, 'subtitleStyle').find((r) => r.id === id)!;

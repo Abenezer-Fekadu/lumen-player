@@ -7,7 +7,7 @@ import { infoOf, qualityOf, useInfo, useView, type Field } from './view';
 import { useLook } from './theme';
 import { c, HeadThumb, LongList, Option, Row, Sheet, TextButton, ui, useStable, type Tag } from './ui';
 
-export type Play = (list: Entry[], entry: Entry, options?: { near?: Near[]; place?: Place; fromStart?: boolean; audioOnly?: boolean; /** Where the other episodes of a series may be, when the list is not an order of its own. */ pool?: Entry[] }) => void;
+export type Play = (list: Entry[], entry: Entry, options?: { near?: Near[]; place?: Place; fromStart?: boolean; /** Seconds to begin at. */ at?: number; audioOnly?: boolean; /** Where the other episodes of a series may be, when the list is not an order of its own. */ pool?: Entry[] }) => void;
 export type Seen = Map<string, HistoryEntry>;
 
 const isLink = (e: Entry) => /^https?:/.test(e.ref);
@@ -43,7 +43,7 @@ const NONE: Place[] = [];
 /** Folders first, then videos with a preview, their length, and where each one stopped. */
 export function FileList({ places = NONE, entries, near, place, tools, seen, play, onPlace, addTo, more, refresh, header, empty, extra, ordered }: {
   places?: Place[]; entries: Entry[]; near?: Near[]; place?: Place; tools: Tools; seen: Seen; play: Play; onPlace?: (p: Place) => void;
-  forget: (key: string) => void; more: Actions; addTo?: (entry: Entry) => void; refresh?: () => Promise<void>; header?: ReactElement; empty: string;
+  forget: (key: string) => void; more: Actions; addTo?: (entry: Entry) => void; refresh?: () => Promise<void>; header?: ReactElement; /** Words, or a whole picture, for a list without files. */ empty: ReactNode;
   /** The viewer chose this order, so it is played as it is. */
   ordered?: boolean;
   /** More choices for a file, shown with its details. */
@@ -73,7 +73,7 @@ export function FileList({ places = NONE, entries, near, place, tools, seen, pla
             )}
           </>
         )}
-        ListEmptyComponent={<Text style={[ui.text, { paddingVertical: 12 }]}>{narrowed ? 'Nothing here matches.' : empty}</Text>}
+        ListEmptyComponent={!narrowed && typeof empty !== 'string' ? <>{empty}</> : <Text style={[ui.text, { paddingVertical: 12 }]}>{narrowed ? 'Nothing here matches.' : empty}</Text>}
         renderItem={draw} />
       {tools.sheet}
       {about && (

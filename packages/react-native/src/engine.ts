@@ -127,7 +127,7 @@ export class ExpoVideoEngine implements MediaEngine {
     const mode = others === 'mix' ? 'mixWithOthers' : others === 'lower' ? 'duckOthers' : 'auto';
     if (p.audioMixingMode !== mode) p.audioMixingMode = mode;
     // Two players that each leave out silence would not stay together, and a picture would jump.
-    const next = { equaliser: sound.equaliser, boost: sound.boost, level: sound.level, unplug: sound.unplug, skipSilence: skipSilence && (!this.picture || this.music) && !this.others.size };
+    const next = { equaliser: sound.equaliser, boost: sound.boost, level: sound.level, unplug: sound.unplug, channels: sound.channels, skipSilence: skipSilence && (!this.picture || this.music) && !this.others.size };
     const text = JSON.stringify(next);
     if (this.tuned.get(p) === text) return;
     this.tuned.set(p, text);

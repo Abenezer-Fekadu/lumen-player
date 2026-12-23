@@ -1,14 +1,14 @@
-import { defaultLabels, type PlayerConfig } from './config';
+import { defaultLabels, type ButtonName, type PlayerConfig } from './config';
 import { fits } from './fit';
 import type { IconName } from './icons';
 import { subtitleLanguages } from './languages';
 
 /** A settings screen as data, so each app only decides how a row looks. Paths point into `PlayerConfig`. */
-export type SettingField = { path: string; label: string; /** Leave it out elsewhere. */ on?: 'native' | 'android'; /** A heading above this one and those that follow. */ part?: string; /** Does nothing while this other setting has this value. */ unless?: [path: string, value: unknown] } & (
+export type SettingField = { path: string; label: string; /** Leave it out elsewhere. */ on?: 'native' | 'android' | 'web'; icon?: IconName; /** A heading above this one and those that follow. */ part?: string; /** Does nothing while this other setting has this value. */ unless?: [path: string, value: unknown] } & (
   | { type: 'toggle' }
   | { type: 'color'; presets: string[]; /** Read out, and shown where there is no room for the colours. */ names?: string[] }
   | { type: 'range'; min: number; max: number; step: number }
-  | { type: 'select'; options: [label: string, value: unknown][] });
+  | { type: 'select'; options: [label: string, value: unknown][]; /** Few and short: all of them can be shown at once. */ chips?: boolean });
 /** One section of the settings, with a page of its own on phones. */
 export interface SettingGroup { title: string; about: string; icon: IconName; fields: SettingField[] }
 
@@ -18,6 +18,8 @@ const steps = [3, 5, 10, 15, 20, 30, 45, 60, 90];
 /** For letters, what is behind them, and their edge. */
 const shades: [string, string][] = [['#000000', 'Black'], ['#ffffff', 'White'], ['#20304f', 'Navy'], ['#3a1f52', 'Purple'], ['#5a1620', 'Wine'], ['#143d2a', 'Forest'], ['#5b5f66', 'Grey']];
 const toggle = (path: string, label: string, part?: string): SettingField => ({ path, label, type: 'toggle', ...(part && { part }) });
+const place = (name: ButtonName, label: string, icon: IconName, more: { part?: string; on?: 'native' } = {}): SettingField =>
+  ({ path: `layout.buttons.${name}`, label, icon, type: 'select', chips: true, options: [['Top', 'top'], ['Bottom', 'bottom'], ['Hidden', 'off']], ...more });
 
 export const settingGroups: SettingGroup[] = [
   { title: 'Playback', about: 'Skipping, resuming, languages', icon: 'play', fields: [
@@ -32,12 +34,13 @@ export const settingGroups: SettingGroup[] = [
     { path: 'preferredAudioLanguage', part: 'Languages', label: 'Audio language', type: 'select', options: languages },
     { path: 'preferredTextLanguage', label: 'Subtitle language', type: 'select', options: languages },
   ] },
-  { title: 'Audio', about: 'Sound only, equaliser, headphones', icon: 'audio', fields: [
+  { title: 'Audio', about: 'Sound only, channels, equaliser', icon: 'audio', fields: [
     { ...toggle('audio.only', 'Open videos as sound only', 'Sound only'), on: 'android' },
     { ...toggle('audio.background', 'Keep playing when I leave the app'), on: 'android' },
     { ...toggle('audio.skipSilence', 'Skip silent parts'), on: 'android' },
     { path: 'audio.cover', part: 'Music', label: 'Cover', type: 'select', on: 'android', options: [['Square', 'square'], ['Disc', 'disc']] },
     { path: 'audio.equaliser', part: 'Sound', label: 'Equaliser', type: 'select', on: 'android', options: [['Off', 'off'], ['More bass', 'bass'], ['More treble', 'treble'], ['Clear voices', 'voice'], ['Soft', 'soft']] },
+    { path: 'audio.channels', label: 'Channels', type: 'select', on: 'android', options: [['Stereo', 'stereo'], ['Mono', 'mono'], ['Left only', 'left'], ['Right only', 'right'], ['Swap sides', 'swap']] },
     { path: 'audio.boost', label: 'Extra volume', type: 'select', on: 'android', options: [['Off', 0], ['A little', 4], ['More', 8], ['A lot', 12]] },
     { ...toggle('audio.level', 'Even out loud and quiet parts'), on: 'android' },
     { ...toggle('audio.unplug', 'Pause when headphones are unplugged', 'Headphones and other apps'), on: 'android' },
@@ -48,7 +51,6 @@ export const settingGroups: SettingGroup[] = [
     toggle('ambient', 'Ambient light around the video'),
     { path: 'theme.scale', part: 'Controls', label: 'Control size', type: 'range', min: 0.8, max: 1.4, step: 0.1 },
     { path: 'theme.radius', label: 'Corners', type: 'range', min: 0, max: 28, step: 2 },
-    { path: 'layout.seekButtons', label: 'Skip buttons', type: 'select', options: [['At the bottom', 'bottom'], ['In the middle', 'center']] },
     { path: 'hideDelay', label: 'Hide controls after', type: 'select', options: seconds([2, 3, 5, 8, 15], 1000) },
     { path: 'layout.sliderShade', label: 'Slider background', type: 'range', min: 0, max: 0.8, step: 0.1 },
   ] },
@@ -69,11 +71,15 @@ export const settingGroups: SettingGroup[] = [
     toggle('gestures.doubleTapSeek', 'Double-tap sides to skip', 'Taps'),
     { path: 'gestures.longPressRate', label: 'Hold to speed up', type: 'select', options: [['Off', 0], ['1.5×', 1.5], ['2×', 2], ['3×', 3]] },
   ] },
-  { title: 'Buttons', about: 'What the player shows', icon: 'sliders', fields: [
-    toggle('controls.title', 'Title', 'At the top'), toggle('controls.cast', 'Cast to a TV'), toggle('controls.sleep', 'Sleep timer'), toggle('controls.snapshot', 'Camera, to save a picture'),
-    toggle('controls.pip', 'Picture in picture'), toggle('controls.episodes', 'List of episodes'),
-    toggle('controls.sideSliders', 'Brightness and volume sliders', 'On the picture'), toggle('controls.preview', 'Picture while dragging the timeline'),
-    toggle('controls.time', 'Time', 'At the bottom'), toggle('controls.seekButtons', 'Skip back and forward'), toggle('controls.playButton', 'Play and pause'), toggle('controls.volume', 'Volume'), toggle('controls.subtitles', 'Subtitles'), toggle('controls.audio', 'Audio'), toggle('controls.lock', 'Lock'), toggle('controls.fit', 'Picture size'), toggle('controls.fullscreen', 'Full screen'),
+  { title: 'Buttons', about: 'Top, bottom or hidden, names, skipping', icon: 'sliders', fields: [
+    toggle('layout.buttonLabels', 'Names under the icons', 'Look'),
+    { path: 'layout.seekButtons', label: 'Skip and play buttons', type: 'select', chips: true, options: [['Bottom', 'bottom'], ['Middle', 'center']] },
+    place('subtitles', 'Subtitles', 'subtitles', { part: 'Where each button goes' }), place('audio', 'Audio', 'audio'), place('speed', 'Speed', 'speed'), place('fit', 'Picture size', 'fitCover'),
+    place('bookmarks', 'Bookmarks', 'bookmark'), place('episodes', 'Episodes', 'list'), place('cast', 'Cast to a TV', 'cast'), place('sleep', 'Sleep timer', 'moon'),
+    place('snapshot', 'Save a picture', 'camera'), place('pip', 'Picture in picture', 'pip'), place('lock', 'Lock', 'lock', { on: 'native' }), place('fullscreen', 'Full screen', 'fullscreen'),
+    { path: 'layout.buttons.settings', label: 'Settings', icon: 'settings', type: 'select', chips: true, options: [['Top', 'top'], ['Bottom', 'bottom']] },
+    toggle('controls.title', 'Title', 'What else is shown'), toggle('controls.time', 'Time'), toggle('controls.seekButtons', 'Skip back and forward'), toggle('controls.playButton', 'Play and pause at the bottom'),
+    toggle('controls.sideSliders', 'Brightness and volume sliders'), toggle('controls.preview', 'Picture while dragging the timeline'), { ...toggle('controls.volume', 'Volume'), on: 'web' },
   ] },
   { title: 'Battery', about: 'Saving power, highest quality', icon: 'battery', fields: [
     { path: 'power.saver', label: 'Battery saver', type: 'select', options: [['Automatic', 'auto'], ['On', 'on'], ['Off', 'off']] },

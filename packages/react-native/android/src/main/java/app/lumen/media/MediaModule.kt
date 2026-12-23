@@ -25,6 +25,9 @@ import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
 import androidx.annotation.OptIn
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -59,6 +62,7 @@ class SoundRecord : Record {
   @Field val boost: Double = 0.0
   @Field val level: Boolean = false
   @Field val unplug: Boolean = true
+  @Field val channels: String = "stereo"
 }
 class CastRecord : Record {
   @Field val uri: String = ""
@@ -119,9 +123,10 @@ class MediaModule : Module() {
     Function("attach") { player: VideoPlayer, stay: Boolean -> main.post { attach(player, stay) }; Unit }
     Function("detach") { main.post { close(); untuneAll(); local = null }; Unit }
     Function("tune") { player: VideoPlayer, s: SoundRecord ->
-      main.post { tuners.getOrPut(player) { Tuner(player.player) }.apply(Sound(s.skipSilence, s.equaliser, s.boost, s.level, s.unplug)) }
+      main.post { tuners.getOrPut(player) { Tuner(player.player) }.apply(Sound(s.skipSilence, s.equaliser, s.boost, s.level, s.unplug, s.channels)) }
       Unit
     }
+    Function("setImmersive") { on: Boolean -> main.post { immerse(on) }; Unit }
     Function("untune") { player: VideoPlayer -> main.post { tuners.remove(player)?.close() }; Unit }
     Function("show") { what: ShownRecord? -> main.post { show(what?.let { Shown(it.title, it.artist, it.artwork, it.uri, it.next, it.previous, it.step, it.stepBack) }) }; Unit }
     Function("setPicture") { on: Boolean -> main.post { picture = on; applyPicture() }; Unit }
@@ -196,6 +201,14 @@ class MediaModule : Module() {
     } catch (_: ReflectiveOperationException) { video.staysActiveInBackground = stay }
     if (stay) video.mediaSession.release()
     applyPicture()
+  }
+
+  /** Hides the system's bars, so that a video held sideways has the whole screen. A swipe from the edge shows them for a moment. */
+  private fun immerse(on: Boolean) {
+    val window = appContext.currentActivity?.window ?: return
+    val bars = WindowCompat.getInsetsController(window, window.decorView)
+    bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    if (on) bars.hide(WindowInsetsCompat.Type.navigationBars()) else bars.show(WindowInsetsCompat.Type.navigationBars())
   }
 
   private fun untuneAll() { tuners.values.forEach { it.close() }; tuners.clear() }

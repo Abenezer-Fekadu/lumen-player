@@ -5,6 +5,7 @@ export * from './menu';
 export * from './icons';
 export { formatTime, detectType, clamp, fill, shallowEqual } from './util';
 export { parseCues, cuesAt, parseThumbnails, type Cue, type Thumbnail } from './subtitles';
+export { readBookmarks } from './bookmarks';
 export { historyKey, historyLabel, readHistory } from './history';
 export { languageName, subtitleLanguages } from './languages';
 export { openSubtitles, parseTitle, type OpenSubtitlesOptions } from './opensubtitles';

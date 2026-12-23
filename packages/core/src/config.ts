@@ -52,7 +52,13 @@ export interface ControlFlags {
   cast: boolean;
   /** A button that opens the list of episodes, or of whatever plays next. */
   episodes: boolean;
+  /** Moments the viewer saves in a video, to go back to. */
+  bookmarks: boolean;
 }
+
+/** Buttons that can stand in either row of the player. */
+export type ButtonName = 'cast' | 'sleep' | 'snapshot' | 'bookmarks' | 'pip' | 'episodes' | 'speed' | 'subtitles' | 'audio' | 'lock' | 'fit' | 'settings' | 'fullscreen';
+export type ButtonPlace = 'top' | 'bottom' | 'off';
 
 export interface Labels {
   play: string; pause: string; replay: string; back: string; forward: string;
@@ -64,6 +70,9 @@ export interface Labels {
   skipIntro: string; skipRecap: string; skipCredits: string; nextEpisode: string;
   batterySaver: string; subtitleDelay: string; subtitleSize: string;
   live: string; retry: string; close: string; backToMenu: string; upTo: string;
+  bookmarks: string; addBookmark: string; bookmarkAdded: string; bookmarkName: string; noBookmarks: string; saved: string; rename: string; remove: string; buttons: string; watching: string; picture: string; player: string;
+  /** Names that fit under an icon. */
+  short: Record<ButtonName, string>;
   brightness: string; audioDelay: string; originalAudio: string; addAudio: string; addSubtitles: string;
   saveSubtitles: string; findSubtitles: string; search: string; title: string; language: string; searching: string; noSubtitles: string; searchIn: string; showPicture: string; sound: string; lyrics: string; findLyrics: string; noLyrics: string; changeLyrics: string; synced: string; repeat: string; cover: string; more: string;
   subtitlesAdded: string; subtitlesSaved: string; notSaved: string; fileUnreadable: string; audioFailed: string; save: string; saveKey: string;
@@ -73,7 +82,7 @@ export interface Labels {
   episodes: string; upNext: string; nowPlaying: string; ambient: string;
   sleepLeft: string; moreTime: string; audioOnly: string; subtitleStyle: string; choose: string; adjust: string; getSubtitles: string; getAudio: string; customise: string; subtitleSample: string; privateVideo: string;
   rotation: string; rotations: Record<PlayerConfig['rotation'], string>; rotate: string;
-  cast: string; casting: string; castingHere: string; connecting: string; searchingDevices: string; stopCasting: string; mirror: string; castFailed: string; castHint: string;
+  cast: string; casting: string; castingHere: string; connecting: string; searchingDevices: string; stopCasting: string; mirror: string; castFailed: string; castUnreachable: string; castFormat: string; castHint: string;
   subtitleErrors: Record<SubtitleErrorCode, string>;
   errors: Record<ErrorCode, string>;
 }
@@ -125,6 +134,10 @@ export interface PlayerConfig {
   };
   layout: {
     seekButtons: 'bottom' | 'center';
+    /** Where each button stands. One that is `off` can still be reached through the menu, unless `controls` turns it off. */
+    buttons: Record<ButtonName, ButtonPlace>;
+    /** Names under the icons. */
+    buttonLabels: boolean;
     /** How dark the brightness and volume sliders are behind, from 0 (see-through) to 1. */
     sliderShade: number;
   };
@@ -152,6 +165,8 @@ export interface PlayerConfig {
     /** Leave out silent parts while there is no picture. */
     skipSilence: boolean;
     equaliser: 'off' | 'bass' | 'treble' | 'voice' | 'soft';
+    /** What each ear hears: `mono` mixes both sides, `left` and `right` play one side in both ears, `swap` exchanges them. */
+    channels: 'stereo' | 'mono' | 'left' | 'right' | 'swap';
     /** Decibels louder than the file. */
     boost: number;
     /** Quiet parts louder and loud parts quieter. */
@@ -197,6 +212,9 @@ export const defaultLabels: Labels = {
   skipIntro: 'Skip intro', skipRecap: 'Skip recap', skipCredits: 'Skip outro', nextEpisode: 'Next episode',
   batterySaver: 'Battery saver', subtitleDelay: 'Delay', subtitleSize: 'Size',
   live: 'Live', retry: 'Try again', close: 'Close', backToMenu: 'Back', upTo: 'Up to {n}',
+  bookmarks: 'Bookmarks', addBookmark: 'Bookmark this moment', bookmarkAdded: 'Bookmark added at {n}', bookmarkName: 'Name of the bookmark', noBookmarks: 'Save moments you want to come back to. They are kept for this video.', saved: 'Saved moments', rename: 'Rename', remove: 'Remove',
+  buttons: 'Buttons', watching: 'Playback', picture: 'Picture', player: 'Player',
+  short: { cast: 'Cast', sleep: 'Sleep', snapshot: 'Photo', bookmarks: 'Marks', pip: 'Pop out', episodes: 'List', speed: 'Speed', subtitles: 'Subtitles', audio: 'Audio', lock: 'Lock', fit: 'Size', settings: 'Settings', fullscreen: 'Full' },
   brightness: 'Brightness', audioDelay: 'Delay', originalAudio: 'Original audio', addAudio: 'Add audio file', addSubtitles: 'Add subtitle file',
   saveSubtitles: 'Save subtitle file', findSubtitles: 'Find subtitles online', search: 'Search', title: 'Title', language: 'Language',
   searching: 'Searching…', noSubtitles: 'No subtitles found. Try a shorter title or another language.',
@@ -212,7 +230,8 @@ export const defaultLabels: Labels = {
   sleepLeft: '{n} min left', moreTime: '10 minutes more', audioOnly: 'Sound only', subtitleStyle: 'Colours and style', choose: 'Choose', adjust: 'Adjust', getSubtitles: 'Add and save', getAudio: 'Add', customise: 'Customise the player', subtitleSample: 'This is how subtitles look', privateVideo: 'Private video',
   rotation: 'Rotation', rotations: { auto: 'Automatic', system: 'As the phone is set', landscape: 'Landscape', portrait: 'Portrait' }, rotate: 'Turn the picture',
   cast: 'Cast to a TV', casting: 'Playing on {n}', castingHere: 'Playing on another screen', connecting: 'Connecting to {n}…', searchingDevices: 'Looking for devices on this Wi-Fi…', stopCasting: 'Stop casting',
-  mirror: 'Mirror the whole screen', castFailed: 'The device could not play this video', castHint: 'The TV has to be on the same Wi-Fi as this phone.',
+  mirror: 'Mirror the whole screen', castFailed: 'The device could not play this video', castUnreachable: 'The TV could not reach this phone. Both have to be on the same Wi-Fi, not a guest network, with any VPN off.', castFormat: 'The TV cannot play this kind of file. MP4 with H.264 video and AAC sound works on most.',
+  castHint: 'The TV has to be on the same Wi-Fi as this phone.',
   subtitleErrors: {
     key: 'The service did not accept the key. Check it and save it again.',
     limit: 'The download limit for today has been reached.',
@@ -237,11 +256,17 @@ export const defaultConfig: PlayerConfig = {
   controls: {
     title: true, seekButtons: true, volume: true, time: true, subtitles: true, settings: true, speed: true,
     quality: true, audio: true, pip: true, airplay: true, fullscreen: true, fit: true, lock: true,
-    playlist: true, skipMarkers: true, editMarkers: true, sideSliders: true, brightness: true, playButton: true, sleep: true, preview: true, snapshot: true, episodes: true, cast: true,
+    playlist: true, skipMarkers: true, editMarkers: true, sideSliders: true, brightness: true, playButton: true, sleep: true, preview: true, snapshot: true, episodes: true, cast: true, bookmarks: true,
   },
   hideDelay: 3000,
   gestures: { doubleTapSeek: true, longPressRate: 2, brightness: true, volume: true },
-  layout: { seekButtons: 'bottom', sliderShade: 0.3 },
+  layout: {
+    seekButtons: 'bottom', sliderShade: 0.3, buttonLabels: false,
+    buttons: {
+      cast: 'top', sleep: 'top', snapshot: 'top', bookmarks: 'top', pip: 'top', episodes: 'top', settings: 'top',
+      speed: 'off', subtitles: 'bottom', audio: 'bottom', lock: 'bottom', fit: 'bottom', fullscreen: 'bottom',
+    },
+  },
   keyboard: true,
   theme: {
     accent: '#ffb23e', onAccent: '#1d1203', foreground: '#ffffff', surface: '#17181c', backdrop: '#000000',
@@ -249,7 +274,7 @@ export const defaultConfig: PlayerConfig = {
   },
   subtitles: { color: '#ffffff', background: '#000000', backgroundOpacity: 0.6, scale: 1, font: 'standard', bold: false, edge: 'none', edgeColor: '#000000', position: 0.05 },
   labels: defaultLabels,
-  audio: { cover: 'square', only: false, background: true, skipSilence: false, equaliser: 'off', boost: 0, level: false, unplug: true, others: 'pause' },
+  audio: { cover: 'square', only: false, background: true, skipSilence: false, equaliser: 'off', channels: 'stereo', boost: 0, level: false, unplug: true, others: 'pause' },
   power: { saver: 'auto', maxHeight: null, saverMaxHeight: 720, capToPlayerSize: true, bufferSeconds: 30 },
   storage: null,
   files: null,
@@ -282,8 +307,20 @@ export function subtitleBackground({ background, backgroundOpacity }: PlayerConf
   return hex ? `rgba(${hex.slice(1).map((x) => parseInt(x, 16)).join(',')},${backgroundOpacity})` : background;
 }
 
+/** Buttons whose switch became a place. */
+const moved = ['cast', 'sleep', 'snapshot', 'pip', 'episodes', 'subtitles', 'audio', 'lock', 'fit', 'fullscreen'] as const;
 /** Options saved by an earlier version, in the form of this one. */
 export function upgradeOptions(options: PlayerOptions): PlayerOptions {
+  let next = options;
   const old = /^rgba\(0,0,0,([\d.]+)\)$/.exec(options.subtitles?.background ?? '');
-  return old ? { ...options, subtitles: { ...options.subtitles, background: '#000000', backgroundOpacity: Math.round(Number(old[1]) * 10) / 10 } } : options;
+  if (old) next = { ...next, subtitles: { ...next.subtitles, background: '#000000', backgroundOpacity: Math.round(Number(old[1]) * 10) / 10 } };
+  if (moved.some((name) => next.controls?.[name] !== undefined)) {
+    const controls = { ...next.controls }, buttons = { ...next.layout?.buttons };
+    for (const name of moved) {
+      if (controls[name] === false) buttons[name] ??= 'off';
+      delete controls[name];
+    }
+    next = { ...next, controls, layout: { ...next.layout, buttons } };
+  }
+  return next;
 }

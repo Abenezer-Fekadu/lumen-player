@@ -1,4 +1,5 @@
 import { defaultConfig, mergeConfig, type Labels, type PlayerConfig, type PlayerOptions } from './config';
+import { readBookmarks, writeBookmarks } from './bookmarks';
 import { historyKey, readHistory, writeHistory } from './history';
 import { nameTracks } from './languages';
 import { findMarkers, type Marks } from './markers';
@@ -6,11 +7,12 @@ import { parseTitle } from './opensubtitles';
 import { fits, nextFit } from './fit';
 import { cuesAt, parseCues, toVtt, type Cue } from './subtitles';
 import type {
+  Bookmark, BookmarkEntry,
   AudioCompanion, CastState, CustomControl, EngineSink, EngineState, ExternalAudioTrack, ExternalTextTrack, Fit, HistoryEntry, MediaEngine, MediaItem,
   MediaTrack, PlayerError, PlayerEvents, PlayerState, SkipMarker, SubtitleSearchState,
 } from './types';
 import { SubtitleError } from './types';
-import { clamp, detectType, formatTime, hash, sameLanguage, shallowEqual } from './util';
+import { clamp, detectType, fill, formatTime, hash, sameLanguage, shallowEqual } from './util';
 
 export interface PluginContext {
   player: Player;
@@ -45,7 +47,7 @@ const emptyEngineState: EngineState = {
 };
 const perItemState = {
   ...emptyEngineState, wantsPlay: false, started: false, ended: false, error: null, qualityId: null,
-  textTracks: [], textTrackId: null, textOffset: 0, cues: [], markers: [], marker: null, audioOffset: 0, subtitleSearch: emptySearch, reconnecting: false,
+  textTracks: [], textTrackId: null, textOffset: 0, cues: [], markers: [], marker: null, bookmarks: [], renaming: null, audioOffset: 0, subtitleSearch: emptySearch, reconnecting: false,
 } satisfies Partial<PlayerState>;
 
 interface Prefs { volume?: number; muted?: boolean; rate?: number; text?: string; audio?: string; textScale?: number; searchLanguage?: string }
@@ -82,6 +84,7 @@ export class Player {
   private autoSkipped = new Set<string>();
   private historyAt = 0;
   private historyJob: Promise<void> = Promise.resolve();
+  private bookmarkJob: Promise<void> = Promise.resolve();
   private sleepTimer: ReturnType<typeof setTimeout> | undefined;
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private reconnects = 0;
@@ -103,7 +106,11 @@ export class Player {
       ended: () => this.onEnded(),
       error: (error) => this.fail(error),
       cast: (patch) => this.onCast(patch),
-      castFailed: () => this.notify(this.labels.castFailed),
+      castFailed: (reason, code) => {
+        const { labels: l } = this, src = this.state.item?.src ?? '', kind = /\.([a-z\d]{2,4})(?:[?#]|$)/i.exec(src)?.[1].toUpperCase();
+        const about = [kind, code && `${code}`].filter(Boolean).join(', ');
+        this.notify(reason === 'network' ? l.castUnreachable : reason === 'format' ? `${l.castFormat}${about && ` (${about})`}` : l.castFailed);
+      },
     };
     engine.attach(sink, c);
     this.applyVolume();
@@ -213,8 +220,8 @@ export class Player {
       await this.prefsReady;
       let item = listed;
       for (const transform of this.transforms) item = await transform(item);
-      const [saved, marks, texts] = await Promise.all([
-        this.recallPosition(item), this.readJson<Marks>(this.marksKey(item)), kept ? [] : this.recallSubtitles(item),
+      const [saved, marks, bookmarks, texts] = await Promise.all([
+        this.recallPosition(item), this.readJson<Marks>(this.marksKey(item)), kept ? old.bookmarks : this.recallBookmarks(item), kept ? [] : this.recallSubtitles(item),
       ]);
       const startTime = options.startTime ?? item.startTime ?? saved;
       if (token !== this.loadToken) return;
@@ -222,7 +229,7 @@ export class Player {
       this.externalTracks = kept?.texts ?? [...(item.textTracks ?? []), ...texts];
       this.externalAudio = kept?.audio ?? item.audioTracks ?? [];
       if (kept) this.autoSkipped = kept.skipped;
-      this.set({ item, currentTime: startTime });
+      this.set({ item, currentTime: startTime, bookmarks });
       this.updateMarkers();
       if (kept) this.textDecided = !kept.textId?.startsWith('eng:');
       this.syncTextTracks();
@@ -837,6 +844,54 @@ export class Player {
       this.cueTimer = setTimeout(() => this.refresh(next + this.state.textOffset), ((next - at) / this.rateNow) * 1000);
     }
   }
+
+  // ---- bookmarks ----------------------------------------------------------
+
+  /** Saves a moment of this video, the present one unless told otherwise. */
+  addBookmark(time = this.state.currentTime, name?: string) {
+    const { item, bookmarks, isLive, duration } = this.state, at = Math.floor(time);
+    if (!item || isLive || !(duration > 0)) return;
+    if (!bookmarks.some((b) => b.time === at)) this.keepBookmarks([...bookmarks, { time: at, ...(name && { name }) }].sort((a, b) => a.time - b.time));
+    this.notify(fill(this.labels.bookmarkAdded, formatTime(at, duration >= 3600)));
+  }
+  removeBookmark(time: number) { this.keepBookmarks(this.state.bookmarks.filter((b) => b.time !== time)); }
+  /** An empty name takes it away again. */
+  nameBookmark(time: number, name: string) {
+    this.keepBookmarks(this.state.bookmarks.map((b) => (b.time !== time ? b : name.trim() ? { time, name: name.trim() } : { time })));
+  }
+  /** Asks for a new name in the menu, or stops asking. */
+  renameBookmark(time: number | null) { this.set({ renaming: time }); }
+  /** Every video with saved moments, the latest change first. */
+  async allBookmarks(): Promise<BookmarkEntry[]> {
+    await this.bookmarkJob;
+    return readBookmarks(this._config.storage);
+  }
+  /** Forgets the moments of one video, or a single one of them. */
+  forgetBookmarks(key: string, time?: number) {
+    const { item, bookmarks } = this.state;
+    if (item && historyKey(item) === key) this.set({ bookmarks: time === undefined ? [] : bookmarks.filter((b) => b.time !== time) });
+    return this.changeBookmarks((list) => list.flatMap((e) => {
+      if (e.key !== key) return [e];
+      const marks = time === undefined ? [] : e.marks.filter((b) => b.time !== time);
+      return marks.length ? [{ ...e, marks }] : [];
+    }));
+  }
+  private keepBookmarks(marks: Bookmark[]) {
+    const { item, duration } = this.state;
+    if (!item) return;
+    this.set({ bookmarks: marks, renaming: null });
+    if (this._config.incognito || !this._config.storage) return; // only for now
+    const entry: BookmarkEntry = { key: historyKey(item), title: item.title, ref: item.ref, poster: /^https?:/.test(item.poster ?? '') ? item.poster : undefined, duration: Math.floor(duration), at: Date.now(), marks };
+    void this.changeBookmarks((list) => [...(marks.length ? [entry] : []), ...list.filter((e) => e.key !== entry.key)]);
+  }
+  private changeBookmarks(change: (list: BookmarkEntry[]) => BookmarkEntry[]) {
+    const { storage } = this._config;
+    return (this.bookmarkJob = this.bookmarkJob.then(async () => {
+      await writeBookmarks(storage, change(await readBookmarks(storage)));
+      this.emit('bookmarkschange', undefined);
+    }));
+  }
+  private async recallBookmarks(item: MediaItem) { return (await this.allBookmarks()).find((e) => e.key === historyKey(item))?.marks ?? []; }
 
   // ---- memory ------------------------------------------------------------
 
