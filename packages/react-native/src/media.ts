@@ -72,6 +72,7 @@ export interface MediaModule {
   /** Makes a file for `share` out of a part of a video or song. Null when `stopClip` stopped it. */
   clip(uri: string, from: number, to: number, name: string, sound: boolean): Promise<string | null>;
   stopClip(): void;
+  keepCar(json: string): void;
   homeSearch(): Promise<boolean>;
   homeLook(host: string): Promise<Home>;
   homeList(home: Home, path: string): Promise<string>;

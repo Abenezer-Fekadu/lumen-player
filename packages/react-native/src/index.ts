@@ -7,6 +7,10 @@ import type { HistoryEntry, MediaFacts } from '@lumen-player/core';
 import { media, type Home, type HomeFile, type WidgetLook } from './media';
 export { setTone, type WidgetLook } from './media';
 /** What a file on the phone says about itself; `factTexts` puts it into words. Nothing where that is not possible. */
+/** Android Auto shows all songs of the phone by itself. This adds lists of the app, by the `content:` addresses of their songs, and leaves out folders by their id. */
+export const car = media && {
+  keep: (shelves: { id: string; title: string; songs: string[] }[], hidden: string[] = []): void => media!.keepCar(JSON.stringify({ shelves, hidden })),
+};
 export type { Home, HomeFile } from './media';
 /**
  * Videos and music from other devices in the home network: folders that a computer shares, and media servers. Android only.

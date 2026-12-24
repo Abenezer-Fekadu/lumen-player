@@ -104,6 +104,7 @@ class MediaModule : Module() {
   private var filmAt = ""
 
   private var local: LocalPlayer? = null
+    set(value) { field = value; CarService.app = value }
   private var stay = false
   private var picture = true
   private var away = false
@@ -184,7 +185,7 @@ class MediaModule : Module() {
     OnDestroy {
       if (LumenWidget.command === command) { LumenWidget.command = null; LumenWidget.wanted = null }
       (appContext.reactContext?.applicationContext as? Application)?.unregisterActivityLifecycleCallbacks(activities)
-      main.post { close(); untuneAll(); caster?.release(); caster = null; cutter?.stop(); cutter = null; speakers?.close(); speakers = null }
+      main.post { close(); untuneAll(); local = null; caster?.release(); caster = null; cutter?.stop(); cutter = null; speakers?.close(); speakers = null }
       if (loudness.isInitialized()) loudness.value.close()
       frames.execute { closeFrames() }
       frames.shutdown()
@@ -290,6 +291,8 @@ class MediaModule : Module() {
     }
     Function("endFrames") { frames.execute { closeFrames() }; Unit }
 
+    /** Favourites, playlists and hidden folders, for the car. */
+    Function("keepCar") { json: String -> val app = context.applicationContext; homes.execute { runCatching { CarService.keep(app, json) } }; Unit }
     // Computers and media servers at home, see Homes.kt.
     AsyncFunction("homeSearch") { promise: Promise ->
       homes.execute {
@@ -400,7 +403,9 @@ class MediaModule : Module() {
     draw(what)
     update()
     val player = current() ?: return
-    val s = session ?: MediaSession.Builder(context, player).setId("lumen").apply {
+    val s = session ?: MediaSession.Builder(context, player).setId("lumen").setCallback(object : MediaSession.Callback {
+      override fun onMediaButtonEvent(session: MediaSession, controllerInfo: MediaSession.ControllerInfo, intent: Intent) = CarService.button(intent)
+    }).apply {
       context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
         setSessionActivity(PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
       }

@@ -34,6 +34,7 @@
       "./plugins/icons.js",
       "./plugins/widget.js",
       "./plugins/private.js",
+      "./plugins/car.js",
       "./plugins/updates.js",
       ["expo-media-library", {
         "granularPermissions": ["video", "audio"], "preventAutomaticLimitedAccessAlert": true, "savePhotosPermission": false,

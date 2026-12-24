@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
 import { initialWindowMetrics, SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
-  defaultConfig, episodesOf, fileName, onShared, getSetting, getTheme, mergeConfig, upgradeOptions, playerColours, lrclib, publicSubtitles, setTone, settingGroups, usePlayer, usePlayerState, VideoPlayer, withSetting,
+  car,  defaultConfig, episodesOf, fileName, onShared, getSetting, getTheme, mergeConfig, upgradeOptions, playerColours, lrclib, publicSubtitles, setTone, settingGroups, usePlayer, usePlayerState, VideoPlayer, withSetting,
   widget, type Year, type BookmarkEntry, type FavouriteEntry, type HistoryEntry, type MediaItem, type PlayerOptions, type StorageAdapter,
 } from '@lumen-player/react-native';
 import { addressOf, asksTwice, hasPrivate, paintBars, remove, stopAskingTwice } from './src/device';
@@ -243,6 +243,12 @@ function App({ saved }: { saved: PlayerOptions }) {
     history: <History history={history} bookmarks={bookmarks} onForgetBookmark={(key, time) => void player.forgetBookmarks(key, time)} again={(e, at) => void again(e, at)} forget={forget} addTo={setAdding} incognito={incognito} onIncognito={(on) => change('incognito', on)} years={years} songs={phone.songs} play={play} onForgetYear={(y) => void player.forgetListened(y).then(readYears)} />,
   };
   // Play on the widget while the app was closed: go on with the last one, once the files it may belong to are known.
+  // What the car shows besides the songs of the phone. Android reads it itself, so the app need not run then.
+  const drive = useMemo(() => {
+    const songs = (list: { ref?: string }[]) => list.flatMap((e) => (e.ref?.startsWith('media:') ? [e.ref.slice(6)] : []));
+    return [{ id: 'hearts', title: 'Favourites', songs: songs(hearts) }, ...lists.all.map((p) => ({ id: p.id, title: p.name, songs: songs(p.entries) }))].filter((s) => s.songs.length);
+  }, [hearts, lists.all]);
+  useEffect(() => { car?.keep(drive); }, [drive]);
   useEffect(() => widget.onResume(setResume), []);
   useEffect(() => {
     if (!resume || (Platform.OS === 'android' && (phone.access === null || phone.songAccess === null))) return;

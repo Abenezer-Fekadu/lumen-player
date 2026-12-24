@@ -1,0 +1,346 @@
+package app.lumen.media
+
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.ContentUris
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore.Audio.Media
+import android.view.KeyEvent
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.CommandButton
+import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaLibraryService.LibraryParams
+import androidx.media3.session.MediaLibraryService.MediaLibrarySession
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSession.ControllerInfo
+import androidx.media3.session.MediaSession.MediaItemsWithStartPosition
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
+import androidx.media3.session.SessionResult
+import app.lumen.volume.R
+import com.google.common.collect.ImmutableList
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.MoreExecutors
+import java.io.File
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class CarSong(val uri: String, val title: String, val artist: String = "", val album: String = "", val albumId: String = "", val folder: String = "")
+/** A list that the app made: favourites, or a playlist. */
+data class CarShelf(val id: String, val title: String, val songs: List<String>)
+
+/** What a car shows: lists of songs, and lists of those lists. Knows nothing of Android, so that it can be tested. */
+class CarLibrary(all: List<CarSong>, shelves: List<CarShelf>, hidden: Set<String> = emptySet()) {
+  class Place(val id: String, val title: String, val about: String = "")
+
+  private val songs = all.filter { it.folder !in hidden }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+  private val byUri = songs.associateBy { it.uri }
+  private val shelves = shelves.map { it to it.songs.mapNotNull(byUri::get) }.filter { it.second.isNotEmpty() }
+  val empty get() = songs.isEmpty()
+
+  val top: List<Place> get() = if (empty) emptyList() else
+    listOf(Place(SONGS, "Songs", count(songs.size))) + shelves.map { (s, inside) -> Place("shelf/${s.id}", s.title, count(inside.size)) } + listOf(Place(ARTISTS, "Artists"), Place(ALBUMS, "Albums"))
+
+  /** Null when it holds songs, or is not known. */
+  fun places(id: String): List<Place>? = when (id) {
+    ROOT -> top
+    ARTISTS -> groups({ it.artist }, { it.artist }, "artist/")
+    ALBUMS -> groups({ it.albumId.ifEmpty { it.album } }, { it.album }, "album/")
+    else -> null
+  }
+  private fun groups(key: (CarSong) -> String, name: (CarSong) -> String, before: String) =
+    songs.filter { key(it).isNotEmpty() && name(it).isNotEmpty() }.groupBy(key).map { (k, inside) -> Place(before + k, name(inside[0]), count(inside.size)) }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+
+  fun songs(id: String): List<CarSong>? = when {
+    id == SONGS -> songs
+    id.startsWith("artist/") -> songs.filter { it.artist == id.drop(7) }.ifEmpty { null }
+    id.startsWith("album/") -> songs.filter { it.albumId.ifEmpty { it.album } == id.drop(6) }.ifEmpty { null }
+    id.startsWith("shelf/") -> shelves.firstOrNull { it.first.id == id.drop(6) }?.second
+    id.startsWith("search/") -> search(id.drop(7))
+    else -> null
+  }
+  /** What to play for a song that was chosen in a list, and where to begin: the whole list. */
+  fun queue(id: String): Pair<List<CarSong>, Int>? {
+    val list = id.substringBefore(IN)
+    val uri = id.substringAfter(IN, "")
+    val inside = songs(list) ?: return byUri[uri]?.let { listOf(it) to 0 }
+    val at = inside.indexOfFirst { it.uri == uri }
+    return if (at >= 0) inside to at else if (uri.isEmpty()) inside to 0 else null
+  }
+  fun song(id: String) = byUri[id.substringAfter(IN)]
+
+  /** Said by the driver: every word has to be in the title, the artist or the album. The best fit comes first. */
+  fun search(text: String): List<CarSong> {
+    val words = text.lowercase().split(Regex("[^\\p{L}\\p{M}\\p{N}]+")).filter { it.isNotEmpty() && it != "by" }
+    if (words.isEmpty()) return songs
+    return songs.filter { s -> "${s.title} ${s.artist} ${s.album}".lowercase().let { all -> words.all { it in all } } }
+      .sortedByDescending { s -> val t = s.title.lowercase(); if (t == text.trim().lowercase()) 2 else if (t.startsWith(words[0])) 1 else 0 }
+  }
+  private fun count(n: Int) = "$n song${if (n == 1) "" else "s"}"
+
+  companion object {
+    const val ROOT = "root"; const val SONGS = "songs"; const val ARTISTS = "artists"; const val ALBUMS = "albums"
+    /** Between a list and a song in it. No address has it. */
+    const val IN = "\n"
+    fun id(list: String, song: CarSong) = list + IN + song.uri
+
+    fun shelves(json: String): Pair<List<CarShelf>, Set<String>> = runCatching {
+      val all = JSONObject(json)
+      fun texts(a: JSONArray) = (0 until a.length()).map { a.getString(it) }
+      val list = all.getJSONArray("shelves")
+      (0 until list.length()).map { list.getJSONObject(it) }.map { CarShelf(it.getString("id"), it.getString("title"), texts(it.getJSONArray("songs"))) } to texts(all.getJSONArray("hidden")).toSet()
+    }.getOrDefault(emptyList<CarShelf>() to emptySet())
+  }
+}
+
+/**
+ * Music for Android Auto: the driver looks through the songs of the phone and plays them, also when the app itself is not open.
+ * An app that wants this declares the service in its manifest, see plugins/car.js of the Lumen app. While the app itself
+ * plays, the car controls that. The one that began last goes on.
+ */
+@OptIn(UnstableApi::class)
+class CarService : MediaLibraryService() {
+  private lateinit var car: ExoPlayer
+  private var session: MediaLibrarySession? = null
+  private val work = MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor())
+  private var library: CarLibrary? = null
+  private val store by lazy { getSharedPreferences("lumen-car", Context.MODE_PRIVATE) }
+
+  private val appBegins = object : Player.Listener {
+    // It also says that it plays after a hitch. By then the car may have paused it.
+    override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying && app?.playWhenReady == true) turnTo(app) }
+  }
+  private var followed: Player? = null
+  /** The player of the app is a new one, or gone. */
+  private fun follow() {
+    if (followed === app) return
+    followed?.removeListener(appBegins)
+    followed = app
+    app?.addListener(appBegins)
+    val s = session ?: return
+    if (app?.isPlaying == true && app?.playWhenReady == true || (app != null && s.player !== car)) turnTo(app) else if (app == null) turnTo(car)
+  }
+  private fun turnTo(next: Player?) {
+    val s = session ?: return
+    if (next == null || s.player === next) return
+    if (next !== car) { remember(); car.pause() } else app?.pause()
+    s.player = next
+    s.setMediaButtonPreferences(buttons())
+    // The app has a notification of its own. One of this service may still be on its way, with its picture.
+    main.removeCallbacks(clear)
+    if (next !== car) { clear.run(); main.postDelayed(clear, 3000) }
+  }
+  private val main = Handler(Looper.getMainLooper())
+  /** Only the notification: to stop the service here could hit the start that the next song from the car needs, and Android ends the app for that. It stops an idle one by itself. */
+  private val clear = Runnable { if (session?.player !== car) { stopForeground(STOP_FOREGROUND_REMOVE); getSystemService(NotificationManager::class.java).cancel(NOTE) } }
+
+  override fun onCreate() {
+    super.onCreate()
+    setMediaNotificationProvider(DefaultMediaNotificationProvider.Builder(this).setNotificationId(NOTE).build().apply { setSmallIcon(R.drawable.lumen_play) })
+    car = ExoPlayer.Builder(this)
+      .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
+      .setHandleAudioBecomingNoisy(true).setWakeMode(C.WAKE_MODE_LOCAL).build()
+    car.addListener(object : Player.Listener {
+      override fun onMediaItemTransition(item: MediaItem?, reason: Int) = remember()
+      override fun onIsPlayingChanged(isPlaying: Boolean) { if (!isPlaying) remember() }
+      override fun onShuffleModeEnabledChanged(on: Boolean) { session?.setMediaButtonPreferences(buttons()) }
+      // One bad file does not end the music.
+      override fun onPlayerError(error: PlaybackException) { if (car.hasNextMediaItem()) { car.seekToNextMediaItem(); car.prepare() } }
+    })
+    session = MediaLibrarySession.Builder(this, car, Answers()).setId("lumen-car").setMediaButtonPreferences(buttons()).apply {
+      packageManager.getLaunchIntentForPackage(packageName)?.let { setSessionActivity(PendingIntent.getActivity(this@CarService, 1, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)) }
+    }.build()
+    running = this
+    follow()
+  }
+
+  override fun onGetSession(controllerInfo: ControllerInfo): MediaLibrarySession? = session
+
+  /** What the app plays has its own notification. */
+  override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+    if (session.player === car) super.onUpdateNotification(session, startInForegroundRequired)
+  }
+
+  override fun onDestroy() {
+    running = null
+    main.removeCallbacks(clear)
+    remember()
+    followed?.removeListener(appBegins)
+    session?.release()
+    session = null
+    car.release()
+    work.shutdown()
+    super.onDestroy()
+  }
+
+  private fun buttons() = if (session?.player.let { it != null && it !== car }) emptyList() else listOf(
+    CommandButton.Builder(if (car.shuffleModeEnabled) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF).setDisplayName("Shuffle").setSessionCommand(SHUFFLE).build()
+  )
+
+  // ---- the songs ----
+
+  /** Read again whenever someone looks from the top, so that new songs show up. */
+  private fun library(fresh: Boolean = false): CarLibrary = library.takeIf { !fresh } ?: run {
+    val (shelves, hidden) = CarLibrary.shelves(runCatching { shelfFile(this).readText() }.getOrDefault("{}"))
+    CarLibrary(songs(), shelves, hidden).also { library = it }
+  }
+  @Suppress("DEPRECATION")
+  private fun songs(): List<CarSong> {
+    val columns = arrayOf(Media._ID, Media.TITLE, Media.ARTIST, Media.ALBUM, Media.ALBUM_ID, Media.BUCKET_ID)
+    val found = ArrayList<CarSong>()
+    contentResolver.query(
+      Media.EXTERNAL_CONTENT_URI, columns,
+      "${Media.IS_RINGTONE} = 0 AND ${Media.IS_NOTIFICATION} = 0 AND ${Media.IS_ALARM} = 0 AND (${Media.DURATION} IS NULL OR ${Media.DURATION} >= 10000)", null, null
+    )?.use {
+      fun text(at: Int) = it.getString(at).orEmpty().takeUnless { t -> t == android.provider.MediaStore.UNKNOWN_STRING }.orEmpty()
+      while (it.moveToNext()) found.add(CarSong(ContentUris.withAppendedId(Media.EXTERNAL_CONTENT_URI, it.getLong(0)).toString(), text(1), text(2), text(3), text(4), text(5)))
+    }
+    return found
+  }
+
+  private fun item(place: CarLibrary.Place) = MediaItem.Builder().setMediaId(place.id).setMediaMetadata(
+    MediaMetadata.Builder().setTitle(place.title).setSubtitle(place.about.ifEmpty { null }).setIsBrowsable(true).setIsPlayable(false).setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_MIXED).build()
+  ).build()
+  private fun item(list: String, song: CarSong) = MediaItem.Builder().setMediaId(CarLibrary.id(list, song)).setUri(song.uri).setMediaMetadata(
+    MediaMetadata.Builder().setTitle(song.title).setArtist(song.artist.ifEmpty { null }).setAlbumTitle(song.album.ifEmpty { null }).setIsBrowsable(false).setIsPlayable(true).setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).build()
+  ).build()
+
+  private fun queue(id: String, position: Long = C.TIME_UNSET): MediaItemsWithStartPosition? {
+    val (songs, at) = library().queue(id) ?: return null
+    if (songs.isEmpty()) return null
+    val list = id.substringBefore(CarLibrary.IN)
+    return MediaItemsWithStartPosition(songs.map { item(list, it) }, at, position)
+  }
+
+  /** Where the music stopped, for the next drive. */
+  private fun remember() {
+    val now = car.currentMediaItem ?: return
+    store.edit().putString("song", now.mediaId).putLong("at", car.currentPosition).putBoolean("shuffle", car.shuffleModeEnabled).apply()
+  }
+
+  // ---- what the car asks ----
+
+  /** Android checks that a name belongs to who asks. Others could learn which songs are on the phone. */
+  private fun welcome(who: ControllerInfo) = who.isTrusted || who.packageName == packageName || who.packageName in CARS
+
+  private inner class Answers : MediaLibrarySession.Callback {
+    override fun onConnect(session: MediaSession, controller: ControllerInfo): MediaSession.ConnectionResult {
+      if (!welcome(controller)) return MediaSession.ConnectionResult.reject()
+      return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+        .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(SHUFFLE).build()).build()
+    }
+
+    override fun onGetLibraryRoot(session: MediaLibrarySession, browser: ControllerInfo, params: LibraryParams?): ListenableFuture<LibraryResult<MediaItem>> {
+      // The system asks this way for something to offer after a restart. That is not what this is for.
+      if (params?.isRecent == true) return Futures.immediateFuture(LibraryResult.ofError(SessionError.ERROR_NOT_SUPPORTED))
+      return Futures.immediateFuture(LibraryResult.ofItem(item(CarLibrary.Place(CarLibrary.ROOT, "Lumen")), null))
+    }
+
+    override fun onGetChildren(session: MediaLibrarySession, browser: ControllerInfo, parentId: String, page: Int, pageSize: Int, params: LibraryParams?): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> =
+      work.submit(Callable {
+        val all = try { library(parentId == CarLibrary.ROOT) } catch (_: SecurityException) { null }
+        if (all == null) LibraryResult.ofError(SessionError(SessionError.ERROR_SESSION_SETUP_REQUIRED, "Open Lumen on your phone once, look under Music, and let it see your songs."))
+        else (all.places(parentId)?.let { p -> p.part(page, pageSize).map(::item) } ?: all.songs(parentId)?.let { s -> s.part(page, pageSize).map { item(parentId, it) } })
+          ?.let { LibraryResult.ofItemList(it, params) } ?: LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
+      })
+
+    override fun onGetItem(session: MediaLibrarySession, browser: ControllerInfo, mediaId: String): ListenableFuture<LibraryResult<MediaItem>> = work.submit(Callable {
+      runCatching { library().song(mediaId) }.getOrNull()?.let { LibraryResult.ofItem(item(mediaId.substringBefore(CarLibrary.IN), it), null) } ?: LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
+    })
+
+    override fun onSearch(session: MediaLibrarySession, browser: ControllerInfo, query: String, params: LibraryParams?): ListenableFuture<LibraryResult<Void>> {
+      work.execute { val n = runCatching { library().search(query).size }.getOrDefault(0); mainExecutorCompat().execute { this@CarService.session?.notifySearchResultChanged(browser, query, n, params) } }
+      return Futures.immediateFuture(LibraryResult.ofVoid())
+    }
+    override fun onGetSearchResult(session: MediaLibrarySession, browser: ControllerInfo, query: String, page: Int, pageSize: Int, params: LibraryParams?): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> =
+      work.submit(Callable { LibraryResult.ofItemList(runCatching { library().search(query) }.getOrDefault(emptyList()).part(page, pageSize).map { item("search/$query", it) }, params) })
+
+    /** A song was chosen, or asked for by voice. It plays with the list it stands in. */
+    override fun onSetMediaItems(session: MediaSession, controller: ControllerInfo, items: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long): ListenableFuture<MediaItemsWithStartPosition> {
+      val said = items.singleOrNull()?.requestMetadata?.searchQuery
+      val found = work.submit(Callable {
+        when {
+          said != null -> queue("search/$said")
+          items.size == 1 -> queue(items[0].mediaId, startPositionMs)
+          // Only our own songs, never an address that somebody else thought of.
+          else -> MediaItemsWithStartPosition(items.mapNotNull { i -> library().song(i.mediaId)?.let { item(i.mediaId.substringBefore(CarLibrary.IN), it) } }, startIndex, startPositionMs)
+        }?.takeIf { it.mediaItems.isNotEmpty() } ?: throw UnsupportedOperationException("Nothing like that is on the phone")
+      })
+      return Futures.transform(found, { it: MediaItemsWithStartPosition ->
+        turnTo(car)
+        // "Play something" is no wish for the same first song each time.
+        if (said != null && said.isBlank()) car.shuffleModeEnabled = true
+        it
+      }, mainExecutorCompat())
+    }
+    override fun onAddMediaItems(session: MediaSession, controller: ControllerInfo, items: MutableList<MediaItem>): ListenableFuture<MutableList<MediaItem>> =
+      // The app keeps a list of its own.
+      if (session.player !== car) Futures.immediateFailedFuture(UnsupportedOperationException()) else work.submit(Callable { items.mapNotNull { i -> library().song(i.mediaId)?.let { item(i.mediaId.substringBefore(CarLibrary.IN), it) } }.toMutableList() })
+
+    /** Play was pressed before anything was chosen. */
+    override fun onPlaybackResumption(session: MediaSession, controller: ControllerInfo, isForPlayback: Boolean): ListenableFuture<MediaItemsWithStartPosition> {
+      val found = work.submit(Callable { store.getString("song", null)?.let { queue(it, store.getLong("at", 0)) } ?: queue(CarLibrary.SONGS) ?: throw UnsupportedOperationException("No songs") })
+      return Futures.transform(found, { it: MediaItemsWithStartPosition -> if (isForPlayback) car.shuffleModeEnabled = store.getBoolean("shuffle", false); it }, mainExecutorCompat())
+    }
+
+    override fun onCustomCommand(session: MediaSession, controller: ControllerInfo, command: SessionCommand, args: Bundle): ListenableFuture<SessionResult> {
+      if (command.customAction == SHUFFLE.customAction) car.shuffleModeEnabled = !car.shuffleModeEnabled
+      return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+    }
+  }
+
+  companion object {
+    /** Not the number that the app uses for its own. */
+    private const val NOTE = 1002
+    private val SHUFFLE = SessionCommand("app.lumen.car.SHUFFLE", Bundle.EMPTY)
+    private val CARS = setOf("com.google.android.projection.gearhead", "com.google.android.carassistant", "com.google.android.googlequicksearchbox", "com.android.car.media", "com.google.android.apps.automotive.templates.host", "com.android.systemui")
+    private var running: CarService? = null
+    /** What the app itself plays with. Only on the main thread. */
+    var app: Player? = null
+      set(value) { field = value; running?.follow() }
+
+    /** A headset may ask the app while the car was the last to play. False when that is not so. */
+    fun button(intent: Intent): Boolean {
+      val on = running?.takeIf { it.session?.player === it.car && it.car.mediaItemCount > 0 }?.car ?: return false
+      @Suppress("DEPRECATION") val key = intent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT) ?: return false
+      if (key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0) when (key.keyCode) {
+        KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP -> on.pause()
+        KeyEvent.KEYCODE_MEDIA_PLAY -> on.play()
+        KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> if (on.playWhenReady) on.pause() else on.play()
+        KeyEvent.KEYCODE_MEDIA_NEXT -> on.seekToNext()
+        KeyEvent.KEYCODE_MEDIA_PREVIOUS -> on.seekToPrevious()
+        else -> return false
+      }
+      return true
+    }
+
+    private fun shelfFile(context: Context) = File(context.filesDir, "lumen-car.json")
+    /** Favourites, playlists and hidden folders, as the app knows them. */
+    fun keep(context: Context, json: String) {
+      val file = shelfFile(context)
+      val part = File(context.filesDir, "lumen-car.part")
+      part.writeText(json)
+      part.renameTo(file)
+      running?.let { it.work.execute { it.library = null } }
+    }
+    private fun <T> List<T>.part(page: Int, size: Int): List<T> = (page.toLong() * size).let { from -> if (from >= this.size) emptyList() else subList(from.toInt(), minOf(from + size, this.size.toLong()).toInt()) }
+  }
+}
