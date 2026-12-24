@@ -773,7 +773,7 @@ export class Player {
       // Being asked to skip straight after marking would be a surprise.
       if (what === 'introStart' && (this.marks.introEnd ?? Infinity) <= at) delete this.marks.introEnd;
     }
-    if (this._config.incognito) { /* only for now */ }
+    if (this.incognito) { /* only for now */ }
     else if (what) void this.store('set', this.marksKey(item), JSON.stringify(this.marks));
     else void this.store('remove', this.marksKey(item));
     this.updateMarkers();
@@ -956,6 +956,9 @@ export class Player {
     this.emit('error', error);
   }
 
+  /** Nothing about what plays is written down: the viewer wants that, or it is private. */
+  get incognito() { return this._config.incognito || !!this.state.item?.private; }
+
   // ---- repeating a part ---------------------------------------------------
 
   /** Whether a part has both ends, so that it is repeated. */
@@ -1093,7 +1096,7 @@ export class Player {
     const { item, duration } = this.state;
     if (!item) return;
     this.set({ bookmarks: marks, renaming: null });
-    if (this._config.incognito || !this._config.storage) return; // only for now
+    if (this.incognito || !this._config.storage) return; // only for now
     const entry: BookmarkEntry = { key: historyKey(item), title: item.title, ref: item.ref, poster: /^https?:/.test(item.poster ?? '') ? item.poster : undefined, duration: Math.floor(duration), at: Date.now(), marks };
     void this.changeBookmarks((list) => [...(marks.length ? [entry] : []), ...list.filter((e) => e.key !== entry.key)]);
   }
@@ -1109,7 +1112,7 @@ export class Player {
   // ---- favourites ---------------------------------------------------------
 
   /** Hearts are remembered, so there are none in incognito mode. */
-  get canFavourite() { const { controls, storage, incognito } = this._config; return controls.favourites && !!storage && !incognito && !!this.state.item; }
+  get canFavourite() { const { controls, storage } = this._config; return controls.favourites && !!storage && !this.incognito && !!this.state.item; }
   /** Gives this one a heart, or takes it back. */
   toggleFavourite() { const { item, favourite } = this.state; if (item && this.canFavourite) void this.setFavourite(item, !favourite); }
   /** The same for anything, also while something else plays. `duration` in seconds, if you know it. */
@@ -1163,7 +1166,7 @@ export class Player {
     this.emit('progress', { item, time, duration });
     // Opening something by mistake is not watching it.
     if (time >= 5 && (!routine || Date.now() - this.historyAt >= HISTORY_EVERY)) this.recordHistory();
-    if (!this._config.remember.position || this._config.incognito) return;
+    if (!this._config.remember.position || this.incognito) return;
     if (time < 10 || time > duration * 0.95) this.forgetPosition(item);
     else void this.store('set', this.positionKey(item), JSON.stringify([Math.floor(time), Math.floor(duration)]));
   }
@@ -1189,7 +1192,7 @@ export class Player {
   }
   private recordHistory(ended = false) {
     const { item, currentTime, duration, marker } = this.state;
-    if (!item || !this._config.remember.history || !this._config.storage || this._config.incognito) return;
+    if (!item || !this._config.remember.history || !this._config.storage || this.incognito) return;
     this.historyAt = Date.now();
     const key = historyKey(item);
     const entry: HistoryEntry = {
@@ -1211,7 +1214,7 @@ export class Player {
   /** Keeps a subtitle file with a video that is not playing, to be on when it is opened. */
   addSubtitleFor(item: MediaItem, track: ExternalTextTrack) { return this.keepSubtitle(track, item, true); }
   private async keepSubtitle(track: ExternalTextTrack, item = this.state.item, asked = false) {
-    if (!item || !this._config.remember.preferences || !this._config.storage || (this._config.incognito && !asked)) return;
+    if (!item || !this._config.remember.preferences || !this._config.storage || ((this._config.incognito || item.private) && !asked)) return;
     const key = historyKey(item), own = `${SUBTITLES}:${key}`;
     const had = (await this.readJson<ExternalTextTrack[]>(own)) ?? [];
     if (had.some((t) => t.content === track.content)) return;
@@ -1227,7 +1230,7 @@ export class Player {
     return Array.isArray(saved) ? saved.filter((t) => !item.textTracks?.some((x) => x.content === t.content)) : [];
   }
 
-  private forgetPosition(item: MediaItem) { if (!this._config.incognito) void this.store('remove', this.positionKey(item)); }
+  private forgetPosition(item: MediaItem) { if (!this._config.incognito && !item.private) void this.store('remove', this.positionKey(item)); }
   private async recallPosition(item: MediaItem): Promise<number> {
     if (!this._config.remember.position) return 0;
     const saved = Number((await this.readJson<number[]>(this.positionKey(item)))?.[0]);
@@ -1237,7 +1240,7 @@ export class Player {
   private savePrefs(patch: Prefs) {
     if (!this._config.remember.preferences) return;
     this.prefs = { ...this.prefs, ...patch };
-    if (!this._config.incognito) void this.store('set', PREFS, JSON.stringify(this.prefs));
+    if (!this.incognito) void this.store('set', PREFS, JSON.stringify(this.prefs));
   }
   private async restorePrefs() {
     if (!this._config.remember.preferences || !this._config.storage) return;

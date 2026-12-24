@@ -8,12 +8,13 @@ import {
   defaultConfig, episodesOf, fileName, onShared, getSetting, getTheme, mergeConfig, upgradeOptions, playerColours, lrclib, publicSubtitles, setTone, settingGroups, usePlayer, usePlayerState, VideoPlayer, withSetting,
   widget, type Year, type BookmarkEntry, type FavouriteEntry, type HistoryEntry, type MediaItem, type PlayerOptions, type StorageAdapter,
 } from '@lumen-player/react-native';
-import { addressOf, asksTwice, paintBars, remove, stopAskingTwice } from './src/device';
+import { addressOf, asksTwice, hasPrivate, paintBars, remove, stopAskingTwice } from './src/device';
 import type { Actions, Play } from './src/FileList';
 import { FindSubtitles } from './src/FindSubtitles';
 import { deviceFiles, libraryPlugin, pickVideos, reopen, toItems } from './src/files';
 import { base, isAudio, type Entry } from './src/model';
 import { usePlaylists } from './src/playlists';
+import { SecretSheets, useSecret } from './src/Private';
 import { samples } from './src/samples';
 import { Folders, History, Kept, AddTo, Network, PlaylistsScreen, useBack, usePhone, Videos } from './src/screens';
 import { Settings } from './src/Settings';
@@ -95,8 +96,10 @@ function App({ saved }: { saved: PlayerOptions }) {
     return () => offs.forEach((off) => off());
   }, [player, playing, readYears]);
 
-  const show = (next: Tab) => { setTab(next); setVisited((v) => (v.includes(next) ? v : [...v, next])); };
+  const secretive = usePlayerState(player, (st) => st.status !== 'idle' && !!st.item?.private);
+  const show = (next: Tab) => { if (next !== tab) secret.leave(); setTab(next); setVisited((v) => (v.includes(next) ? v : [...v, next])); };
   const close = () => { player.setFullscreen(false); player.unload(); };
+  const secret = useSecret(secretive, () => player.pause(), close);
   useBack(playing, 'video', close);
   useBack(!playing && !settings && tab !== 'videos', 'tab', () => setTab('videos'));
 
@@ -195,19 +198,32 @@ function App({ saved }: { saved: PlayerOptions }) {
   };
   useEffect(() => onShared((what) => shared.current(what)), []);
 
+  /** What is left of a file that is no longer in the lists. */
+  const forgotten = async (entry: Entry) => {
+    lists.gone(entry.id);
+    forget(entry.id);
+    void player.forgetBookmarks(entry.id);
+    void player.forgetFavourite(entry.id);
+    setGone((n) => n + 1);
+    await Promise.all([phone.load(), phone.loadSongs()]);
+  };
+  /** The same for one that is private now: also where another app had opened it, which is only known by its name. */
+  const hidden = async (entry: Entry) => {
+    const same = (await player.history()).filter((h) => !h.ref && (h.title === base(entry.name) || h.title === entry.title));
+    for (const { key } of same) { await player.clearHistory(key); void player.forgetBookmarks(key); void player.forgetFavourite(key); }
+    await forgotten(entry);
+  };
   const removeFile = (entry: Entry) => confirm(`Delete “${entry.name}”?`, `It is removed from this phone for good.${asksTwice() && !entry.ref.startsWith('folder:') ? ' Android will ask you once more.' : ''}`, 'Delete', () => void (async () => {
     try {
       if (!(await remove(entry))) return;
-      lists.gone(entry.id);
-      forget(entry.id);
-      void player.forgetBookmarks(entry.id);
-      void player.forgetFavourite(entry.id);
-      setGone((n) => n + 1);
-      await Promise.all([phone.load(), phone.loadSongs()]);
+      await forgotten(entry);
     } catch { setProblem({ text: `“${entry.name}” could not be deleted. Another app may be using it, or its folder is read-only.` }); }
   })(), asksTwice() && !entry.ref.startsWith('folder:') ? { label: 'Stop Android from asking again', run: stopAskingTwice } : undefined);
   const more: Actions = {
     subtitles: setFinding, remove: removeFile,
+    hide: !hasPrivate ? undefined : (entry) => confirm(`Move “${entry.title ?? entry.name}” to the private folder?`,
+      `It leaves your gallery, your history and every other app. You find it under Folders, behind the lock of your phone. If you ever uninstall Lumen, move it back first.${asksTwice() !== false && !entry.ref.startsWith('folder:') ? ' Android then asks to delete it from its old place: allow that, the private copy is already safe.' : ''}`,
+      'Move', () => secret.take(entry, () => void hidden(entry)), undefined, 'lock'),
     liked: (entry) => hearts.some((e) => e.key === entry.id),
     like: (entry, on) => void player.setFavourite(toItems([entry])[0], on, entry.duration),
     tone: Platform.OS !== 'android' ? undefined : (entry, kind) => void (async () => {
@@ -221,7 +237,7 @@ function App({ saved }: { saved: PlayerOptions }) {
   const files = { phone, seen, play, forget, addTo: setAdding, more };
   const screens: Record<Tab, ReactNode> = {
     videos: <Videos {...files} />,
-    folders: <Folders {...files} gone={gone} onFiles={() => void openFiles()} />,
+    folders: <Folders {...files} secret={secret} onChanged={() => void Promise.all([phone.load(), phone.loadSongs()])} gone={gone} onFiles={() => void openFiles()} />,
     network: <Network history={history} again={(e) => void again(e)} forget={forget} addTo={setAdding} onLink={openLink} problem={linkProblem} onSample={(item) => { setLinkProblem(''); void player.load({ ...item, ref: item.src }); }} />,
     playlists: <PlaylistsScreen {...files} lists={lists} hearts={hearts} />,
     history: <History history={history} bookmarks={bookmarks} onForgetBookmark={(key, time) => void player.forgetBookmarks(key, time)} again={(e, at) => void again(e, at)} forget={forget} addTo={setAdding} incognito={incognito} onIncognito={(on) => change('incognito', on)} years={years} songs={phone.songs} play={play} onForgetYear={(y) => void player.forgetListened(y).then(readYears)} />,
@@ -256,6 +272,7 @@ function App({ saved }: { saved: PlayerOptions }) {
       {finding && !playing && <FindSubtitles entry={finding} player={player} provider={subtitles} onClose={() => setFinding(null)} />}
       {(updating || updates.offer) && !playing && <UpdateSheet up={updates} onClose={() => { setUpdating(false); updates.later(); }} />}
       <Questions />
+      {!playing && <SecretSheets secret={secret} />}
       {problem && !playing && (
         <Sheet title={problem.text} onClose={() => setProblem(null)}>
           {problem.again && <Option icon="file" label="Choose the file" onPress={() => { const run = problem.again!; setProblem(null); run(); }} />}

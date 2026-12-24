@@ -46,7 +46,7 @@ export function mediaSession(player: Player): () => void {
   const claim = () => {
     owner = true;
     const { item } = player.getState();
-    if (player.config.incognito) session.metadata = typeof MediaMetadata === 'undefined' ? null : new MediaMetadata({ title: player.labels.privateVideo });
+    if (player.incognito) session.metadata = typeof MediaMetadata === 'undefined' ? null : new MediaMetadata({ title: player.labels.privateVideo });
     else if (item?.title && typeof MediaMetadata !== 'undefined')
       session.metadata = new MediaMetadata({ title: item.title, artist: item.subtitle, artwork: item.poster || item.picture ? [{ src: (item.poster || item.picture)! }] : [] });
     handlers.forEach(([a, fn]) => set(a, fn));

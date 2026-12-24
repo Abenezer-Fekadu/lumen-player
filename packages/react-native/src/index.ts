@@ -68,7 +68,7 @@ export function createPlayer(options?: PlayerOptions): Player {
 function nowPlaying(player: Player) {
   let last = '';
   const tell = () => {
-    const { item, status } = player.getState(), { incognito } = player.config, { stays } = player.engine as ExpoVideoEngine;
+    const { item, status } = player.getState(), { incognito } = player, { stays } = player.engine as ExpoVideoEngine;
     const casting = player.getState().cast.status === 'on';
     const shown = !item || status === 'idle' || status === 'error' || (!stays && !casting) ? null : {
       title: incognito ? player.labels.privateVideo : item.title ?? '', artist: incognito ? '' : item.subtitle ?? '',

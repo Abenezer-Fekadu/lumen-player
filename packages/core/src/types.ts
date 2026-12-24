@@ -47,6 +47,8 @@ export interface MediaItem {
   type?: SourceType;
   /** It is known to be sound without a picture, whatever its address looks like. The screen for music then shows from the start. */
   sound?: boolean;
+  /** Plays as if incognito mode were on: it leaves no history, and the lock screen does not name it. */
+  private?: boolean;
   title?: string;
   subtitle?: string;
   poster?: string;

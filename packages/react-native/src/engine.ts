@@ -237,7 +237,7 @@ export class ExpoVideoEngine implements MediaEngine {
         uri: item.src,
         headers: item.headers,
         contentType: item.type === 'file' ? 'progressive' : item.type,
-        metadata: this.incognito ? {} : { title: item.title, artist: item.subtitle, artwork: item.poster },
+        metadata: this.incognito || item.private ? {} : { title: item.title, artist: item.subtitle, artwork: item.poster },
         drm: drm && { type: drm.type, licenseServer: drm.licenseServer, headers: drm.headers, certificateUrl: drm.certificateUrl },
       });
     } catch (e) {

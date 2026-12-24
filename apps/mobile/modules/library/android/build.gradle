@@ -9,3 +9,5 @@ version = '0.1.0'
 android {
   namespace "app.lumen.library"
 }
+
+dependencies { testImplementation 'junit:junit:4.13.2' }

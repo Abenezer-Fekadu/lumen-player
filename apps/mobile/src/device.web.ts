@@ -53,3 +53,16 @@ export const readText = async (uri: string) => (await fetch(uri)).text();
 export const details = async (e: Entry): Promise<Details> => ({ size: Math.round((e.duration ?? 40) * 640_000), modified: e.modified ?? now, path: `/storage/emulated/0/Movies/${e.name}` });
 export const pickFiles = async (_what: 'video' | 'audio' | 'subtitles'): Promise<(Near & { size: number })[] | null> => null;
 export const saveText = async (_name: string, _text: string) => {};
+
+export const hasPrivate = true;
+let held: Entry[] = [], stopped = false;
+export const unlock = async (): Promise<'open' | 'closed' | 'none'> => (new URLSearchParams(location.search).has('nolock') ? 'none' : 'open');
+export const hasLock = async () => !new URLSearchParams(location.search).has('nolock');
+export const lockSettings = () => {};
+export const privateFiles = async () => held;
+const slowly = async (tell: (part: number) => void) => { stopped = false; for (let i = 1; i <= 10 && !stopped; i++) { await new Promise((r) => setTimeout(r, 60)); tell(i / 10); } return !stopped; };
+export const hide = async (e: Entry, tell: (part: number) => void) => { if (!(await slowly(tell))) return false; await remove(e); held = [{ ...e, id: `private:${e.id}`, ref: `private:${e.id}`, path: 'Private folder' }, ...held]; return true; };
+export const show = async (e: Entry, tell: (part: number) => void) => { if (!(await slowly(tell))) return false; held = held.filter((x) => x !== e); gone.delete(e.id.slice(8)); return true; };
+export const dropPrivate = async (e: Entry) => { held = held.filter((x) => x !== e); return true; };
+export const stopMoving = () => { stopped = true; };
+export const veil = (_on: boolean) => {};

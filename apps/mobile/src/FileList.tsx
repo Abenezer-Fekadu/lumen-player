@@ -95,6 +95,10 @@ export interface Actions {
   remove: (entry: Entry) => void;
   liked: (entry: Entry) => boolean;
   like: (entry: Entry, on: boolean) => void;
+  /** Nothing about these files is written down, so what would do that is left out. */
+  secret?: boolean;
+  /** Moves a file into the private folder. Not everywhere. */
+  hide?: (entry: Entry) => void;
   /** Makes a song a sound of the phone. Not everywhere. */
   tone?: (entry: Entry, kind: Tone) => void;
 }
@@ -135,11 +139,12 @@ function About({ entry, seen, play, addTo, extra, more: act, onClose }: { addTo?
       {seen && !seen.finished && <Option icon="replay" label="Play from the start" onPress={() => play({ fromStart: true })} />}
       {!audio && <Option icon="audio" label="Play as audio" onPress={() => play({ audioOnly: true })} />}
       {!audio && <Option icon="subtitles" label="Find subtitles" onPress={then(() => act.subtitles(entry))} />}
-      {act.liked(entry) ? <Option icon="heart" label="Remove from favourites" onPress={then(() => act.like(entry, false))} /> : <Option icon="heartEmpty" label="Add to favourites" onPress={then(() => act.like(entry, true))} />}
+      {act.secret ? null : act.liked(entry) ? <Option icon="heart" label="Remove from favourites" onPress={then(() => act.like(entry, false))} /> : <Option icon="heartEmpty" label="Add to favourites" onPress={then(() => act.like(entry, true))} />}
       {addTo && <Option icon="list" label="Add to playlist" onPress={then(() => addTo(entry))} />}
       {audio && !isLink(entry) && act.tone && <Option icon="bell" label="Set as ringtone" onPress={() => setTones(true)} />}
-      {!audio && <Option icon="check" label={seen?.finished ? 'Mark as not watched' : 'Mark as watched'} onPress={then(() => act.watched(entry, !seen?.finished))} />}
+      {!audio && !act.secret && <Option icon="check" label={seen?.finished ? 'Mark as not watched' : 'Mark as watched'} onPress={then(() => act.watched(entry, !seen?.finished))} />}
       {extra}
+      {!isLink(entry) && act.hide && <Option icon="lock" label="Move to the private folder" onPress={then(() => act.hide!(entry))} />}
       <Option icon="info" label="Details" onPress={() => setFacts(true)} />
       {!isLink(entry) && <Option icon="trash" danger label="Delete" onPress={then(() => act.remove(entry))} />}
     </Sheet>

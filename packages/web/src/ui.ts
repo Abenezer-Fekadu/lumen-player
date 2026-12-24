@@ -265,9 +265,10 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
     retry.addEventListener('click', () => player.retry());
     const error = h('div', { class: 'error', hidden: true, role: 'alert' }, errorText, retry);
 
+    const hidden = h('span', { class: 'private', role: 'img', 'aria-label': 'Incognito', hidden: true }, icon('incognito'));
     const surface = h('div', { class: 'surface', style: 'position:absolute;inset:0' });
     const chrome = h('div', { class: 'chrome' },
-      h('div', { class: 'top' }, h('div', { class: 'titles' }, c.title && title, c.title && sub), config.incognito && h('span', { class: 'private', role: 'img', 'aria-label': 'Incognito' }, icon('incognito')), c.airplay && airplay, h('div', { class: 'row placed' }, ...placed('top'), customTop)),
+      h('div', { class: 'top' }, h('div', { class: 'titles' }, c.title && title, c.title && sub), hidden, c.airplay && airplay, h('div', { class: 'row placed' }, ...placed('top'), customTop)),
       h('div', { class: 'bar' }, partBar, seek,
         h('div', { class: 'row' }, c.playlist && mix, c.playlist && prev, c.seekButtons && stepButton('btn', -1), c.playButton && play, c.seekButtons && stepButton('btn', 1), c.playlist && next, again,
           c.volume && player.engine.features.volume && vol, c.time && time, h('div', { class: 'spacer' }),
@@ -632,6 +633,7 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
       const press = (label: string, run: () => void, ...inside: (string | Element)[]) => { const b = h('button', { type: 'button', 'aria-label': label }, ...inside); b.addEventListener('click', (e) => { e.stopPropagation(); run(); }); return b; };
       partBar.replaceChildren(...[icon('repeat'), h('span', {}, note.text), note.next && press(note.next.label, note.next.run, note.next.label), note.share && press(note.share.label, note.share.run, icon('share')), press(note.stop.label, note.stop.run, icon('close'))].filter((x) => x !== null));
     });
+    select((s) => s.item, () => { hidden.hidden = !player.incognito; });
     select((s) => s.isLive, (live) => { bookmarks.hidden = live; });
     select((s) => s.rate, (r) => { speeds.setAttribute('aria-pressed', String(r !== 1)); });
     // Nothing below runs while the controls are hidden, so plain playback causes no DOM work at all.

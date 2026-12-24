@@ -59,7 +59,7 @@ export class Tally {
   follow(s: PlayerState, was: PlayerState) {
     const now = this.now(), on = (x: PlayerState) => !x.paused && !x.waiting;
     if (s.item && this.item && historyKey(s.item) !== historyKey(this.item) || (!s.item && this.item)) this.close();
-    if (!s.item?.sound || !this.config().remember.plays || this.config().incognito) { this.item = null; return; }
+    if (!s.item?.sound || !this.config().remember.plays || this.config().incognito || s.item.private) { this.item = null; return; }
     if (!this.item) { this.heard = 0; this.counted = false; this.seen = now; }
     this.item = s.item;
     const moved = s.currentTime - was.currentTime;

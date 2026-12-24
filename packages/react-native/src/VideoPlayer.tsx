@@ -186,7 +186,7 @@ const isMusic = (player: Player) => !!player.getState().item?.sound || !!(player
 /** Stands in for the picture while only the sound plays, or another screen shows it. */
 function Elsewhere({ player }: { player: Player }) {
   const s = usePlayerState(player, (x) => ({ item: x.item, cast: x.cast, music: isMusic(player) }));
-  const { theme, incognito } = player.config, { labels: l } = player, casting = s.cast.status !== 'off';
+  const { theme } = player.config, { labels: l, incognito } = player, casting = s.cast.status !== 'off';
   const [uri] = useStill(incognito ? undefined : s.item?.picture || s.item?.poster);
   return (
     <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.center, { backgroundColor: theme.backdrop }]}>
@@ -329,7 +329,7 @@ function Controls({ player, edge, pad, bars, width, busy, onBar, onMenu, onClose
   // Buttons move closer together before they take a second line.
   const most = (named ? 56 : 44) * theme.scale, least = named ? 48 : 38, across = (width || 360) - bars.left - bars.right;
   const fits = (count: number, space: number) => clamp(space / Math.max(1, count), least, most);
-  const top = row('top'), beside = across - (onClose ? 44 * theme.scale : 0) - (config.incognito ? 30 : 0), topCell = fits(top.count, beside);
+  const top = row('top'), beside = across - (onClose ? 44 * theme.scale : 0) - (player.incognito ? 30 : 0), topCell = fits(top.count, beside);
   // Upright there is no room beside that many buttons, but plenty under them.
   const below = edge && beside - top.count * topCell < 120;
   const starts = low && (c.seekButtons || c.playButton);
@@ -350,7 +350,7 @@ function Controls({ player, edge, pad, bars, width, busy, onBar, onMenu, onClose
         <View pointerEvents="box-none" style={{ flexDirection: 'row', alignItems: named ? 'flex-start' : 'center' }}>
           {onClose && <Button player={player} icon={icons.chevronLeft} label={l.close} onPress={onClose} />}
           {below ? <View style={{ flex: 1 }} /> : <View pointerEvents="none" style={{ flex: 1, minHeight: 44 * theme.scale, justifyContent: 'center' }}>{titles}</View>}
-          {config.incognito && <View accessible accessibilityLabel="Incognito" style={[styles.center, { width: 30, height: 44 }]}><Icon path={icons.incognito} size={20} color={theme.accent} /></View>}
+          {player.incognito && <View accessible accessibilityLabel="Incognito" style={[styles.center, { width: 30, height: 44 }]}><Icon path={icons.incognito} size={20} color={theme.accent} /></View>}
           <View pointerEvents="box-none" style={[styles.buttons, { maxWidth: beside }]}>{top.draw(topCell)}</View>
         </View>
         {below && titles}

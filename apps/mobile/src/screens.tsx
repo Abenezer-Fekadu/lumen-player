@@ -3,12 +3,13 @@ import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRe
 import { ActivityIndicator, AppState, BackHandler, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { formatTime, historyLabel, type BookmarkEntry, type FavouriteEntry, type HistoryEntry, type MediaItem, type Year } from '@lumen-player/react-native';
 import { FolderChoice, readHidden, writeHidden } from './folders';
-import { access, hasSongs, library, open, openSettings, pickFolder, songAccess, songs as readSongs, type Access } from './device';
+import { access, hasPrivate, hasSongs, library, open, openSettings, pickFolder, songAccess, songs as readSongs, type Access } from './device';
 import { FileList, VideoRow, type Actions, type Play, type Seen } from './FileList';
 import { fromFavourite, fromHistory, fromLink } from './files';
 import { shownOf, type Entry, type Library, type Listing, type Place } from './model';
 import type { Playlists } from './playlists';
 import { samples } from './samples';
+import { PrivateFolder, type Secret } from './Private';
 import { useLook } from './theme';
 import { YearPage, YearRow } from './YearInMusic';
 import { useShown, useTools, type Tools } from './tools';
@@ -146,7 +147,7 @@ export function Videos({ phone, ...rest }: FileScreen) {
 }
 
 const FOLDERS = 'lumen:folders';
-export function Folders({ phone, onFiles, gone, ...rest }: FileScreen & { onFiles: () => void; /** Grows when a file was deleted. */ gone: number }) {
+export function Folders({ phone, onFiles, gone, secret, onChanged, ...rest }: FileScreen & { secret: Secret; /** A file came back out of the private folder. */ onChanged: () => void; onFiles: () => void; /** Grows when a file was deleted. */ gone: number }) {
   const [path, setPath] = useState<Place[]>([]), [added, setAdded] = useState<Place[]>([]);
   const [listing, setListing] = useState<Listing | null>(null), [problem, setProblem] = useState('');
   const turn = useRef(0), here = path.at(-1);
@@ -182,6 +183,7 @@ export function Folders({ phone, onFiles, gone, ...rest }: FileScreen & { onFile
 
   const find = useTools(), [about, setAbout] = useState<Place | null>(null), [choosing, setChoosing] = useState(false);
   const away = phone.folders.length - phone.albums.length;
+  if (secret.open) return <><Back when run={secret.leave} /><PrivateFolder secret={secret} play={rest.play} more={rest.more} onChanged={onChanged} /></>;
   if (here) return <><Back when run={() => go(path.slice(0, -1))} /><Inside key={here.id} path={path} listing={listing} go={go} refresh={async () => { await phone.load(); await read(here); }} {...rest} /></>;
   return (
     <>
@@ -194,6 +196,7 @@ export function Folders({ phone, onFiles, gone, ...rest }: FileScreen & { onFile
         {added.length > 0 && <Heading title="Added by you" />}
         {added.filter((p) => find.match(p.name)).map((p) => <Row key={p.id} icon="folder" title={p.name} onPress={() => go([p])} action={{ icon: 'close', label: `Remove ${p.name} from this list`, run: () => save(added.filter((f) => f !== p)) }} />)}
         <Heading title="Other places" />
+        {hasPrivate && <Row icon="lock" title="Private folder" detail="Opens with your fingerprint, face or PIN" onPress={secret.enter} />}
         <Row icon="file" title="Open single files" detail="Pick a video, with subtitles or audio if you like" onPress={onFiles} />
         <Text style={[ui.text, { paddingTop: 8 }]}>Add a folder to see everything in it, folder by folder. Subtitle and audio files next to a video are then used too.</Text>
       </ScrollView>

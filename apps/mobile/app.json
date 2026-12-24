@@ -33,6 +33,7 @@
       "./plugins/launch.js",
       "./plugins/icons.js",
       "./plugins/widget.js",
+      "./plugins/private.js",
       "./plugins/updates.js",
       ["expo-media-library", {
         "granularPermissions": ["video", "audio"], "preventAutomaticLimitedAccessAlert": true, "savePhotosPermission": false,

@@ -479,6 +479,42 @@ try {
   await blocked('opening a video', async () => { await page.getByRole('button').filter({ hasText: /Clip \d+\.mp4/, visible: true }).first().click(); await page.waitForFunction(() => document.querySelector('video')?.readyState >= 3); });
   if (!(await page.getByLabel('Close').isVisible())) await page.touchscreen.tap(195, 230);
   await blocked('coming back', async () => { await page.getByLabel('Close').click(); await page.getByText('3007 videos').waitFor(); });
+  // The private folder: a file goes in, plays without a trace, and comes out again.
+  await page.goto(web.url);
+  await page.getByLabel('Details of Lake at sunrise.mp4').click();
+  await page.getByText('Move to the private folder').click();
+  await page.waitForTimeout(400);
+  await shot('private-ask');
+  await page.getByRole('button', { name: 'Move', exact: true }).click();
+  await page.getByText('Moving it to the private folder').waitFor();
+  await page.getByText('6 videos').waitFor();
+  if (await page.getByText('Lake at sunrise.mp4').count()) throw new Error('a private video is still listed');
+  await tab('Folders');
+  await page.getByText('Private folder').click();
+  await page.getByLabel('Details of Lake at sunrise.mp4').click();
+  await page.getByText('Move out of the private folder').waitFor();
+  for (const no of ['Add to favourites', 'Mark as watched', 'Move to the private folder', 'Add to playlist']) if (await page.getByText(no).count()) throw new Error(`${no} is offered for a private video`);
+  await page.waitForTimeout(400);
+  await shot('private');
+  await page.getByText('Play', { exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('video')?.readyState >= 3);
+  await page.evaluate(() => { const v = document.querySelector('video'); v.currentTime = 20; return v.play(); });
+  await page.waitForTimeout(6500);
+  await page.touchscreen.tap(195, 230);
+  await page.getByLabel('Close', { exact: true }).first().click();
+  if (/sunrise/i.test(await page.evaluate(() => JSON.stringify(localStorage)))) throw new Error('a private video left a trace');
+  await tab('Videos');
+  await tab('Folders');
+  await page.getByText('Add folder').waitFor(); // locked again
+  await page.getByText('Private folder').click();
+  await page.getByLabel('Details of Lake at sunrise.mp4').click();
+  await page.getByText('Move out of the private folder').click();
+  await page.getByText('Only for you').waitFor();
+  await page.waitForTimeout(400);
+  await shot('private-empty');
+  await back();
+  await tab('Videos');
+  await page.getByText('Lake at sunrise.mp4').waitFor();
   // Hidden folders leave every list, also after a restart.
   await page.goto(web.url);
   await tab('Folders');

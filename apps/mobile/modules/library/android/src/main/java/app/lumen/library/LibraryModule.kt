@@ -12,6 +12,7 @@ import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.MediaStore
 import android.provider.Settings
+import android.view.WindowManager
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
@@ -53,12 +54,27 @@ class LibraryModule : Module() {
     Function("icon") { icons.firstOrNull { isOn(it) } ?: icons[0] }
     Function("setIcon") { name: String -> setIcon(name) }
     AsyncFunction("list") Coroutine { folder: String -> withContext(Dispatchers.IO) { list(Uri.parse(folder)) } }
+
+    Events("moving")
+    AsyncFunction("vaultList") Coroutine { -> withContext(Dispatchers.IO) { vault.list() } }
+    AsyncFunction("vaultTake") Coroutine { uri: String, name: String, info: String -> withContext(Dispatchers.IO) { vault.take(Uri.parse(uri), name, info) } }
+    AsyncFunction("vaultGiveBack") Coroutine { id: String, sound: Boolean -> withContext(Dispatchers.IO) { vault.giveBack(id, sound) } }
+    AsyncFunction("vaultDrop") Coroutine { id: String -> withContext(Dispatchers.IO) { vault.drop(id) } }
+    AsyncFunction("vaultUndo") Coroutine { id: String, original: String -> withContext(Dispatchers.IO) { vault.undo(id, Uri.parse(original)) } }
+    Function("vaultStop") { vault.stop() }
+    // Nothing of it in screenshots or in the list of open apps.
+    Function("veil") { on: Boolean ->
+      appContext.currentActivity?.let { a -> a.runOnUiThread { if (on) a.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else a.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) } }
+      Unit
+    }
   }
 
   // ---- the icon of the app: one alias of the main activity for each, see plugins/icons.js ----
   private val icons = listOf("black", "gold", "aurora", "pearl")
   private val context: Context
     get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+
+  private val vault by lazy { Vault(context.applicationContext) { sendEvent("moving", mapOf("part" to it)) } }
 
   private fun alias(name: String) = ComponentName(context, "${context.packageName}.Icon_$name")
 

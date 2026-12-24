@@ -185,6 +185,24 @@ describe('player', () => {
     t.sink.error({ code: 'decode' });
     expect(t.player.getState().status).toBe('error');
   });
+  it('leaves no trace of something private', async () => {
+    const storage = memory(), t = setup({ storage, remember: { plays: true } });
+    await t.start({ src: 'secret', title: 'Secret', private: true, sound: true });
+    for (let s = 1; s < 80; s++) { vi.advanceTimersByTime(1000); t.sink.update({ currentTime: s }); }
+    expect([t.player.incognito, t.player.canFavourite]).toEqual([true, false]);
+    t.player.addBookmark(20);
+    t.player.setMark('introStart');
+    t.player.setRate(1.5);
+    // Nor when something else follows.
+    await t.start({ src: 'open', title: 'Open' });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.player.incognito).toBe(false);
+    expect(await t.player.history()).toEqual([]);
+    expect(JSON.stringify(storage.data)).not.toMatch(/secret/i);
+    t.sink.update({ currentTime: 50 });
+    t.player.save();
+    expect((await t.player.history()).map((e) => e.title)).toEqual(['Open']);
+  });
   it('makes a clip of the part', async () => {
     const t = setup();
     let finish!: (made: boolean) => void, fail!: (e: Error) => void, progress!: (done: number) => void;

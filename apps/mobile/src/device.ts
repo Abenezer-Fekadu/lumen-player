@@ -3,6 +3,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { Album, Asset, AssetField, getPermissionsAsync, MediaType, Query, requestPermissionsAsync, type AssetMetadata } from 'expo-media-library';
 import { isAvailableAsync, shareAsync } from 'expo-sharing';
 import { requireNativeModule } from 'expo';
+import * as Lock from 'expo-local-authentication';
 import { Linking, PermissionsAndroid, Platform } from 'react-native';
 import { byName, isAudio, isVideo, toLibrary, toSongs, type Details, type Entry, type Found, type FoundSong, type Library, type Listing, type Near, type Place } from './model';
 
@@ -40,7 +41,7 @@ const entry = (a: AssetMetadata): Entry => ({
 });
 const videos = () => new Query().eq(AssetField.MEDIA_TYPE, MediaType.VIDEO).orderBy({ key: AssetField.MODIFICATION_TIME, ascending: false });
 
-const android = Platform.OS === 'android' ? requireNativeModule<{ videos(): Promise<string>; songs(): Promise<string>; icon(): string; setIcon(name: string): void; list(folder: string): Promise<string>; remove(uri: string): Promise<boolean>; canManage(): boolean | null; askManage(): void; bars(light: boolean): void }>('LumenLibrary') : null;
+const android = Platform.OS === 'android' ? requireNativeModule<{ vaultList(): Promise<string>; vaultTake(uri: string, name: string, info: string): Promise<string | null>; vaultGiveBack(id: string, sound: boolean): Promise<boolean>; vaultDrop(id: string): Promise<boolean>; vaultUndo(id: string, original: string): Promise<boolean>; vaultStop(): void; veil(on: boolean): void; addListener(name: 'moving', run: (e: { part: number }) => void): { remove(): void }; videos(): Promise<string>; songs(): Promise<string>; icon(): string; setIcon(name: string): void; list(folder: string): Promise<string>; remove(uri: string): Promise<boolean>; canManage(): boolean | null; askManage(): void; bars(light: boolean): void }>('LumenLibrary') : null;
 let last: { text: string; library: Library } | null = null;
 /** Every video on the phone and the folders they are in. Gives the same object again when nothing changed. */
 export async function library(): Promise<Library> {
@@ -127,3 +128,39 @@ export async function saveText(name: string, text: string) {
   file.write(text);
   if (await isAvailableAsync()) await shareAsync(file.uri, { mimeType: 'text/plain', dialogTitle: name });
 }
+
+// ---- the private folder: files that only this app can read, see Vault.kt ----
+export const hasPrivate = Platform.OS === 'android';
+/** Without a lock on the phone, the folder could not be opened again. */
+export const hasLock = async () => await Lock.getEnrolledLevelAsync() !== Lock.SecurityLevel.NONE;
+/** Asks for a fingerprint, a face, or the PIN of the phone. 'none': the phone has no lock at all. */
+export async function unlock(): Promise<'open' | 'closed' | 'none'> {
+  if (!(await hasLock())) return 'none';
+  return (await Lock.authenticateAsync({ promptMessage: 'Private folder', promptSubtitle: 'Open it with your fingerprint, face or PIN', cancelLabel: 'Cancel' })).success ? 'open' : 'closed';
+}
+export const lockSettings = () => void Linking.sendIntent('android.settings.SECURITY_SETTINGS').catch(() => Linking.openSettings());
+type Kept = Pick<Entry, 'name' | 'duration' | 'modified' | 'width' | 'height' | 'title' | 'artist' | 'sound' | 'size'> & { id: string; uri: string };
+export async function privateFiles(): Promise<Entry[]> {
+  return (JSON.parse(await android!.vaultList()) as Kept[]).map((f): Entry => ({ ...f, id: `private:${f.id}`, ref: `private:${f.id}`, thumb: f.uri, path: 'Private folder' })).sort((a, b) => (b.modified ?? 0) - (a.modified ?? 0));
+}
+/** Shows how much of a file is moved, from 0 to 1, while `run` goes on. */
+async function moving<T>(tell: (part: number) => void, run: () => Promise<T>): Promise<T> {
+  const sub = android!.addListener('moving', (e) => tell(e.part));
+  try { return await run(); } finally { sub.remove(); }
+}
+/** Moves a file into the private folder. False when it was stopped, or Android was not allowed to take it away from where it was. */
+export async function hide(e: Entry, tell: (part: number) => void): Promise<boolean> {
+  const from = await addressOf(e), sound = e.sound || isAudio(e.name);
+  const info = { duration: e.duration, modified: e.modified, width: e.width, height: e.height, title: e.title, artist: e.artist, sound: sound || undefined, path: e.path };
+  const id = await moving(tell, () => android!.vaultTake(from, e.name, JSON.stringify(info)));
+  if (!id) return false;
+  let gone = false;
+  try { gone = await remove(e); } catch { /* whether it is still there is what counts */ }
+  return gone || !(await android!.vaultUndo(id, from));
+}
+/** Moves it back among the videos or songs of the phone. False when stopped. */
+export const show = (e: Entry, tell: (part: number) => void) => moving(tell, () => android!.vaultGiveBack(e.id.slice(8), !!e.sound || isAudio(e.name)));
+export const dropPrivate = (e: Entry) => android!.vaultDrop(e.id.slice(8));
+export const stopMoving = () => android?.vaultStop();
+/** Keeps what is on the screen out of screenshots and the list of open apps. */
+export const veil = (on: boolean) => android?.veil(on);

@@ -48,7 +48,7 @@ function useLyrics(player: Player, item: MediaItem | null, song: Song, on: boole
   const latest = useRef(song);
   latest.current = song;
   const keep = useCallback((text: string) => {
-    const { storage, incognito } = player.config;
+    const { config: { storage }, incognito } = player;
     if (storage && !incognito) void Promise.resolve(storage.set(key, text)).catch(() => {});
   }, [player, key]);
   const search = useCallback(async (wanted: Song, choose: boolean) => {
@@ -86,7 +86,7 @@ function useLyrics(player: Player, item: MediaItem | null, song: Song, on: boole
 export function Music({ player, pad, busy, onMenu, onClose }: { player: Player; pad: Pad; busy: boolean; onMenu(p: MenuPage): void; onClose?: () => void }) {
   const s = usePlayerState(player, (x) => ({ item: x.item, on: x.wantsPlay, ended: x.ended, many: x.playlist.length > 1, count: x.playlist.length, index: x.index, sleep: x.sleep !== null, sounds: x.audioOnly && !x.item?.sound, casting: x.cast.status === 'on', shuffled: x.shuffled, favourite: x.favourite, reading: x.reading && !!player.config.lyricsProvider }));
   const { controls, lyricsProvider } = player.config;
-  const { theme, audio, loop, incognito } = player.config, { labels: l } = player;
+  const { theme, audio, loop } = player.config, { labels: l, incognito } = player;
   const { song, genre, cover: art, frame, known } = useSong(player, s.item), cover = incognito && !onPhone(art) ? undefined : art;
   const { reading } = s, timed = usePlayerState(player, (x) => x.duration > 0);
   // Only songs are looked up without being asked: the name of a video of one's own is nobody's business.

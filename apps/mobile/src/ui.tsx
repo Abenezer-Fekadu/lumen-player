@@ -181,14 +181,14 @@ export function Questions() {
   const [q, setQ] = useState<Question | null>(null);
   useEffect(() => { put = setQ; return () => { put = null; }; }, []);
   if (!q) return null;
-  const close = () => setQ(null);
+  const close = () => setQ(null), calm = q.icon === 'lock';
   return (
-    <Sheet title={q.title} onClose={close} lead={<Tile icon={q.icon} color={c.bad} size={46} />}>
+    <Sheet title={q.title} onClose={close} lead={<Tile icon={q.icon} color={calm ? c.accent : c.bad} size={46} />}>
       <Text style={[ui.text, { paddingHorizontal: 14 }]}>{q.message}</Text>
       {q.also && <Pressable accessibilityRole="button" onPress={() => { close(); q.also!.run(); }} style={{ paddingHorizontal: 14, paddingTop: 8 }}><Text style={{ color: c.accent, fontSize: 15, fontWeight: '600' }}>{q.also.label}</Text></Pressable>}
       <View style={ui.askRow}>
         <Pressable accessibilityRole="button" onPress={close} style={({ pressed }) => [ui.askButton, { backgroundColor: c.raised }, pressed && { opacity: 0.7 }]}><Text style={{ color: c.ink, fontSize: 16, fontWeight: '600' }}>Cancel</Text></Pressable>
-        <Pressable accessibilityRole="button" onPress={() => { close(); q.run(); }} style={({ pressed }) => [ui.askButton, { backgroundColor: c.bad }, pressed && { opacity: 0.7 }]}><Text style={{ color: c.light ? '#fff' : '#1a0b0b', fontSize: 16, fontWeight: '700' }}>{q.action}</Text></Pressable>
+        <Pressable accessibilityRole="button" onPress={() => { close(); q.run(); }} style={({ pressed }) => [ui.askButton, { backgroundColor: calm ? c.accent : c.bad }, pressed && { opacity: 0.7 }]}><Text style={{ color: calm ? c.onAccent : c.light ? '#fff' : '#1a0b0b', fontSize: 16, fontWeight: '700' }}>{q.action}</Text></Pressable>
       </View>
     </Sheet>
   );
