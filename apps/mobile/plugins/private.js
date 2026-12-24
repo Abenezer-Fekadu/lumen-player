@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { AndroidConfig, withAndroidManifest, withDangerousMod } = require('expo/config-plugins');
 
-const out = '<exclude domain="file" path="private/" />';
+const out = '<exclude domain="file" path="private/" /><exclude domain="sharedpref" path="SecureStore.xml" />';
 const files = {
   'lumen_backup.xml': `<?xml version="1.0" encoding="utf-8"?>\n<full-backup-content>${out}</full-backup-content>\n`,
   'lumen_transfer.xml': `<?xml version="1.0" encoding="utf-8"?>\n<data-extraction-rules><cloud-backup>${out}</cloud-backup></data-extraction-rules>\n`,

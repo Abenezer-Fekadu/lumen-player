@@ -4,9 +4,31 @@ import { useEffect, useRef, useState } from 'react';
 import { AppState, processColor } from 'react-native';
 import { ExpoVideoEngine } from './engine';
 import type { HistoryEntry, MediaFacts } from '@lumen-player/core';
-import { media, type WidgetLook } from './media';
+import { media, type Home, type HomeFile, type WidgetLook } from './media';
 export { setTone, type WidgetLook } from './media';
 /** What a file on the phone says about itself; `factTexts` puts it into words. Nothing where that is not possible. */
+export type { Home, HomeFile } from './media';
+/**
+ * Videos and music from other devices in the home network: folders that a computer shares, and media servers. Android only.
+ * What fails has a `code`: HOME_DENIED asks for another name or password, HOME_GONE is not there any more, HOME_AWAY did not answer.
+ */
+export const homeNetwork = media && {
+  /** Looks for a few seconds and tells each one it finds. False without Wi-Fi. */
+  async search(found: (home: Home) => void): Promise<boolean> {
+    const sub = media!.addListener('home', found);
+    try { return await media!.homeSearch(); } finally { sub.remove(); }
+  },
+  /** Who answers at this name or address. */
+  look: (host: string): Promise<Home> => media!.homeLook(host),
+  /** What is in a folder. '' is the top. */
+  list: async (home: Home, path = ''): Promise<HomeFile[]> => JSON.parse(await media!.homeList(home, path)) as HomeFile[],
+  /** What to give to a player as `src`. Only this phone can open it, and only until the app closes. */
+  address: (home: Home, path: string): Promise<string> => media!.homeAddress(home, path),
+  /** The words of a subtitle file on a computer. */
+  text: (home: Home, path: string): Promise<string> => media!.homeText(home, path),
+  /** Hangs up, after somebody else signed in or when it is no longer wanted. */
+  forget: (id: string): void => media!.homeForget(id),
+};
 export const factsOf = async (uri: string): Promise<MediaFacts> => (await media?.details(uri).catch(() => null)) ?? {};
 
 export * from '@lumen-player/core';

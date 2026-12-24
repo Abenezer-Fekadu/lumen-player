@@ -1,7 +1,20 @@
 import type { ExternalAudioTrack, ExternalTextTrack, FavouriteEntry, FileAdapter, MediaItem, PlayerPlugin } from '@lumen-player/react-native';
 import { episodeOf, historyKey } from '@lumen-player/react-native';
-import { addressOf, nameOf, open, pickFiles, readText, saveText } from './device';
+import { addressOf, nameOf, open as openHere, pickFiles, readText as readHere, saveText } from './device';
+import { homeAddress, homeText, isHome, openHome } from './homes';
 import { base, byName, isAudio, isSubtitle, type Entry, type Near, type Place } from './model';
+
+/** The same for files of the phone and those on a computer at home. */
+export const open = (place: Place) => (place.kind === 'home' ? openHome(place) : openHere(place));
+const whereIs = (e: Entry) => (isHome(e.ref) ? homeAddress(e.id, e.ref) : addressOf(e));
+const reach = async (uri: string) => (isHome(uri) ? homeAddress(uri) : uri);
+async function readText(uri: string): Promise<string> {
+  if (isHome(uri)) return homeText(uri);
+  if (!/^https?:/.test(uri)) return readHere(uri);
+  const answer = await fetch(uri);
+  if (!answer.ok) throw new Error(`${answer.status}`);
+  return answer.text();
+}
 
 const language = (name: string) => /\.([a-z]{2,3})$/i.exec(base(name))?.[1]?.toLowerCase();
 
@@ -11,7 +24,7 @@ async function sidecars(video: string, near: Near[], only: boolean): Promise<{ t
   const texts = await Promise.all(mine.filter((f) => isSubtitle(f.name)).map(async (f): Promise<ExternalTextTrack | null> => {
     try { return { label: base(f.name), language: language(f.name), content: await readText(f.uri), default: true }; } catch { return null; }
   }));
-  return { textTracks: texts.filter((t) => t !== null), audioTracks: mine.filter((f) => isAudio(f.name)).map((f) => ({ label: base(f.name), language: language(f.name), src: f.uri })) };
+  return { textTracks: texts.filter((t) => t !== null), audioTracks: await Promise.all(mine.filter((f) => isAudio(f.name)).map(async (f) => ({ label: base(f.name), language: language(f.name), src: await reach(f.uri) }))) };
 }
 
 /** Lets viewers add subtitle and audio files from the player's menus, and save subtitles. */
@@ -36,7 +49,9 @@ export async function pickVideos(): Promise<MediaItem[] | null> {
 
 // Real addresses are looked up when a video plays, so a list of hundreds opens quickly.
 const waiting = new Map<string, { entry: Entry; near?: Near[]; only: boolean }>();
-const folderOf = (ref: string) => (ref.startsWith('folder:') ? (JSON.parse(ref.slice(7)) as [Place, string])[0] : undefined);
+/** Both `folder:` and `home:` have the place and the name after them. */
+const insideOf = (ref: string) => (/^(folder|home):/.test(ref) ? (JSON.parse(ref.slice(ref.indexOf(':') + 1)) as [Place, string]) : undefined);
+const folderOf = (ref: string) => insideOf(ref)?.[0];
 export function toItems(entries: Entry[], near?: Near[], place?: Place): MediaItem[] {
   waiting.clear();
   return entries.map((entry) => {
@@ -55,7 +70,7 @@ export const libraryPlugin: PlayerPlugin = {
     // From a playlist: look in the file's own folder for what belongs to it.
     const folder = found.near ? undefined : folderOf(found.entry.ref);
     const near = found.near ?? (folder ? await open(folder).then((l) => l.near, () => []) : []);
-    return { ...item, src: await addressOf(found.entry), type: 'file', ...(await sidecars(found.entry.name, near, found.only)) };
+    return { ...item, src: await whereIs(found.entry), type: 'file', ...(await sidecars(found.entry.name, near, found.only)) };
   }),
 };
 
@@ -73,7 +88,7 @@ export const fromLink = (src: string, name: string): Entry => ({ id: historyKey(
 export async function reopen(ref: string): Promise<{ items: MediaItem[]; index: number } | null> {
   try {
     if (ref.startsWith('media:')) return { items: toItems([{ id: ref, ref, name: await nameOf(ref.slice(6)) }]), index: 0 };
-    const [place, name] = JSON.parse(ref.slice(7)) as [Place, string];
+    const [place, name] = insideOf(ref)!;
     const { entries, near } = await open(place), index = entries.findIndex((e) => e.name === name);
     return index < 0 ? null : { items: toItems(entries, near, place), index };
   } catch { return null; }

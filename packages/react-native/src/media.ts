@@ -20,6 +20,18 @@ interface Events {
   speakers: { all: Speaker[] };
   /** How much of a clip is made, from 0 to 1. */
   clip: { done: number };
+  /** Something in the home network was found. */
+  home: Home;
+}
+/** A computer or drive that shares folders ('smb'), or a media server ('dlna'), in the same network. */
+export interface Home { id: string; kind: 'smb' | 'dlna'; name: string; host: string; user?: string; password?: string }
+export interface HomeFile {
+  /** Leads further into a folder, or to a file. */
+  path: string; name: string; folder: boolean;
+  /** Bytes, and milliseconds since 1970. */
+  size: number; modified: number;
+  /** Only media servers tell the rest. `address` can be played as it is. */
+  address: string; duration: number; width: number; height: number; sound: boolean; artist: string; captions: string;
 }
 /** The Android side: playing on while the app is away, and sending videos to TVs. */
 export interface MediaModule {
@@ -60,6 +72,12 @@ export interface MediaModule {
   /** Makes a file for `share` out of a part of a video or song. Null when `stopClip` stopped it. */
   clip(uri: string, from: number, to: number, name: string, sound: boolean): Promise<string | null>;
   stopClip(): void;
+  homeSearch(): Promise<boolean>;
+  homeLook(host: string): Promise<Home>;
+  homeList(home: Home, path: string): Promise<string>;
+  homeAddress(home: Home, path: string): Promise<string>;
+  homeText(home: Home, path: string): Promise<string>;
+  homeForget(id: string): void;
   /** What the widget asks to go on with, once: its key in the history. */
   takeResume(): string | null;
   /** Whether the app has a widget and the home screen takes one from it. */

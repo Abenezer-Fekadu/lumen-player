@@ -46,6 +46,8 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.Executors
+import org.json.JSONArray
+import org.json.JSONObject
 
 class ShownRecord : Record {
   @Field val title: String = ""
@@ -67,6 +69,16 @@ class SoundRecord : Record {
   @Field val unplug: Boolean = true
   @Field val channels: String = "stereo"
 }
+class HomeRecord : Record {
+  @Field val id: String = ""
+  @Field val kind: String = "smb"
+  @Field val name: String = ""
+  @Field val host: String = ""
+  @Field val user: String? = null
+  @Field val password: String? = null
+  fun home() = Home(id, kind, name, host, user.orEmpty(), password.orEmpty())
+}
+
 class CastRecord : Record {
   @Field val uri: String = ""
   @Field val type: String = "file"
@@ -101,6 +113,11 @@ class MediaModule : Module() {
   private var drawn = ""
   private var artwork: ByteArray? = null
 
+  private val homes = Executors.newCachedThreadPool()
+  private fun home(promise: Promise, run: () -> Any) = homes.execute {
+    try { promise.resolve(run()) } catch (e: Throwable) { promise.reject(if (e is SmbException && e.denied) "HOME_DENIED" else if (e is SmbException && e.gone) "HOME_GONE" else "HOME_AWAY", e.message, e) }
+  }
+
   private val tuners = HashMap<VideoPlayer, Tuner>()
   private val meter = Meter.shared
   private val loudness = lazy { Loudness(context.applicationContext) }
@@ -115,7 +132,7 @@ class MediaModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("LumenMedia")
-    Events("shared", "command", "devices", "cast", "remote", "speakers", "resume", "clip")
+    Events("shared", "command", "devices", "cast", "remote", "speakers", "resume", "clip", "home")
 
     OnNewIntent { intent -> if (sharing(intent)) { given = intent; sendEvent("shared", Bundle()) }; if (resuming(intent)) { again = intent; sendEvent("resume", Bundle()) } }
     Function("takeShared") { takeShared() }
@@ -171,6 +188,7 @@ class MediaModule : Module() {
       if (loudness.isInitialized()) loudness.value.close()
       frames.execute { closeFrames() }
       frames.shutdown()
+      homes.shutdown()
       if (lazyThumbs.isInitialized()) thumbs.close()
     }
 
@@ -272,6 +290,26 @@ class MediaModule : Module() {
     }
     Function("endFrames") { frames.execute { closeFrames() }; Unit }
 
+    // Computers and media servers at home, see Homes.kt.
+    AsyncFunction("homeSearch") { promise: Promise ->
+      homes.execute {
+        val here = Caster.wifiAddress() ?: return@execute promise.resolve(false)
+        runCatching { Homes.search(here) { sendEvent("home", Bundle().apply { putString("id", it.id); putString("kind", it.kind); putString("name", it.name); putString("host", it.host) }) } }
+        promise.resolve(true)
+      }
+    }
+    AsyncFunction("homeLook") { host: String, promise: Promise -> home(promise) { Homes.look(host).let { mapOf("id" to it.id, "kind" to it.kind, "name" to it.name, "host" to it.host) } } }
+    AsyncFunction("homeList") { at: HomeRecord, path: String, promise: Promise ->
+      home(promise) {
+        JSONArray(Homes.list(at.home(), path).map {
+          JSONObject().put("path", it.path).put("name", it.name).put("folder", it.folder).put("size", it.size).put("modified", it.modified).put("address", it.address).put("duration", it.duration)
+            .put("width", it.width).put("height", it.height).put("sound", it.sound).put("artist", it.artist).put("captions", it.captions)
+        }).toString()
+      }
+    }
+    AsyncFunction("homeAddress") { at: HomeRecord, path: String, promise: Promise -> home(promise) { Homes.address(at.home(), path) } }
+    AsyncFunction("homeText") { at: HomeRecord, path: String, promise: Promise -> home(promise) { Homes.text(at.home(), path) } }
+    Function("homeForget") { id: String -> homes.execute { Homes.forget(id) }; Unit }
     Function("scan") { on: Boolean -> main.post { if (on || caster != null) caster().scan(on) }; Unit }
     Function("connect") { id: String -> main.post { caster().connect(id) }; Unit }
     Function("disconnect") { main.post { caster?.disconnect() }; Unit }

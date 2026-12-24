@@ -351,6 +351,12 @@ class Caster(private val context: Context, private val emit: (String, Bundle) ->
   // ---- giving the TV an address ----
 
   private fun reachable(what: CastItem): Pair<String, String> {
+    // From a computer at home, by way of this phone.
+    Homes.shared(what.uri)?.let { file ->
+      val address = serve().share(file, what.uri.substringAfterLast('.'))
+      main.post { stayAwake() }
+      return address to file.type
+    }
     if (Regex("^https?:", RegexOption.IGNORE_CASE).containsMatchIn(what.uri)) return what.uri to when (what.type) {
       "hls" -> "application/x-mpegURL"
       "dash" -> "application/dash+xml"

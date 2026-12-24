@@ -3,9 +3,10 @@ import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRe
 import { ActivityIndicator, AppState, BackHandler, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { formatTime, historyLabel, type BookmarkEntry, type FavouriteEntry, type HistoryEntry, type MediaItem, type Year } from '@lumen-player/react-native';
 import { FolderChoice, readHidden, writeHidden } from './folders';
-import { access, hasPrivate, hasSongs, library, open, openSettings, pickFolder, songAccess, songs as readSongs, type Access } from './device';
+import { access, hasPrivate, homeNetwork, hasSongs, library, openSettings, pickFolder, songAccess, songs as readSongs, type Access } from './device';
 import { FileList, VideoRow, type Actions, type Play, type Seen } from './FileList';
-import { fromFavourite, fromHistory, fromLink } from './files';
+import { fromFavourite, fromHistory, fromLink, open } from './files';
+import { HomeFolder, HomeRows, SignIn, useHomes } from './Homes';
 import { shownOf, type Entry, type Library, type Listing, type Place } from './model';
 import type { Playlists } from './playlists';
 import { samples } from './samples';
@@ -346,14 +347,18 @@ export function AddTo({ entry, lists, onClose }: { entry: Entry; lists: Playlist
   );
 }
 
-export function Network({ history, again, forget, onLink, onSample, problem, addTo }: {
+export function Network({ history, again, forget, onLink, onSample, problem, addTo, seen, play, more }: Pick<FileScreen, 'seen' | 'play' | 'more'> & {
   history: HistoryEntry[]; again: (e: HistoryEntry) => void; forget: (key: string) => void; onLink: (link: string) => void; onSample: (item: MediaItem) => void; problem: string; addTo: (entry: Entry) => void;
 }) {
   const [link, setLink] = useState(''), [about, setAbout] = useState<HistoryEntry | null>(null);
   const go = () => { if (link.trim()) onLink(link.trim()); };
+  const at = useHomes();
   const links = history.filter((e) => /^https?:/.test(e.ref ?? '')).slice(0, 10);
   return (
     <>
+      <SignIn at={at} />
+      <Back when={at.path.length > 0} run={() => at.go(at.path.slice(0, -1))} />
+      {at.path.length > 0 ? <HomeFolder key={at.path.at(-1)!.id} {...{ at, seen, play, more, forget, addTo }} /> : <>
       <Bar title="Network" />
       <ScrollView contentContainerStyle={ui.list} keyboardShouldPersistTaps="handled">
         <View style={{ gap: 10 }}>
@@ -363,12 +368,14 @@ export function Network({ history, again, forget, onLink, onSample, problem, add
         </View>
         {!!problem && <Text style={[ui.problem, { paddingHorizontal: 0 }]} accessibilityRole="alert">{problem}</Text>}
         <Text style={[ui.text, { paddingTop: 10 }]}>Direct links to video files (.mp4, .mkv) and streams (.m3u8, .mpd).</Text>
+        {homeNetwork && <HomeRows at={at} />}
         {links.length > 0 && <Heading title="Recent links" />}
         {links.map((e) => <Row key={e.key} icon="globe" title={e.title ?? e.ref!} detail={historyLabel(e)} entry={e} onPress={() => again(e)} action={{ icon: 'more', label: `Options for ${e.title ?? 'this link'}`, run: () => setAbout(e) }} />)}
         <Heading title="Try a sample" />
         {samples.filter(({ item }) => Platform.OS !== 'ios' || !item.src.endsWith('.mpd')).map(({ note, item }) => <Row key={item.src} icon="play" title={item.title!} detail={note} onPress={() => onSample(item)} action={{ icon: 'list', label: `Add ${item.title} to a playlist`, run: () => addTo(fromLink(item.src, item.title!)) }} />)}
       </ScrollView>
       {about && <Past entry={about} {...{ again, forget, addTo }} onClose={() => setAbout(null)} />}
+      </>}
     </>
   );
 }

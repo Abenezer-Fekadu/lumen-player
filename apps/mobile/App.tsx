@@ -158,7 +158,7 @@ function App({ saved }: { saved: PlayerOptions }) {
     if (song) return play(phone.songs, song, { at });
     if (known) return play([known], known, { pool: phone.videos, at });
     const found = await reopen(e.ref);
-    if (found) void player.load(found.items, { index: found.index, ...from }); else setProblem({ text: `"${e.title}" could not be opened. It may have been moved, or its folder has to be added again.` });
+    if (found) void player.load(found.items, { index: found.index, ...from }); else setProblem({ text: e.ref.startsWith('home:') ? `“${e.title}” could not be opened. Is the computer on, and your phone in the same Wi-Fi?` : `"${e.title}" could not be opened. It may have been moved, or its folder has to be added again.` });
   };
   const forget = (key?: string) => void player.clearHistory(key);
 
@@ -238,7 +238,7 @@ function App({ saved }: { saved: PlayerOptions }) {
   const screens: Record<Tab, ReactNode> = {
     videos: <Videos {...files} />,
     folders: <Folders {...files} secret={secret} onChanged={() => void Promise.all([phone.load(), phone.loadSongs()])} gone={gone} onFiles={() => void openFiles()} />,
-    network: <Network history={history} again={(e) => void again(e)} forget={forget} addTo={setAdding} onLink={openLink} problem={linkProblem} onSample={(item) => { setLinkProblem(''); void player.load({ ...item, ref: item.src }); }} />,
+    network: <Network {...{ seen, play, more }} history={history} again={(e) => void again(e)} forget={forget} addTo={setAdding} onLink={openLink} problem={linkProblem} onSample={(item) => { setLinkProblem(''); void player.load({ ...item, ref: item.src }); }} />,
     playlists: <PlaylistsScreen {...files} lists={lists} hearts={hearts} />,
     history: <History history={history} bookmarks={bookmarks} onForgetBookmark={(key, time) => void player.forgetBookmarks(key, time)} again={(e, at) => void again(e, at)} forget={forget} addTo={setAdding} incognito={incognito} onIncognito={(on) => change('incognito', on)} years={years} songs={phone.songs} play={play} onForgetYear={(y) => void player.forgetListened(y).then(readYears)} />,
   };

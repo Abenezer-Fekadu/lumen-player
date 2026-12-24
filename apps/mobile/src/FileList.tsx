@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useState, type ReactElement, typ
 import { RefreshControl, Text, View } from 'react-native';
 import { factsOf, factTexts, formatTime, historyLabel, type HistoryEntry, type MediaFacts, type Tone } from '@lumen-player/react-native';
 import { addressOf } from './device';
+import { isHome } from './homes';
 import { isAudio, sizeText, type Details, type Entry, type Near, type Place } from './model';
 import { useShown, type Tools } from './tools';
 import { infoOf, qualityOf, useInfo, useView, type Field } from './view';
@@ -12,6 +13,8 @@ export type Play = (list: Entry[], entry: Entry, options?: { near?: Near[]; plac
 export type Seen = Map<string, HistoryEntry>;
 
 const isLink = (e: Entry) => /^https?:/.test(e.ref);
+/** Not on this phone, so it cannot be changed here. */
+const isAway = (e: Entry) => isLink(e) || isHome(e.ref);
 
 /** How each field looks, and its place in the row. */
 const looks: Record<Field, Omit<Tag, 'text'>> = {
@@ -105,7 +108,7 @@ export interface Actions {
 
 function About({ entry, seen, play, addTo, extra, more: act, onClose }: { addTo?: (entry: Entry) => void; extra?: ReactNode; entry: Entry; seen?: HistoryEntry; play: (how: { fromStart?: boolean; audioOnly?: boolean }) => void; more: Actions; onClose: () => void }) {
   const [more, setMore] = useState<Details | null>(null), [failed, setFailed] = useState(false), [facts, setFacts] = useState(false), [tones, setTones] = useState(false), [told, setTold] = useState<MediaFacts | null>(null);
-  useEffect(() => { if (!facts || isLink(entry)) return; let on = true; addressOf(entry).then(factsOf).then((f) => { if (on) setTold(f); }, () => {}); return () => { on = false; }; }, [facts, entry]);
+  useEffect(() => { if (!facts || isAway(entry)) return; let on = true; addressOf(entry).then(factsOf).then((f) => { if (on) setTold(f); }, () => {}); return () => { on = false; }; }, [facts, entry]);
   const texts = factTexts(told ?? {}), inside = ([['Title', texts.title], ['Artist', texts.artist], ['Album', texts.album], ['Genre', texts.genre], ['Year', texts.year], ['Video', texts.video], ['Audio', texts.audio], ['Data rate', texts.bitrate]] as const).flatMap(([k, v]): [string, string][] => (v ? [[k, v]] : []));
   useEffect(() => { if (isLink(entry)) return; let on = true; infoOf(entry).then((d) => { if (on) setMore(d); }, () => { if (on) setFailed(true); }); return () => { on = false; }; }, [entry]);
   const list: [string, string | undefined | 0][] = [
@@ -141,12 +144,12 @@ function About({ entry, seen, play, addTo, extra, more: act, onClose }: { addTo?
       {!audio && <Option icon="subtitles" label="Find subtitles" onPress={then(() => act.subtitles(entry))} />}
       {act.secret ? null : act.liked(entry) ? <Option icon="heart" label="Remove from favourites" onPress={then(() => act.like(entry, false))} /> : <Option icon="heartEmpty" label="Add to favourites" onPress={then(() => act.like(entry, true))} />}
       {addTo && <Option icon="list" label="Add to playlist" onPress={then(() => addTo(entry))} />}
-      {audio && !isLink(entry) && act.tone && <Option icon="bell" label="Set as ringtone" onPress={() => setTones(true)} />}
+      {audio && !isAway(entry) && act.tone && <Option icon="bell" label="Set as ringtone" onPress={() => setTones(true)} />}
       {!audio && !act.secret && <Option icon="check" label={seen?.finished ? 'Mark as not watched' : 'Mark as watched'} onPress={then(() => act.watched(entry, !seen?.finished))} />}
       {extra}
-      {!isLink(entry) && act.hide && <Option icon="lock" label="Move to the private folder" onPress={then(() => act.hide!(entry))} />}
+      {!isAway(entry) && act.hide && <Option icon="lock" label="Move to the private folder" onPress={then(() => act.hide!(entry))} />}
       <Option icon="info" label="Details" onPress={() => setFacts(true)} />
-      {!isLink(entry) && <Option icon="trash" danger label="Delete" onPress={then(() => act.remove(entry))} />}
+      {!isAway(entry) && <Option icon="trash" danger label="Delete" onPress={then(() => act.remove(entry))} />}
     </Sheet>
   );
 }

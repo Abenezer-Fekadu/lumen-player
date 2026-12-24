@@ -23,6 +23,7 @@ class FileServer(address: InetAddress) {
   private val threads = Executors.newCachedThreadPool()
   private val shared = ConcurrentHashMap<String, Shared>()
   private val count = AtomicInteger()
+  val port get() = socket.localPort
   private val base = "http://${address.hostAddress}:${socket.localPort}"
 
   /** Whether anyone came for a file. */

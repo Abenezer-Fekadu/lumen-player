@@ -14,7 +14,7 @@ export interface Entry {
   thumb?: string;
   uri?: string;
 }
-export interface Place { id: string; name: string; kind: 'album' | 'folder'; count?: number;
+export interface Place { id: string; name: string; kind: 'album' | 'folder' | 'home'; count?: number;
   /** The folder it is in, to tell folders with the same name apart. */
   where?: string }
 export interface Listing { places: Place[]; entries: Entry[]; near: Near[] }

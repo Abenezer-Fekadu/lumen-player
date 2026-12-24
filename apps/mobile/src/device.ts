@@ -4,6 +4,7 @@ import { Album, Asset, AssetField, getPermissionsAsync, MediaType, Query, reques
 import { isAvailableAsync, shareAsync } from 'expo-sharing';
 import { requireNativeModule } from 'expo';
 import * as Lock from 'expo-local-authentication';
+import * as SecureStore from 'expo-secure-store';
 import { Linking, PermissionsAndroid, Platform } from 'react-native';
 import { byName, isAudio, isVideo, toLibrary, toSongs, type Details, type Entry, type Found, type FoundSong, type Library, type Listing, type Near, type Place } from './model';
 
@@ -128,6 +129,16 @@ export async function saveText(name: string, text: string) {
   file.write(text);
   if (await isAvailableAsync()) await shareAsync(file.uri, { mimeType: 'text/plain', dialogTitle: name });
 }
+
+// ---- computers at home, see homes.ts ----
+export { homeNetwork } from '@lumen-player/react-native';
+/** Small secrets, encrypted with a key that never leaves the phone. */
+const secretKey = (name: string) => `lumen.${Array.from(name, (ch) => ch.codePointAt(0)!.toString(16)).join('-')}`;
+export const secrets = {
+  // One that cannot be read any more, as on a new phone, is asked for again.
+  get: (name: string): Promise<string | null> => SecureStore.getItemAsync(secretKey(name)).catch(() => null),
+  set: (name: string, value: string | null): Promise<void> => (value === null ? SecureStore.deleteItemAsync(secretKey(name)) : SecureStore.setItemAsync(secretKey(name), value)).catch(() => {}),
+};
 
 // ---- the private folder: files that only this app can read, see Vault.kt ----
 export const hasPrivate = Platform.OS === 'android';

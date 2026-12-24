@@ -515,6 +515,42 @@ try {
   await back();
   await tab('Videos');
   await page.getByText('Lake at sunrise.mp4').waitFor();
+  // A computer at home: found, signed in to, looked into, played with its subtitles, and gone on with from the history.
+  await page.goto(web.url);
+  await tab('Network');
+  await page.getByText('Find computers and media servers').click();
+  await page.getByText('Drive in the hall').waitFor();
+  await page.waitForTimeout(300);
+  await shot('homes');
+  await page.getByText('STUDY').click();
+  await page.getByText('Films').click();
+  await page.getByText('Sign in to STUDY').waitFor();
+  const signIn = async (password) => { await page.getByLabel('Name', { exact: true }).fill('abebe'); await page.getByLabel('Password', { exact: true }).fill(password); await page.getByRole('button', { name: 'Sign in' }).last().click(); };
+  await signIn('wrong');
+  await page.getByText('That name or password was not right.').waitFor();
+  await page.waitForTimeout(400);
+  await shot('home-sign-in');
+  await signIn('right');
+  await page.getByText('Old ones').waitFor();
+  await shot('home-files');
+  await page.getByLabel('Details of Harbour.mp4').click();
+  await page.getByText('Add to playlist').waitFor();
+  for (const no of ['Delete', 'Move to the private folder']) if (await page.getByText(no, { exact: true }).count()) throw new Error(`${no} is offered for a file on a computer`);
+  await page.getByText('Play', { exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('video')?.readyState >= 3);
+  await page.evaluate(() => { const v = document.querySelector('video'); v.currentTime = 2; return v.play(); });
+  await page.getByText('Local subtitle').last().waitFor();
+  await page.evaluate(() => { document.querySelector('video').currentTime = 15; });
+  await page.waitForTimeout(6500); // until the controls hid themselves
+  await page.touchscreen.tap(195, 230);
+  await page.getByLabel('Close', { exact: true }).first().click();
+  if (/right/.test(await page.evaluate(() => JSON.stringify([localStorage['lumen:homes'], localStorage['lumen:history']])))) throw new Error('a password is kept in the open');
+  await back();
+  await back();
+  await page.getByText('Try a sample').waitFor();
+  await page.getByText('Drive in the hall').click();
+  await page.getByText('Video', { exact: true }).last().click();
+  await page.getByLabel('Details of Lake', { exact: true }).waitFor();
   // Hidden folders leave every list, also after a restart.
   await page.goto(web.url);
   await tab('Folders');

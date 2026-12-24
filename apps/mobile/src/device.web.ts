@@ -1,3 +1,4 @@
+import type { Home, HomeFile } from '@lumen-player/react-native';
 // The web build is only for working on the interface without a phone, so it shows made-up files.
 import { toLibrary, toSongs, type Details, type Entry, type Found, type Library, type Listing, type Near, type Place } from './model';
 
@@ -66,3 +67,22 @@ export const show = async (e: Entry, tell: (part: number) => void) => { if (!(aw
 export const dropPrivate = async (e: Entry) => { held = held.filter((x) => x !== e); return true; };
 export const stopMoving = () => { stopped = true; };
 export const veil = (_on: boolean) => {};
+
+const pc: Home = { id: 'smb:study', kind: 'smb', name: 'STUDY', host: '192.168.1.20' }, tv: Home = { id: 'dlna:hall', kind: 'dlna', name: 'Drive in the hall', host: 'http://192.168.1.30/' };
+const fileAt = (path: string, more: Partial<HomeFile> = {}): HomeFile => ({ path, name: path.split('/').at(-1)!, folder: false, size: 0, modified: 0, address: '', duration: 0, width: 0, height: 0, sound: false, artist: '', captions: '', ...more });
+const fail = (code: string) => Object.assign(new Error(code), { code });
+export const homeNetwork = {
+  async search(found: (home: Home) => void) { for (const h of [pc, tv]) { await new Promise((r) => setTimeout(r, 300)); found(h); } return true; },
+  look: async (host: string) => { if (host !== pc.host) throw fail('HOME_AWAY'); return pc; },
+  async list(home: Home, path = ''): Promise<HomeFile[]> {
+    if (home.kind === 'dlna') return path ? [fileAt('7', { name: 'Lake', address: '/media/clip.mp4', duration: 40, width: 1920, height: 1080, captions: '/media/clip.en.srt' })] : [fileAt('64', { name: 'Video', folder: true })];
+    if (!path) return [fileAt('Films', { folder: true })];
+    if (home.user !== 'abebe' || home.password !== 'right') throw fail('HOME_DENIED');
+    return [fileAt('Films/Old ones', { folder: true }), fileAt('Films/Harbour.mp4', { size: 9e8, modified: now }), fileAt('Films/Harbour.en.srt')];
+  },
+  address: async (_home: Home, _path: string) => '/media/clip.mp4',
+  text: async (_home: Home, _path: string) => (await fetch('/media/clip.en.srt')).text(),
+  forget: (_id: string) => {},
+};
+const box = new Map<string, string>();
+export const secrets = { get: async (name: string) => box.get(name) ?? null, set: async (name: string, value: string | null) => { if (value === null) box.delete(name); else box.set(name, value); } };

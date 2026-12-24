@@ -31,33 +31,36 @@ class Renderer(val id: String, val name: String, val maker: String, private val 
 
   private fun av(action: String, vararg args: Pair<String, String>) = soap(transport, "AVTransport", action, *args)
 
-  private fun soap(url: String, service: String, action: String, vararg args: Pair<String, String>): String {
-    val kind = "urn:schemas-upnp-org:service:$service:1"
-    val body = """<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:$action xmlns:u="$kind"><InstanceID>0</InstanceID>""" +
-      args.joinToString("") { (k, v) -> "<$k>${escape(v)}</$k>" } + "</u:$action></s:Body></s:Envelope>"
-    val http = URL(url).openConnection() as HttpURLConnection
-    try {
-      http.connectTimeout = 4000
-      http.readTimeout = 8000
-      http.requestMethod = "POST"
-      http.doOutput = true
-      http.setRequestProperty("Content-Type", "text/xml; charset=\"utf-8\"")
-      http.setRequestProperty("SOAPAction", "\"$kind#$action\"")
-      http.outputStream.use { it.write(body.toByteArray()) }
-      if (http.responseCode !in 200..299) throw IllegalStateException("$action: ${http.responseCode}")
-      return http.inputStream.bufferedReader().use { it.readText() }
-    } finally { http.disconnect() }
-  }
+  private fun soap(url: String, service: String, action: String, vararg args: Pair<String, String>) = soapTo(url, "urn:schemas-upnp-org:service:$service:1", action, "InstanceID" to "0", *args)
+}
+
+/** Asks a device to do something, in the way of UPnP. `kind` is its service with the version. */
+internal fun soapTo(url: String, kind: String, action: String, vararg args: Pair<String, String>): String {
+  val body = """<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:$action xmlns:u="$kind">""" +
+    args.joinToString("") { (k, v) -> "<$k>${escape(v)}</$k>" } + "</u:$action></s:Body></s:Envelope>"
+  val http = URL(url).openConnection() as HttpURLConnection
+  try {
+    http.connectTimeout = 4000
+    http.readTimeout = 8000
+    http.requestMethod = "POST"
+    http.doOutput = true
+    http.setRequestProperty("Content-Type", "text/xml; charset=\"utf-8\"")
+    http.setRequestProperty("SOAPAction", "\"$kind#$action\"")
+    http.outputStream.use { it.write(body.toByteArray()) }
+    if (http.responseCode !in 200..299) throw IllegalStateException("$action: ${http.responseCode}")
+    return http.inputStream.bufferedReader().use { it.readText() }
+  } finally { http.disconnect() }
 }
 
 object Dlna {
-  private const val RENDERER = "urn:schemas-upnp-org:device:MediaRenderer:1"
+  const val RENDERER = "urn:schemas-upnp-org:device:MediaRenderer:1"
+  const val SERVER = "urn:schemas-upnp-org:device:MediaServer:1"
 
   /** Asks the network once and reports the descriptions that answer, for about three seconds. */
-  fun search(from: InetAddress, to: InetSocketAddress = InetSocketAddress("239.255.255.250", 1900), found: (String) -> Unit) {
+  fun search(from: InetAddress, to: InetSocketAddress = InetSocketAddress("239.255.255.250", 1900), what: String = RENDERER, found: (String) -> Unit) {
     DatagramSocket(InetSocketAddress(from, 0)).use { socket ->
       socket.soTimeout = 500
-      val ask = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: $RENDERER\r\n\r\n".toByteArray()
+      val ask = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: $what\r\n\r\n".toByteArray()
       repeat(2) { socket.send(DatagramPacket(ask, ask.size, to)) }
       val end = System.nanoTime() + 3_000_000_000L
       val buffer = ByteArray(4096)
@@ -73,6 +76,12 @@ object Dlna {
 
   /** Reads the description a device gave. Null when it cannot play videos. */
   fun describe(location: String): Renderer? {
+    val about = read(location)
+    return Renderer(about.id, about.name.ifEmpty { "TV" }, about.maker, about.control("AVTransport")?.second ?: return null, about.control("RenderingControl")?.second)
+  }
+
+  internal class About(val id: String, val name: String, val maker: String, /** The version of a service, and where to ask it. */ val control: (String) -> Pair<String, String>?)
+  internal fun read(location: String): About {
     val http = URL(location).openConnection() as HttpURLConnection
     val xml = try {
       http.connectTimeout = 3000
@@ -80,14 +89,17 @@ object Dlna {
       http.inputStream.bufferedReader().use { it.readText() }
     } finally { http.disconnect() }
     val base = tag(xml, "URLBase")?.takeIf { it.isNotBlank() } ?: location
-    fun control(service: String) = Regex("<service>(.*?)</service>", RegexOption.DOT_MATCHES_ALL).findAll(xml).map { it.groupValues[1] }
-      .firstOrNull { ":service:$service:" in it }?.let { tag(it, "controlURL") }?.let { URL(URL(base), it).toString() }
-    return Renderer(tag(xml, "UDN") ?: location, tag(xml, "friendlyName") ?: "TV", tag(xml, "manufacturer").orEmpty(), control("AVTransport") ?: return null, control("RenderingControl"))
+    return About(tag(xml, "UDN") ?: location, tag(xml, "friendlyName").orEmpty(), tag(xml, "manufacturer").orEmpty()) { service ->
+      Regex("<service>(.*?)</service>", RegexOption.DOT_MATCHES_ALL).findAll(xml).map { it.groupValues[1] }.firstOrNull { ":service:$service:" in it }
+        ?.let { found -> tag(found, "controlURL")?.let { tag(found, "serviceType")!! to URL(URL(base), it).toString() } }
+    }
   }
 }
 
-internal fun tag(xml: String, name: String): String? =
+/** What stands in an element, as it was written. */
+internal fun inner(xml: String, name: String): String? =
   Regex("<(?:\\w+:)?$name(?:\\s[^>]*)?>(.*?)</(?:\\w+:)?$name>", RegexOption.DOT_MATCHES_ALL).find(xml)?.groupValues?.get(1)?.trim()
+internal fun tag(xml: String, name: String): String? = inner(xml, name)
     ?.replace("&lt;", "<")?.replace("&gt;", ">")?.replace("&quot;", "\"")?.replace("&apos;", "'")?.replace("&amp;", "&")
 internal fun escape(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 internal fun clock(seconds: Double) = seconds.toLong().coerceAtLeast(0).let { "%d:%02d:%02d".format(java.util.Locale.ROOT, it / 3600, it / 60 % 60, it % 60) }
