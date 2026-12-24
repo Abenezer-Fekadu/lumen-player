@@ -2,6 +2,13 @@
 
 The part for a version becomes the text of its release, which the app shows before it updates. The app carries all of it too: run `node tools/notes.mjs` after a change.
 
+## 0.9.0
+
+- Two subtitles at once, such as Amharic with English under it: in the subtitles menu, choose "Second subtitles". It has a colour of its own in the settings, and the same two languages come back with the next video. Both have to be files or found with "Find subtitles", because a video shows only one of those inside it.
+- Repeat a part: choose "Repeat a part" in the menu, press "Start here", and "End here" when it is over. It plays again and again, at half speed if you like. Good for learning a language, a song or a dance. It works for music too.
+- Share a part: press the share icon next to the part you marked, and it becomes a short video or sound file for WhatsApp, Telegram or any other app. On Android.
+- When a phone takes the video decoder away in the middle of a film, the app goes on by itself where it was, instead of stopping with an error.
+
 ## 0.8.0
 
 - A widget for the home screen: the cover, the song, and buttons for play, next, previous and the heart, in the colours of your theme. Add it in Settings, Appearance. Make it bigger or smaller by its edges. When nothing plays, one tap goes on with the last song.

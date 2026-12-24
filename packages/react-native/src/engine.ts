@@ -1,7 +1,7 @@
 import { createVideoPlayer, isPictureInPictureSupported, type VideoPlayer as NativePlayer, type VideoThumbnail, type VideoView } from 'expo-video';
 import { requireOptionalNativeModule } from 'expo';
 import * as Brightness from 'expo-brightness';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import type { AudioTrack, SubtitleTrack, VideoTrack } from 'expo-video';
 import { DeviceCast, media, setTone } from './media';
 import { isSong } from '@lumen-player/core';
@@ -267,6 +267,25 @@ export class ExpoVideoEngine implements MediaEngine {
   }
   readonly snapshot = media ? (name: string) => media!.snapshot(this.native, name) : undefined;
   endPreview() { media?.endFrames(); }
+  /** Files on the phone, and links to a file that need nothing else to be opened. */
+  get canClip() { const item = this.item?.item; return !!media && item?.type === 'file' && !Object.keys(item.headers ?? {}).length; }
+  async clip(from: number, to: number, name: string, progress: (done: number) => void) {
+    const item = this.item?.item;
+    if (!media || !item) return false;
+    const sub = media.addListener('clip', (e) => progress(e.done)), sound = this.music, mine = ++this.clips;
+    try {
+      const file = await media.clip(item.src, from, to, name, sound);
+      if (!file) return false;
+      // Android opens the sheet only over an app that is in sight.
+      if (AppState.currentState !== 'active') await new Promise<void>((done) => { const wait = AppState.addEventListener('change', (s) => { if (s === 'active') { wait.remove(); done(); } }); });
+      if (mine !== this.clips) return false;
+      this.pause();
+      media.share(file, sound ? 'audio/mp4' : 'video/mp4');
+      return true;
+    } finally { sub.remove(); }
+  }
+  stopClip() { this.clips++; media?.stopClip(); }
+  private clips = 0;
 
   unload() {
     this.drop();

@@ -382,6 +382,7 @@ class _MusicState extends State<_Music> with TickerProviderStateMixin {
         return Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            _PartNote(c),
             SliderTheme(
               data: SliderThemeData(
                 trackHeight: 4,

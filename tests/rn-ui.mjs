@@ -193,6 +193,21 @@ try {
   await page.waitForFunction(() => document.querySelector('video').currentTime < 29);
   await show();
   await page.getByTestId('bookmark').waitFor({ state: 'attached' });
+  // A part plays over and over.
+  await page.getByLabel('Settings', { exact: true }).last().click();
+  await page.getByText('Repeat a part').click();
+  await page.getByText('Start here').click();
+  await page.getByText(/^From 0:\d\d$/).waitFor();
+  await page.waitForTimeout(900);
+  await page.getByText('End here').click();
+  await page.getByText(/^0:\d\d – 0:\d\d$/).waitFor();
+  await page.waitForTimeout(300);
+  await shot('part');
+  const times = [];
+  for (let i = 0; i < 20; i++) { times.push(await page.evaluate(() => document.querySelector('video').currentTime)); await page.waitForTimeout(100); }
+  if (Math.max(...times) - Math.min(...times) > 2 || !times.some((x, i) => i && x < times[i - 1])) throw new Error(`no part repeated: ${times}`);
+  await show();
+  await page.getByLabel('Stop repeating').click();
   // Buttons move, and can have names under them. Holding one opens the choices.
   await page.getByLabel('Sleep timer').click({ delay: 700 });
   await page.getByText('Where each button goes').waitFor();
@@ -487,7 +502,9 @@ try {
   let asked = 0, works = false;
   await page.route(/strem\.io/, (r) => {
     if (!works) { asked++; return r.fulfill({ status: 500, body: '' }); }
-    return r.fulfill({ json: r.request().url().includes('/catalog/') ? { metas: [{ id: 'tt1', name: 'Birthday' }] } : { subtitles: [{ id: '1', url: 'https://subs5.strem.io/1', lang: 'eng', subtitleFileName: 'Birthday.2020.WEB.srt' }] } });
+    const file = /subs5\.strem\.io\/(\d)/.exec(r.request().url());
+    if (file) return r.fulfill({ body: `1\n00:00:00,000 --> 00:00:39,000\n${file[1] === '1' ? 'Good evening' : 'እንደምን አመሹ'}\n`, headers: { 'access-control-allow-origin': '*' } });
+    return r.fulfill({ json: r.request().url().includes('/catalog/') ? { metas: [{ id: 'tt1', name: 'Birthday' }] } : { subtitles: [{ id: '1', url: 'https://subs5.strem.io/1', lang: 'eng', subtitleFileName: 'Birthday.2020.WEB.srt' }, { id: '2', url: 'https://subs5.strem.io/2', lang: 'amh', subtitleFileName: 'Birthday.2020.AMH.srt' }] } });
   });
   await page.getByLabel('Details of Birthday.mov').click();
   await page.getByText('Find subtitles').click();
@@ -500,7 +517,30 @@ try {
   await page.getByRole('button', { name: 'Search', exact: true }).last().click();
   await page.getByText('Birthday.2020.WEB').waitFor();
   await shot('subtitles-found');
+  // Two at once: English under the picture, Amharic with it.
+  await page.getByText('Birthday.2020.WEB').click();
+  await page.getByText('Added. It is on when you play this video.').waitFor();
+  await page.getByText('Language', { exact: true }).click();
+  await page.getByText('አማርኛ', { exact: true }).click();
+  await page.getByText('Birthday.2020.AMH').click();
+  await page.waitForTimeout(500);
   await page.getByLabel('Close', { exact: true }).last().click();
+  await page.getByText('Birthday.mov').first().click();
+  await page.waitForFunction(() => document.querySelector('video')?.readyState >= 3);
+  await page.getByText('እንደምን አመሹ').last().waitFor();
+  if (!(await page.getByLabel('Subtitles', { exact: true }).last().isVisible())) await page.touchscreen.tap(195, 230);
+  await page.getByLabel('Subtitles', { exact: true }).last().click();
+  await page.getByText('Second subtitles').click();
+  await page.waitForTimeout(300);
+  await shot('second-menu');
+  await page.getByRole('radio').last().click();
+  await page.getByText('Good evening').last().waitFor();
+  await page.getByLabel('Close', { exact: true }).last().click();
+  await page.waitForTimeout(400);
+  await shot('two-subtitles');
+  // expo-video for the web does not say that a second file is ready.
+  await page.reload();
+  await page.getByText('Birthday.mov').waitFor();
   await tab('History');
   await page.getByText('Clear all').waitFor();
   await page.waitForTimeout(300);

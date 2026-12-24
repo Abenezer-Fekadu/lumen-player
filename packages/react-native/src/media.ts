@@ -18,6 +18,8 @@ interface Events {
   cast: { status: CastState['status']; device: string | null; failed: boolean };
   remote: Remote;
   speakers: { all: Speaker[] };
+  /** How much of a clip is made, from 0 to 1. */
+  clip: { done: number };
 }
 /** The Android side: playing on while the app is away, and sending videos to TVs. */
 export interface MediaModule {
@@ -55,6 +57,9 @@ export interface MediaModule {
   lyricsCard(lines: string[], title: string, artist: string, cover: string, colour: number): Promise<string>;
   /** Opens the system's sheet for a file that this module made. */
   share(uri: string, type: string): void;
+  /** Makes a file for `share` out of a part of a video or song. Null when `stopClip` stopped it. */
+  clip(uri: string, from: number, to: number, name: string, sound: boolean): Promise<string | null>;
+  stopClip(): void;
   /** What the widget asks to go on with, once: its key in the history. */
   takeResume(): string | null;
   /** Whether the app has a widget and the home screen takes one from it. */

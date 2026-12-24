@@ -1,6 +1,7 @@
 package app.lumen.media
 
 import android.content.ClipData
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -35,7 +36,7 @@ internal object Sharing {
   fun folder(context: Context) = File(context.cacheDir, "lumen-share").apply {
     mkdirs()
     // The other app may still be reading the last ones.
-    listFiles()?.forEach { if (System.currentTimeMillis() - it.lastModified() > 3_600_000) it.delete() }
+    listFiles()?.forEach { if (System.currentTimeMillis() - it.lastModified() > 3_600_000) it.deleteRecursively() }
   }
 
   /** The system's sheet to choose an app for a file from `folder`. */
@@ -43,7 +44,9 @@ internal object Sharing {
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.lumen.files", file)
     val send = Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     send.clipData = ClipData.newRawUri("", uri) // lets the sheet show it
-    return Intent.createChooser(send, null)
+    // Sharing with this app itself would only open the file again.
+    val own = context.packageManager.queryIntentActivities(send, 0).map { it.activityInfo }.filter { it.packageName == context.packageName }.map { ComponentName(it.packageName, it.name) }
+    return Intent.createChooser(send, null).putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, own.toTypedArray())
   }
 
   fun picture(context: Context, address: String): Bitmap? = runCatching {

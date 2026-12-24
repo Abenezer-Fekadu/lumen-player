@@ -175,11 +175,20 @@ class LumenConfig {
     'back': 'Back {n} seconds',
     'forward': 'Forward {n} seconds',
     'subtitles': 'Subtitles',
+    'second': 'Second subtitles',
+    'secondHint': 'For two languages at once: add or find subtitles in the other language too, then choose them here.',
     'off': 'Off',
     'settings': 'Settings',
     'quality': 'Quality',
     'auto': 'Auto',
     'speed': 'Speed',
+    'part': 'Repeat a part',
+    'startHere': 'Start here',
+    'endHere': 'End here',
+    'partSpeed': 'Speed of this part',
+    'partStop': 'Stop repeating',
+    'partFrom': 'From {n}',
+    'partUntil': 'Until {n}',
     'normal': 'Normal',
     'audio': 'Audio',
     'fullscreen': 'Full screen',
@@ -276,6 +285,7 @@ class LumenControls {
     this.subtitles = true,
     this.settings = true,
     this.speed = true,
+    this.part = true,
     this.quality = true,
     this.audio = true,
     this.fullscreen = true,
@@ -301,6 +311,7 @@ class LumenControls {
       subtitles: on('subtitles'),
       settings: on('settings'),
       speed: on('speed'),
+      part: on('part'),
       quality: on('quality'),
       audio: on('audio'),
       fullscreen: on('fullscreen'),
@@ -318,7 +329,7 @@ class LumenControls {
       episodes: on('episodes'),
     );
   }
-  final bool title, seekButtons, time, subtitles, settings, speed, quality, audio, fullscreen, fit, lock, playlist, skipMarkers;
+  final bool title, seekButtons, time, subtitles, settings, speed, part, quality, audio, fullscreen, fit, lock, playlist, skipMarkers;
   final bool editMarkers, sideSliders, brightness, volume, sleep, episodes;
 
   /// A picture of the moment under the finger while the timeline is dragged.
@@ -339,6 +350,7 @@ class LumenTheme {
     this.scale = 1,
     this.fontFamily,
     this.cueColor = Colors.white,
+    this.cueSecondColor = const Color(0xffffe066),
     this.cueBackground = const Color(0x9e000000),
     this.cueBold = false,
     this.cueEdge = CueEdge.none,
@@ -357,6 +369,7 @@ class LumenTheme {
       scale: (j['scale'] as num?)?.toDouble() ?? d.scale,
       fontFamily: j['fontFamily'] as String?,
       cueColor: _color(cues['color']) ?? d.cueColor,
+      cueSecondColor: _color(cues['secondColor']) ?? d.cueSecondColor,
       cueBackground: _color(cues['background']) ?? d.cueBackground,
       cueBold: cues['bold'] as bool? ?? d.cueBold,
       cueEdge: CueEdge.values.asNameMap()[cues['edge']] ?? d.cueEdge,
@@ -364,7 +377,7 @@ class LumenTheme {
       cueFont: const {'serif': 'serif', 'mono': 'monospace', 'condensed': 'sans-serif-condensed'}[cues['font']],
     );
   }
-  final Color accent, onAccent, foreground, surface, backdrop, cueColor, cueBackground;
+  final Color accent, onAccent, foreground, surface, backdrop, cueColor, cueSecondColor, cueBackground;
   final bool cueBold;
   final CueEdge cueEdge;
 

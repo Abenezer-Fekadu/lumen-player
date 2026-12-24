@@ -624,6 +624,57 @@ class _Pill extends StatelessWidget {
   );
 }
 
+bool _offersPart(LumenController c) => c.config.controls.part && !c.isLive && c.duration > Duration.zero;
+
+/// The times of the part to repeat, or null while none is marked.
+String? _partText(LumenController c) {
+  final from = c.partStart, to = c.partEnd;
+  if (from == null && to == null) return null;
+  if (from == null) return c.config.label('partUntil', formatTime(to!));
+  if (to == null) return c.config.label('partFrom', formatTime(from));
+  return '${formatTime(from)} – ${formatTime(to)}${c.partRate == 1 ? '' : ' · ${c.partRate}×'}';
+}
+
+/// What is being repeated, the mark that is still missing, and a way out.
+class _PartNote extends StatelessWidget {
+  const _PartNote(this.c);
+  final LumenController c;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = _partText(c), t = c.config.theme;
+    if (text == null) return const SizedBox();
+    return Container(
+      margin: const EdgeInsets.only(bottom: 4),
+      padding: const EdgeInsets.only(left: 12),
+      decoration: BoxDecoration(color: const Color(0x80000000), borderRadius: BorderRadius.circular(22)),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 8,
+        children: [
+          Icon(Icons.repeat_rounded, size: 18, color: t.accent),
+          Text(
+            text,
+            style: TextStyle(color: t.foreground, fontWeight: FontWeight.w600, fontFeatures: const [FontFeature.tabularFigures()]),
+          ),
+          if (!c.repeats)
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: t.accent, foregroundColor: t.onAccent, visualDensity: VisualDensity.compact),
+              onPressed: () => c.markPart(start: c.partStart == null),
+              child: Text(c.config.label(c.partStart == null ? 'startHere' : 'endHere')),
+            ),
+          IconButton(
+            icon: Icon(Icons.close_rounded, size: 18, color: t.foreground),
+            tooltip: c.config.label('partStop'),
+            visualDensity: VisualDensity.compact,
+            onPressed: c.clearPart,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _Timeline extends StatefulWidget {
   const _Timeline(this.c, {required this.leading, required this.trailing});
   final LumenController c;
@@ -729,6 +780,7 @@ class _TimelineState extends State<_Timeline> {
         return Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            Align(alignment: Alignment.centerLeft, child: _PartNote(c)),
             if (above && c.config.controls.time)
               Align(
                 alignment: Alignment.centerLeft,
@@ -1007,9 +1059,9 @@ class _Cues extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) => ListenableBuilder(
-      listenable: Listenable.merge([c.cues, c.controlsVisible]),
+      listenable: Listenable.merge([c.cues, c.secondCues, c.controlsVisible]),
       builder: (context, _) {
-        if (c.cues.value.isEmpty) return const SizedBox();
+        if (c.cues.value.isEmpty && c.secondCues.value.isEmpty) return const SizedBox();
         final t = c.config.theme, raised = c.controlsVisible.value && !c.locked;
         return Padding(
           padding: EdgeInsets.fromLTRB(
@@ -1022,7 +1074,7 @@ class _Cues extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.end,
             spacing: 3,
             children: [
-              for (final line in c.cues.value)
+              for (final (line, second) in [for (final x in c.cues.value) (x, false), for (final x in c.secondCues.value) (x, true)])
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 1),
                   decoration: BoxDecoration(color: t.cueBackground, borderRadius: BorderRadius.circular(5)),
@@ -1030,7 +1082,7 @@ class _Cues extends StatelessWidget {
                     line,
                     textAlign: TextAlign.center,
                     style: TextStyle(
-                      color: t.cueColor,
+                      color: second ? t.cueSecondColor : t.cueColor,
                       height: 1.35,
                       fontFamily: t.cueFont,
                       fontWeight: t.cueBold ? FontWeight.w700 : FontWeight.w500,
@@ -1048,7 +1100,7 @@ class _Cues extends StatelessWidget {
                           Shadow(offset: Offset(1, 1)),
                         ],
                       },
-                      fontSize: (box.maxHeight * .052).clamp(14, 30) * c.textScale,
+                      fontSize: (box.maxHeight * .052).clamp(14, 30) * c.textScale * (second ? .84 : 1),
                     ),
                   ),
                 ),
@@ -1195,9 +1247,9 @@ class _MenuState extends State<_Menu> {
 
   /// The page that Back leads to.
   String get _parent => switch (page) {
-    'subtitleSearch' => 'subtitles',
+    'subtitleSearch' || 'second' => 'subtitles',
     'subtitleLanguage' => 'subtitleSearch',
-    'upNext' || 'settings' || 'sleep' || 'details' => widget.opener == 'song' ? 'song' : 'settings',
+    'upNext' || 'settings' || 'sleep' || 'details' || 'part' => widget.opener == 'song' ? 'song' : 'settings',
     _ => 'settings',
   };
 
@@ -1345,6 +1397,25 @@ class _MenuState extends State<_Menu> {
               q.bitrate == null ? null : '${(q.bitrate! / 1e6).toStringAsFixed(1)} Mbps',
             ),
         ],
+        'part' => [
+          for (final start in [true, false])
+            action(cfg.label(start ? 'startHere' : 'endHere'), () {
+              c.markPart(start: start);
+              widget.onClose();
+            }, (start ? c.partStart : c.partEnd) == null ? '' : formatTime((start ? c.partStart : c.partEnd)!)),
+          if (c.repeats) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+              child: Text(cfg.label('partSpeed'), style: TextStyle(color: dim)),
+            ),
+            for (final r in const [.5, .75, 1.0]) choice(speed(r), c.partRate == r, () => c.setPartRate(r)),
+          ],
+          if (_partText(c) != null)
+            action(cfg.label('partStop'), () {
+              c.clearPart();
+              widget.onClose();
+            }),
+        ],
         'speed' => [for (final r in cfg.rates) choice(speed(r), c.rate == r, () => c.setRate(r))],
         'audio' => [
           if (c.audioTracks.length > 1)
@@ -1398,6 +1469,7 @@ class _MenuState extends State<_Menu> {
               if (c.item != null) x.onSelected(c.item!);
             }),
           if (c.playlist.length > 1) link('upNext', '${c.index + 1} / ${c.playlist.length}'),
+          if (_offersPart(c)) link('part', _partText(c) ?? ''),
           ?sleep,
           link('details', ''),
           link('settings', ''),
@@ -1480,6 +1552,26 @@ class _MenuState extends State<_Menu> {
               ),
           ],
         ],
+        'second' => [
+          if (c.textTracks.length < 2) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              child: Text(cfg.label('secondHint'), style: TextStyle(color: dim)),
+            ),
+            if (c.subtitleProvider != null) link('subtitleSearch', ''),
+          ] else ...[
+            choice(cfg.label('off'), c.secondTrack == null, () => c.setSecondTrack(null)),
+            for (final s in c.textTracks)
+              if (!identical(s, c.textTrack)) choice(s.label, identical(s, c.secondTrack), () => c.setSecondTrack(s)),
+            if (c.secondTrack != null)
+              stepper(
+                cfg.label('delay'),
+                '${(c.secondOffset.inMilliseconds / 1000).toStringAsFixed(2)} s',
+                () => c.setSecondOffset(c.secondOffset - const Duration(milliseconds: 250)),
+                () => c.setSecondOffset(c.secondOffset + const Duration(milliseconds: 250)),
+              ),
+          ],
+        ],
         'subtitles' => [
           choice(cfg.label('off'), c.textTrack == null, () => c.setTextTrack(null)),
           for (final s in c.textTracks) choice(s.label, identical(s, c.textTrack), () => c.setTextTrack(s)),
@@ -1497,6 +1589,7 @@ class _MenuState extends State<_Menu> {
               () => c.setTextScale(c.textScale + .25),
             ),
           ],
+          if (c.textTrack != null) link('second', c.secondTrack?.label ?? cfg.label('off')),
           if (c.subtitleProvider != null) link('subtitleSearch', ''),
           if (c.pickSubtitles != null)
             action(cfg.label('addSubtitles'), () async {
@@ -1509,6 +1602,7 @@ class _MenuState extends State<_Menu> {
         _ => [
           if (on.quality && c.qualities.length > 1) link('quality', c.quality == null ? cfg.label('auto') : '${c.quality!.height}p'),
           if (on.speed) link('speed', speed(c.rate)),
+          if (_offersPart(c)) link('part', _partText(c) ?? ''),
           if (_offersAudio(c))
             link('audio', c.audioFile?.label ?? c.audioTracks.where((a) => a.id == c.audioTrackId).map(audio).firstOrNull ?? ''),
           if (_offersSubtitles(c)) link('subtitles', c.textTrack?.label ?? cfg.label('off')),

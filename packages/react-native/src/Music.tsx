@@ -9,6 +9,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { Image } from 'expo-image';
 import type { ExpoVideoEngine } from './engine';
 import { media } from './media';
+import { PartMark, PartNote } from './Part';
 import { useStill } from './Still';
 import { Icon, Seconds, usePlayerState, type Pad } from './VideoPlayer';
 
@@ -267,9 +268,11 @@ function Seek({ player }: { player: Player }) {
   const step = (d: number) => player.seekBy(d);
   return (
     <View>
+      <PartNote player={player} centred />
       <View {...pan.panHandlers} onLayout={(e) => { width.current = e.nativeEvent.layout.width || 1; }} style={{ height: 32, justifyContent: 'center' }} accessible accessibilityRole="adjustable" accessibilityLabel={player.labels.seek}
         accessibilityValue={{ text: `${formatTime(s.time)} / ${formatTime(s.duration)}` }} accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]} onAccessibilityAction={(e) => step(e.nativeEvent.actionName === 'increment' ? 10 : -10)}>
         <View pointerEvents="none" style={m.track}><View style={{ height: '100%', width: part, backgroundColor: foreground }} /></View>
+        <PartMark player={player} />
         <View pointerEvents="none" style={[m.knob, { left: part, backgroundColor: foreground }, drag !== null && { transform: [{ scale: 1.4 }] }]} />
       </View>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>{[at, s.duration].map((t, i) => <Text key={i} style={{ color: foreground, opacity: 0.68, fontSize: 12.5, fontVariant: ['tabular-nums'] }}>{formatTime(t, s.duration >= 3600)}</Text>)}</View>

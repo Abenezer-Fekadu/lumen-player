@@ -107,6 +107,7 @@ class MediaModule : Module() {
   private var speakers: Speakers? = null
   private var speaker: AudioDeviceInfo? = null
   private fun tuner(player: VideoPlayer) = tuners.getOrPut(player) { speaker?.let { player.player.setPreferredAudioDevice(it) }; Tuner(player.player) }
+  private var cutter: Cutter? = null
   private var caster: Caster? = null
   private var onTv: RemotePlayer? = null
   private var tilt: OrientationEventListener? = null
@@ -114,7 +115,7 @@ class MediaModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("LumenMedia")
-    Events("shared", "command", "devices", "cast", "remote", "speakers", "resume")
+    Events("shared", "command", "devices", "cast", "remote", "speakers", "resume", "clip")
 
     OnNewIntent { intent -> if (sharing(intent)) { given = intent; sendEvent("shared", Bundle()) }; if (resuming(intent)) { again = intent; sendEvent("resume", Bundle()) } }
     Function("takeShared") { takeShared() }
@@ -137,10 +138,21 @@ class MediaModule : Module() {
       }
     }
     Function("share") { address: String, type: String ->
-      val name = Uri.parse(address).lastPathSegment ?: return@Function
-      appContext.currentActivity?.startActivity(Sharing.chooser(context, File(Sharing.folder(context), name), type))
+      val folder = Sharing.folder(context).canonicalFile
+      val file = File(Uri.parse(address).path ?: return@Function).canonicalFile
+      if (file.startsWith(folder) && file.isFile) appContext.currentActivity?.startActivity(Sharing.chooser(context, file, type))
       Unit
     }
+    /** Cuts a part out of a video or song into a file for `share`. Null when it was stopped. */
+    AsyncFunction("clip") { uri: String, from: Double, to: Double, name: String, sound: Boolean, promise: Promise ->
+      val app = context.applicationContext
+      main.post {
+        val cutter = cutter ?: Cutter(app) { sendEvent("clip", Bundle().apply { putDouble("done", it) }) }.also { cutter = it }
+        cutter.cut(uri, from, to, name, sound, { promise.reject("ERR_CLIP", it.message ?: "It could not be cut", it) }) { promise.resolve(it?.let { f -> Uri.fromFile(f).toString() }) }
+      }
+      Unit
+    }
+    Function("stopClip") { main.post { cutter?.stop() }; Unit }
     Function("canOfferWidget") { LumenWidget.offered(context.applicationContext) }
     Function("offerWidget") { LumenWidget.offer(context.applicationContext) }
     Function("paintWidget") { look: Map<String, String> -> LumenWidget.paint(context.applicationContext, look) }
@@ -155,7 +167,7 @@ class MediaModule : Module() {
     OnDestroy {
       if (LumenWidget.command === command) { LumenWidget.command = null; LumenWidget.wanted = null }
       (appContext.reactContext?.applicationContext as? Application)?.unregisterActivityLifecycleCallbacks(activities)
-      main.post { close(); untuneAll(); caster?.release(); caster = null; speakers?.close(); speakers = null }
+      main.post { close(); untuneAll(); caster?.release(); caster = null; cutter?.stop(); cutter = null; speakers?.close(); speakers = null }
       if (loudness.isInitialized()) loudness.value.close()
       frames.execute { closeFrames() }
       frames.shutdown()

@@ -11,7 +11,7 @@ import { getSetting, matters, offered, settingGroups, settingParts, withSetting,
 import { fill, formatTime } from './util';
 
 /** Menus are described here once; each interface only decides how rows look. */
-export type MenuPage = 'root' | 'quality' | 'speed' | 'subtitles' | 'audio' | 'markers' | 'sleep' | 'fit' | 'cast' | 'rotation' | 'subtitleStyle' | 'episodes' | 'subtitleSearch' | 'subtitleLanguage' | 'customise' | 'buttons' | 'bookmarks' | 'song' | 'details' | 'speakers';
+export type MenuPage = 'root' | 'quality' | 'speed' | 'subtitles' | 'audio' | 'markers' | 'sleep' | 'fit' | 'cast' | 'rotation' | 'subtitleStyle' | 'episodes' | 'subtitleSearch' | 'subtitleLanguage' | 'customise' | 'buttons' | 'bookmarks' | 'song' | 'details' | 'speakers' | 'second' | 'part';
 /** A large button at the top of a menu. `on` makes it a switch. */
 export interface MenuTile { id: string; label: string; icon: IconName; on?: boolean; closes?: boolean; run(): void }
 export type MenuRow =
@@ -36,12 +36,12 @@ export type MenuRow =
 export function menuTitle(player: Player, page: MenuPage): string {
   const l = player.labels;
   return { root: l.settings, quality: l.quality, speed: l.speed, subtitles: l.subtitles, audio: l.audio,
-    markers: l.markers, sleep: l.sleep, fit: l.fit, cast: l.cast, rotation: l.rotation, subtitleStyle: l.subtitleStyle, episodes: isSeries(player.getState().playlist) ? l.episodes : l.upNext, customise: l.customise, buttons: l.buttons, bookmarks: l.bookmarks, song: l.more, details: l.details, speakers: l.speakers, subtitleSearch: l.findSubtitles, subtitleLanguage: l.language }[page];
+    markers: l.markers, sleep: l.sleep, fit: l.fit, cast: l.cast, rotation: l.rotation, subtitleStyle: l.subtitleStyle, episodes: isSeries(player.getState().playlist) ? l.episodes : l.upNext, customise: l.customise, buttons: l.buttons, bookmarks: l.bookmarks, song: l.more, details: l.details, speakers: l.speakers, subtitleSearch: l.findSubtitles, subtitleLanguage: l.language, second: l.secondSubtitles, part: l.part }[page];
 }
 /** Where "back" goes from a page. A song has a menu of its own, which its pages go back to when it was opened first. */
 export const menuParent = (page: MenuPage, opener: MenuPage = 'root'): MenuPage => {
-  const up: MenuPage = page === 'subtitleLanguage' ? 'subtitleSearch' : page === 'subtitleSearch' || page === 'subtitleStyle' ? 'subtitles' : 'root';
-  return opener === 'song' && up === 'root' && ['root', 'episodes', 'cast', 'audio', 'sleep', 'details', 'speakers'].includes(page) ? 'song' : up;
+  const up: MenuPage = page === 'subtitleLanguage' ? 'subtitleSearch' : page === 'subtitleSearch' || page === 'subtitleStyle' || page === 'second' ? 'subtitles' : 'root';
+  return opener === 'song' && up === 'root' && ['root', 'episodes', 'cast', 'audio', 'sleep', 'details', 'speakers', 'part'].includes(page) ? 'song' : up;
 };
 
 const series = new WeakMap<MediaItem[], boolean>();
@@ -122,6 +122,7 @@ export function menuRows(player: Player, page: MenuPage): MenuRow[] {
       play.push(...heartRow(player));
       if (offersBookmarks(player)) play.push({ kind: 'link', id: 'bookmarks', icon: 'bookmark', page: 'bookmarks', label: l.bookmarks, value: s.bookmarks.length ? String(s.bookmarks.length) : '' });
       if (c.speed) play.push({ kind: 'link', id: 'speed', icon: 'speed', page: 'speed', label: l.speed, value: speedLabel(player, s.rate) });
+      play.push(...partLink(player));
       if (c.sleep) play.push({
         kind: 'link', id: 'sleep', icon: 'moon', page: 'sleep', label: l.sleep,
         value: s.sleep === null ? l.off : s.sleep === 'end' ? l.endOfVideo : fill(l.sleepLeft, player.sleepLeft ?? 0),
@@ -178,6 +179,7 @@ export function menuRows(player: Player, page: MenuPage): MenuRow[] {
         ...section('#useAs', l.useAs, player.canUseAsTone ? (['ringtone', 'notification', 'alarm'] as const).map((x): MenuRow => ({ kind: 'action', id: x, icon: tones[x], label: l.tones[x], closes: true, run: () => void player.useAs(x) })) : []),
         ...section('#play', l.watching, [
           ...heartRow(player),
+          ...partLink(player),
           ...(offersEpisodes(player) ? [{ kind: 'link', id: 'episodes', icon: 'list', page: 'episodes', label: l.upNext, value: `${s.index + 1} / ${s.playlist.length}` } as MenuRow] : []),
           ...(offersCast(player) ? [{ kind: 'link', id: 'cast', icon: 'cast', page: 'cast', label: l.cast, value: s.cast.device ?? '' } as MenuRow] : []),
           ...speakerLink(player),
@@ -326,6 +328,43 @@ export function menuRows(player: Player, page: MenuPage): MenuRow[] {
         kind: 'choice', id: code, label: name, selected: name === languageName(s.subtitleSearch.language), page: 'subtitleSearch',
         select: () => void player.searchSubtitles({ language: code }),
       }));
+    case 'part': {
+      const { part } = s, long = s.duration >= 3600, mark = (x: 'start' | 'end'): MenuRow => {
+        const at = part?.[x] ?? null, [here, name] = x === 'start' ? [l.startHere, l.partStart] : [l.endHere, l.partEnd];
+        return at === null ? { kind: 'action', id: x, icon: x === 'start' ? 'play' : 'pause', label: here, closes: true, run: () => player.markPart(x) } : {
+          kind: 'stepper', id: x, icon: x === 'start' ? 'play' : 'pause', label: name, value: `${formatTime(at, long)}.${Math.floor((at % 1) * 10 + 1e-6)}`,
+          decrease: () => player.movePart(x, -0.5), increase: () => player.movePart(x, 0.5),
+        };
+      };
+      return [
+        ...(player.repeats ? [] : [{ kind: 'note', id: 'hint', text: l.partHint } satisfies MenuRow]),
+        mark('start'), mark('end'),
+        ...(player.repeats ? [{
+          kind: 'options', id: 'partSpeed', icon: 'speed', label: l.partSpeed, options: partRates.map((x) => ({ label: x === 1 ? l.normal : `${x}×`, selected: x === s.partRate })), pick: (i) => player.setPartRate(partRates[i]),
+        } satisfies MenuRow] : []),
+        ...(player.canClip ? [{ kind: 'action', id: 'clip', icon: 'share', label: l.clip, closes: true, run: () => void player.shareClip() } satisfies MenuRow] : []),
+        ...(part ? [{ kind: 'action', id: 'stop', icon: 'close', label: l.partStop, closes: true, run: () => player.clearPart() } satisfies MenuRow] : []),
+      ];
+    }
+    case 'second': {
+      const others = player.secondTracks;
+      if (!others.length) return [
+        { kind: 'note', id: 'hint', text: l.secondHint },
+        ...(player.config.subtitleProvider ? [{ kind: 'link', id: 'find', icon: 'search', page: 'subtitleSearch', label: l.findSubtitles, value: '' } satisfies MenuRow] : []),
+        ...(player.config.files?.pick ? [{ kind: 'action', id: 'add', icon: 'folder', label: l.addSubtitles, run: () => void player.pickTracks('subtitles') } satisfies MenuRow] : []),
+      ];
+      return [
+        ...section('#choose', l.choose, [
+          { kind: 'choice', id: 'off', label: l.off, selected: s.secondTrackId === null, select: () => player.setSecondTrack(null) },
+          ...others.map((t): MenuRow => ({ kind: 'choice', id: t.id, label: t.label, selected: t.id === s.secondTrackId, select: () => player.setSecondTrack(t.id) })),
+        ]),
+        ...section('#adjust', l.adjust, s.secondTrackId ? [{
+          kind: 'stepper', id: 'delay', icon: 'clock', label: l.subtitleDelay, value: signed(s.secondOffset),
+          decrease: () => player.setSecondOffset(player.getState().secondOffset - 0.25),
+          increase: () => player.setSecondOffset(player.getState().secondOffset + 0.25),
+        }] : []),
+      ];
+    }
     case 'subtitles': {
       const adjust: MenuRow[] = [], get: MenuRow[] = [], own = !!s.textTrackId?.startsWith('ext:');
       if (s.textTrackId)
@@ -340,6 +379,7 @@ export function menuRows(player: Player, page: MenuPage): MenuRow[] {
           decrease: () => player.setTextOffset(player.getState().textOffset - 0.25),
           increase: () => player.setTextOffset(player.getState().textOffset + 0.25),
         });
+      if (s.textTrackId) adjust.push({ kind: 'link', id: 'second', icon: 'subtitles', page: 'second', label: l.secondSubtitles, value: s.textTracks.find((t) => t.id === s.secondTrackId)?.label ?? l.off });
       if (s.textTrackId) adjust.push({ kind: 'link', id: 'style', icon: 'palette', page: 'subtitleStyle', label: l.subtitleStyle, value: '' });
       if (player.config.subtitleProvider) get.push({ kind: 'link', id: 'find', icon: 'search', page: 'subtitleSearch', label: l.findSubtitles, value: '' });
       if (player.config.files?.pick) get.push({ kind: 'action', id: 'add', icon: 'folder', label: l.addSubtitles, run: () => void player.pickTracks('subtitles') });
@@ -357,6 +397,26 @@ export function menuRows(player: Player, page: MenuPage): MenuRow[] {
   }
 }
 
+const partRates = [0.5, 0.75, 1];
+const partLink = (player: Player): MenuRow[] => {
+  const { part, duration, isLive } = player.getState(), note = partNote(player);
+  return player.config.controls.part && duration > 0 && !isLive ? [{ kind: 'link', id: 'part', icon: 'repeat', page: 'part', label: player.labels.part, value: part && note ? note.text : '' }] : [];
+};
+/** What stands over the player while a part is marked: its times, the mark that is missing, and a way out. */
+export function partNote(player: Player): { text: string; next: { label: string; run(): void } | null; share: { label: string; run(): void } | null; stop: { label: string; run(): void } } | null {
+  const { part, duration, partRate, clipping } = player.getState(), l = player.labels;
+  if (!part || !player.config.controls.part) return null;
+  const at = (x: number) => formatTime(x, duration >= 3600), { start, end } = part;
+  const text = start !== null && end !== null ? `${at(start)} – ${at(end)}${partRate === 1 ? '' : ` · ${partRate}×`}` : start !== null ? fill(l.partFrom, at(start)) : fill(l.partUntil, at(end ?? 0));
+  if (clipping !== null) return { text: fill(l.clipping, Math.round(clipping * 100)), next: null, share: null, stop: { label: l.clipStop, run: () => player.stopClip() } };
+  const missing = start === null ? 'start' : end === null ? 'end' : null;
+  return {
+    text, next: missing && { label: missing === 'start' ? l.startHere : l.endHere, run: () => player.markPart(missing) },
+    share: player.canClip ? { label: l.clip, run: () => void player.shareClip() } : null,
+    stop: { label: l.partStop, run: () => player.clearPart() },
+  };
+}
+
 /** The button to offer for the current marker, if any. */
 export function markerAction(player: Player): { label: string; run(): void } | null {
   const { marker } = player.getState();
@@ -369,7 +429,7 @@ export function markerAction(player: Player): { label: string; run(): void } | n
 
 /** What a menu depends on; interfaces redraw an open menu when it changes. */
 export const menuState = (s: PlayerState) => [
-  s.qualities, s.qualityId, s.activeHeight, s.rate, s.audioTracks, s.audioTrackId, s.audioOffset, s.textTracks, s.textTrackId, s.textOffset, s.textScale,
+  s.qualities, s.qualityId, s.activeHeight, s.rate, s.audioTracks, s.audioTrackId, s.audioOffset, s.textTracks, s.textTrackId, s.textOffset, s.textScale, s.secondTrackId, s.secondOffset, s.part, s.partRate, s.clipping,
   s.powerSave, s.volume, s.muted, s.markers, s.brightness, s.sleep, s.subtitleSearch, s.duration > 0, s.playlist, s.index, s.fit, s.bookmarks, s.favourite, s.facts, s.speakers, s.speakerId, s.item, s.duration, s.videoHeight, s.renaming, s.cast, s.audioOnly, s.sleepAt && Math.ceil((s.sleepAt - Date.now()) / 60_000),
 ];
 

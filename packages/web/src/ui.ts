@@ -1,5 +1,5 @@
 import {
-  buttonOrder, clamp, detectType, fill, fitBadge, fitIcon, formatTime, icons, markerAction, menuParent, menuRows, menuState, menuTitle, offersAudio, offersCast, offersEpisodes, offersSubtitles, parseThumbnails, shallowEqual, stepOf, subtitleBackground,
+  buttonOrder, clamp, detectType, fill, fitBadge, fitIcon, formatTime, icons, markerAction, partNote, menuParent, menuRows, menuState, menuTitle, offersAudio, offersCast, offersEpisodes, offersSubtitles, parseThumbnails, shallowEqual, stepOf, subtitleBackground,
   type ButtonName, type IconName, type MenuPage, type MenuRow, type Player, type Thumbnail,
 } from '@lumen-player/core';
 
@@ -51,7 +51,7 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
     const vars: Record<string, string> = {
       '--lp-accent': t.accent, '--lp-on-accent': t.onAccent, '--lp-fg': t.foreground, '--lp-surface': t.surface, '--lp-backdrop': t.backdrop,
       '--lp-radius': `${t.radius}px`, '--lp-scale': String(t.scale), '--lp-font': t.fontFamily ?? 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
-      '--lp-cue-color': config.subtitles.color, '--lp-cue-bg': subtitleBackground(config.subtitles), '--lp-rail': String(config.layout.sliderShade),
+      '--lp-cue-color': config.subtitles.color, '--lp-cue-second': config.subtitles.secondColor, '--lp-cue-bg': subtitleBackground(config.subtitles), '--lp-rail': String(config.layout.sliderShade),
       '--lp-cue-font': { standard: 'inherit', serif: 'Georgia, "Times New Roman", serif', mono: 'ui-monospace, Menlo, Consolas, monospace', condensed: '"Arial Narrow", "Roboto Condensed", sans-serif-condensed, sans-serif' }[config.subtitles.font],
       '--lp-cue-weight': config.subtitles.bold ? '700' : '500', '--lp-cue-up': `${config.subtitles.position * 100}cqh`,
       '--lp-cue-edge': config.subtitles.edge === 'none' ? 'none'
@@ -126,9 +126,9 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
     // ---- timeline ----
     const buffered = h('div', { class: 'buffered' }), played = h('div', { class: 'played' }), knob = h('div', { class: 'knob' });
     const thumb = h('div', { class: 'thumb', hidden: true }), tipText = h('b'), tip = h('div', { class: 'tip' }, thumb, tipText);
-    const ticks = h('div'), pins = h('div');
+    const ticks = h('div'), pins = h('div'), partMark = h('div', { class: 'part', hidden: true }), partBar = h('div', { class: 'part-note', hidden: true });
     const seek = h('div', { class: 'seek', role: 'slider', tabindex: 0, 'aria-label': l.seek, 'aria-valuemin': 0 },
-      h('div', { class: 'track' }, buffered, played), ticks, pins, knob, tip);
+      h('div', { class: 'track' }, buffered, played), ticks, pins, partMark, knob, tip);
     let thumbs: Thumbnail[] = [];
     // Without a sheet of thumbnails, a second, silent copy of the file looks up the moment under the pointer.
     let peek: HTMLVideoElement | null = null, peekWant = 0, peekTimer: ReturnType<typeof setTimeout> | undefined;
@@ -268,7 +268,7 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
     const surface = h('div', { class: 'surface', style: 'position:absolute;inset:0' });
     const chrome = h('div', { class: 'chrome' },
       h('div', { class: 'top' }, h('div', { class: 'titles' }, c.title && title, c.title && sub), config.incognito && h('span', { class: 'private', role: 'img', 'aria-label': 'Incognito' }, icon('incognito')), c.airplay && airplay, h('div', { class: 'row placed' }, ...placed('top'), customTop)),
-      h('div', { class: 'bar' }, seek,
+      h('div', { class: 'bar' }, partBar, seek,
         h('div', { class: 'row' }, c.playlist && mix, c.playlist && prev, c.seekButtons && stepButton('btn', -1), c.playButton && play, c.seekButtons && stepButton('btn', 1), c.playlist && next, again,
           c.volume && player.engine.features.volume && vol, c.time && time, h('div', { class: 'spacer' }),
           h('div', { class: 'row placed' }, customBottom, ...placed('bottom')))));
@@ -620,6 +620,18 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
       const { bookmarks: marks, duration } = player.getState();
       pins.replaceChildren(...(duration > 0 ? marks : []).map((b) => h('div', { class: 'pin', style: `left:${clamp(b.time / duration, 0, 1) * 100}%` })));
     });
+    select((s) => [s.part, s.partRate, s.duration, s.clipping], () => {
+      const { part, duration } = player.getState(), note = partNote(player), at = (t: number) => `${clamp(t / duration, 0, 1) * 100}%`;
+      partMark.hidden = !part || !(duration > 0);
+      partBar.hidden = !note;
+      if (!part || !note) return;
+      const { start, end } = part, whole = start !== null && end !== null;
+      partMark.classList.toggle('whole', whole);
+      partMark.style.left = at(start ?? end ?? 0);
+      partMark.style.width = whole ? at(end - start) : '';
+      const press = (label: string, run: () => void, ...inside: (string | Element)[]) => { const b = h('button', { type: 'button', 'aria-label': label }, ...inside); b.addEventListener('click', (e) => { e.stopPropagation(); run(); }); return b; };
+      partBar.replaceChildren(...[icon('repeat'), h('span', {}, note.text), note.next && press(note.next.label, note.next.run, note.next.label), note.share && press(note.share.label, note.share.run, icon('share')), press(note.stop.label, note.stop.run, icon('close'))].filter((x) => x !== null));
+    });
     select((s) => s.isLive, (live) => { bookmarks.hidden = live; });
     select((s) => s.rate, (r) => { speeds.setAttribute('aria-pressed', String(r !== 1)); });
     // Nothing below runs while the controls are hidden, so plain playback causes no DOM work at all.
@@ -641,7 +653,8 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
       volRail.paint(level, level === 0 ? 'volumeOff' : 'volume');
       setButton(mute, level === 0 ? 'volumeOff' : 'volume', level === 0 ? l.unmute : l.mute);
     });
-    select((s) => s.cues, (lines) => cues.replaceChildren(...lines.map((x) => h('div', {}, h('span', {}, x)))));
+    select((s) => [s.cues, s.secondCues] as const, ([first, second]) => cues.replaceChildren(
+      ...first.map((x) => h('div', {}, h('span', {}, x))), ...second.map((x) => h('div', { class: 'second' }, h('span', {}, x)))));
     select((s) => s.textScale, (x) => host.style.setProperty('--lp-cue-scale', String(x)));
     select((s) => [s.textTracks.length, s.textTrackId !== null], ([, on]) => {
       subtitles.hidden = !offersSubtitles(player);

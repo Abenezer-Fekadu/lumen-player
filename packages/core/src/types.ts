@@ -212,6 +212,11 @@ export interface MediaEngine {
   readonly cast?: CastAdapter;
   /** Saves what is on the screen as a picture, in full size. Rejects when that is not possible. */
   snapshot?(name: string): Promise<void>;
+  /** Whether `clip` can cut the open item. */
+  readonly canClip?: boolean;
+  /** Makes a file of a part and offers it to other apps. False when `stopClip` ended it. */
+  clip?(from: number, to: number, name: string, progress: (done: number) => void): Promise<boolean>;
+  stopClip?(): void;
   /** Without a picture nothing is decoded for it, which saves battery. */
   setPicture?(on: boolean): void;
   /** What is open is a song: sound without a picture of its own. */
@@ -347,6 +352,16 @@ export interface PlayerState extends EngineState {
   textOffset: number;
   textScale: number;
   cues: string[];
+  /** Subtitles in another language, shown under the first. */
+  secondTrackId: string | null;
+  secondOffset: number;
+  secondCues: string[];
+  /** A part that is played over and over once it has both ends. */
+  part: { start: number | null; end: number | null } | null;
+  /** How fast that part plays, as a part of `rate`. */
+  partRate: number;
+  /** How much of a clip of the part is made, from 0 to 1, while that goes on. */
+  clipping: number | null;
   /** From the item, its chapters, or the viewer's own marks. */
   markers: SkipMarker[];
   marker: SkipMarker | null;

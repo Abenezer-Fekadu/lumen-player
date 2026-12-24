@@ -180,6 +180,46 @@ test('local file with a subtitle file', async (page, t) => {
   assert.deepEqual([s.item.title, s.textTracks[0].language], ['clip', 'en']);
 });
 
+test('two subtitles at once', async (page, t) => {
+  const lp = page.locator('lumen-player'), line = (text) => `1\n00:00:00,000 --> 00:00:39,000\n${text}\n`;
+  await t.do((p, tracks) => p.load({ src: '/media/clip.mp4', title: 'Lalibela', textTracks: tracks }, { autoplay: true }),
+    [{ label: 'አማርኛ', language: 'am', default: true, content: line('ከተማው ከተራራው በታች ነው።') }, { label: 'English', language: 'en', content: line('The town lies below the mountain.') }]);
+  await t.until((s) => s.cues.length === 1 && s.currentTime > 0.2);
+  await t.do((p) => { p.pause(); p.poke(); });
+  await lp.locator('button[aria-label="Subtitles"]').click();
+  await lp.getByText('Second subtitles').click();
+  await lp.getByText('English', { exact: true }).click();
+  await t.until((s) => s.secondCues[0] === 'The town lies below the mountain.');
+  await lp.getByText('Delay').waitFor();
+  await t.shot('second-subtitles-menu');
+  await page.keyboard.press('Escape');
+  assert.equal(await lp.locator('.cues .second').evaluate((e) => getComputedStyle(e).color), 'rgb(255, 224, 102)');
+  await t.shot('second-subtitles');
+});
+
+test('repeat a part', async (page, t) => {
+  const lp = page.locator('lumen-player');
+  await t.link('/media/clip.mp4');
+  await t.until(playing);
+  await t.do((p) => p.seek(10));
+  await lp.locator('button[aria-label="Settings"]').click();
+  await lp.getByText('Repeat a part').click();
+  await t.shot('part-menu');
+  await lp.getByText('Start here').click();
+  await lp.locator('.part-note').getByText(/From 0:1/).waitFor();
+  await page.waitForTimeout(900);
+  await lp.locator('.part-note').getByText('End here').click();
+  await lp.locator('.part-note').getByText(/0:1\d – 0:1\d/).waitFor();
+  const { part } = await t.state(), seen = [];
+  for (let i = 0; i < 25; i++) { seen.push(await t.do(() => document.querySelector('lumen-player').shadowRoot.querySelector('video').currentTime)); await page.waitForTimeout(100); }
+  assert.ok(seen.every((x) => x > part.start - 0.3 && x < part.end + 0.3), `left the part ${JSON.stringify(part)}: ${seen}`);
+  assert.ok(seen.some((x, i) => i && x < seen[i - 1]), 'never went back');
+  await t.do((p) => { p.setPartRate(0.5); p.poke(); });
+  await t.shot('part');
+  await lp.getByLabel('Stop repeating').click();
+  await t.until((s, end) => s.part === null && s.currentTime > end + 0.3, part.end);
+});
+
 test('error screen, then recovery', async (page, t) => {
   await t.link('/media/broken.mp4');
   await t.until((s) => s.error?.code === 'unsupported');

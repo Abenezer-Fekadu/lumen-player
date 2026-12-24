@@ -82,6 +82,9 @@ class LumenController extends ChangeNotifier {
   /// Moves only while the controls are visible.
   final ValueNotifier<Duration> position = ValueNotifier(Duration.zero);
   final ValueNotifier<List<String>> cues = ValueNotifier(const []);
+
+  /// The lines of [secondTrack] at this moment.
+  final ValueNotifier<List<String>> secondCues = ValueNotifier(const []);
   final ValueNotifier<bool> controlsVisible = ValueNotifier(true);
   final ValueNotifier<SkipMarker?> marker = ValueNotifier(null);
 
@@ -199,6 +202,13 @@ class LumenController extends ChangeNotifier {
 
   Duration _textOffset = Duration.zero;
   Duration get textOffset => _textOffset;
+
+  /// Subtitles in another language, shown under the first.
+  TextTrack? get secondTrack => _secondTrack;
+  TextTrack? _secondTrack;
+  List<Cue> _secondList = const [];
+  Duration _secondOffset = Duration.zero;
+  Duration get secondOffset => _secondOffset;
   double _textScale = 1;
   double get textScale => _textScale;
 
@@ -229,7 +239,14 @@ class LumenController extends ChangeNotifier {
 
   /// Opens the same item again, with the tracks the viewer added and chose.
   Future<void> _reopen() async {
-    final texts = _textTracks, text = _textTrack, textOffset = _textOffset, files = _audioFiles, file = _audioFile, offset = _audioOffset;
+    final texts = _textTracks,
+        text = _textTrack,
+        second = _secondTrack,
+        secondOffset = _secondOffset,
+        textOffset = _textOffset,
+        files = _audioFiles,
+        file = _audioFile,
+        offset = _audioOffset;
     final at = _resumeAt;
     final open = _openAll(_playlist, index: _index, autoplay: true, startTime: at);
     final token = _token;
@@ -237,15 +254,18 @@ class LumenController extends ChangeNotifier {
     if (token != _token) return;
     _textTracks = texts;
     _textOffset = textOffset;
+    _secondOffset = secondOffset;
     _audioFiles = files;
     _audioOffset = offset;
     // Still not reachable: keep the choices for the next try.
     if (_status != LumenStatus.ready) {
       _textTrack = text;
+      _secondTrack = second;
       _audioFile = file;
       return;
     }
     unawaited(setTextTrack(text));
+    unawaited(setSecondTrack(second));
     if (file != null) unawaited(setAudioFile(file, offset: offset));
   }
 
@@ -400,12 +420,14 @@ class LumenController extends ChangeNotifier {
     _audioTrackId = null;
     _textTracks = const [];
     _textTrack = null;
-    _textOffset = Duration.zero;
-    _cueList = const [];
+    _textOffset = _secondOffset = Duration.zero;
+    _cueList = _secondList = const [];
+    _secondTrack = null;
+    _partStart = _partEnd = null;
     _lastSaved = Duration.zero;
     _seekingTo = null;
     position.value = Duration.zero;
-    cues.value = const [];
+    cues.value = secondCues.value = const [];
     marker.value = null;
   }
 
@@ -426,7 +448,7 @@ class LumenController extends ChangeNotifier {
     notifyListeners();
     poke();
     await _video?.play();
-    await _video?.setPlaybackSpeed(_rate);
+    await _video?.setPlaybackSpeed(_speed);
   }
 
   Future<void> pause() async {
@@ -465,14 +487,56 @@ class LumenController extends ChangeNotifier {
   Future<void> setRate(double rate) async {
     _rate = rate;
     notifyListeners();
-    await _video?.setPlaybackSpeed(rate);
-    if (_soundReady) await _sound!.setPlaybackSpeed(rate);
+    await _video?.setPlaybackSpeed(_speed);
+    if (_soundReady) await _sound!.setPlaybackSpeed(_speed);
+  }
+
+  double get _speed => _rate * (repeats ? _partRate : 1);
+
+  // ---- repeating a part ----
+
+  Duration? _partStart, _partEnd;
+  double _partRate = 1;
+
+  /// The part that plays over and over, once it has both ends.
+  Duration? get partStart => _partStart;
+  Duration? get partEnd => _partEnd;
+
+  /// How fast that part plays, next to [rate].
+  double get partRate => _partRate;
+  bool get repeats => _partStart != null && _partEnd != null;
+
+  /// Marks an end of the part to repeat: now, unless told otherwise.
+  void markPart({required bool start, Duration? at}) {
+    if (isLive || duration <= Duration.zero) return;
+    final time = at ?? _video?.value.position ?? Duration.zero;
+    start ? _partStart = time : _partEnd = time;
+    // An end before the start: the newer mark counts.
+    if (repeats && _partEnd! - _partStart! < const Duration(milliseconds: 500)) start ? _partEnd = null : _partStart = null;
+    _partChanged();
+  }
+
+  void setPartRate(double rate) {
+    _partRate = rate.clamp(.25, 1);
+    _partChanged();
+  }
+
+  void clearPart() {
+    _partStart = _partEnd = null;
+    _partChanged();
+  }
+
+  void _partChanged() {
+    boost(null);
+    notifyListeners();
+    poke();
+    _refresh(_video?.value.position ?? position.value);
   }
 
   /// Temporary speed for press-and-hold; null returns to the chosen speed.
   void boost(double? rate) {
-    unawaited(_video?.setPlaybackSpeed(rate ?? _rate));
-    if (_soundReady) unawaited(_sound!.setPlaybackSpeed(rate ?? _rate));
+    unawaited(_video?.setPlaybackSpeed(rate ?? _speed));
+    if (_soundReady) unawaited(_sound!.setPlaybackSpeed(rate ?? _speed));
   }
 
   Future<void> setMuted(bool muted) async {
@@ -547,7 +611,7 @@ class LumenController extends ChangeNotifier {
       await sound.initialize();
       if (_sound != sound) return;
       _soundReady = true;
-      await sound.setPlaybackSpeed(_rate);
+      await sound.setPlaybackSpeed(_speed);
       await sound.seekTo(_soundTime(_video?.value.position ?? Duration.zero));
       await _applyVolume();
       _syncSound();
@@ -1048,8 +1112,10 @@ class LumenController extends ChangeNotifier {
   }
 
   Future<void> setTextTrack(TextTrack? track) async {
-    final token = _token;
+    final token = _token, old = _textTrack;
     _textTrack = track;
+    // Without the first there is no second, and one that becomes the first changes places with it.
+    if (track == null || identical(track, _secondTrack)) unawaited(setSecondTrack(track == null || identical(old, track) ? null : old));
     _cueList = const [];
     cues.value = const [];
     notifyListeners();
@@ -1066,6 +1132,35 @@ class LumenController extends ChangeNotifier {
         notifyListeners();
       }
     }
+  }
+
+  /// Shows another subtitle file under the first, such as a translation.
+  Future<void> setSecondTrack(TextTrack? track) async {
+    if (track != null && identical(track, _textTrack)) return;
+    final token = _token;
+    _secondTrack = track;
+    _secondList = const [];
+    secondCues.value = const [];
+    if (track == null) _secondOffset = Duration.zero;
+    notifyListeners();
+    if (track == null) return;
+    try {
+      final text = track.content ?? (track.src == null ? '' : await _fetch(track.src!));
+      if (token != _token || _secondTrack != track) return;
+      _secondList = parseCues(text);
+      _refresh(position.value);
+    } catch (_) {
+      if (token == _token && _secondTrack == track) {
+        _secondTrack = null;
+        notifyListeners();
+      }
+    }
+  }
+
+  void setSecondOffset(Duration offset) {
+    _secondOffset = offset;
+    _refresh(position.value);
+    notifyListeners();
   }
 
   Future<String> _fetch(String src) => NetworkAssetBundle(Uri.parse(src)).loadString(src, cache: false);
@@ -1141,6 +1236,7 @@ class LumenController extends ChangeNotifier {
   void _onEnded() {
     final item = _item!;
     _endHandled = true;
+    if (repeats) return unawaited(seek(_partStart!).then((_) => play()));
     if (!_config.incognito) unawaited(_store((s) => s.remove(_key(item))));
     _note(item, duration, duration, finished: true);
     _syncSound();
@@ -1190,7 +1286,7 @@ class LumenController extends ChangeNotifier {
     _reconnecting = false;
     _status = LumenStatus.error;
     _wantsPlay = _buffering = false;
-    cues.value = const [];
+    cues.value = secondCues.value = const [];
     notifyListeners();
     poke();
   }
@@ -1198,18 +1294,26 @@ class LumenController extends ChangeNotifier {
   void _refresh(Duration time) {
     final now = _markers.where((m) => time >= m.start && time < m.end).firstOrNull;
     if (now != marker.value) marker.value = now;
+    if (repeats && _wantsPlay && _seekingTo == null && time >= _partEnd!) {
+      final to = _partStart!;
+      scheduleMicrotask(() => unawaited(seek(to)));
+    }
     // Once for each marker, so going back into an intro on purpose stays possible.
     if (now != null && autoSkip && _wantsPlay && _started && _seekingTo == null && _skipped != now) {
       _skipped = now;
       scheduleMicrotask(skipMarker);
     }
-    if (_cueList.isEmpty) return;
-    final at = time - _textOffset;
-    final lines = [
-      for (final c in _cueList)
-        if (c.start <= at && c.end > at) c.text,
-    ];
-    if (!listEquals(lines, cues.value)) cues.value = lines;
+    void show(List<Cue> all, Duration at, ValueNotifier<List<String>> to) {
+      if (all.isEmpty) return;
+      final lines = [
+        for (final c in all)
+          if (c.start <= at && c.end > at) c.text,
+      ];
+      if (!listEquals(lines, to.value)) to.value = lines;
+    }
+
+    show(_cueList, time - _textOffset, cues);
+    show(_secondList, time - _secondOffset, secondCues);
   }
 
   // ---- memory ----
@@ -1313,6 +1417,7 @@ class LumenController extends ChangeNotifier {
     for (final n in <ChangeNotifier>[
       position,
       cues,
+      secondCues,
       controlsVisible,
       marker,
       volume,

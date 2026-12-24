@@ -64,6 +64,7 @@ export const settingGroups: SettingGroup[] = [
     { path: 'subtitles.font', label: 'Letters', type: 'select', options: [['Standard', 'standard'], ['Serif', 'serif'], ['Typewriter', 'mono'], ['Narrow', 'condensed']] },
     toggle('subtitles.bold', 'Bold'),
     { path: 'subtitles.color', label: 'Text colour', type: 'color', presets: ['#ffffff', '#ffe066', '#9be7ff', '#b6f2a1', '#ffb3c7', '#ffb866', '#111111'], names: ['White', 'Yellow', 'Blue', 'Green', 'Pink', 'Orange', 'Black'] },
+    { path: 'subtitles.secondColor', label: 'Second subtitles', type: 'color', presets: ['#ffe066', '#ffffff', '#9be7ff', '#b6f2a1', '#ffb3c7', '#ffb866', '#111111'], names: ['Yellow', 'White', 'Blue', 'Green', 'Pink', 'Orange', 'Black'] },
     { path: 'subtitles.background', part: 'Background', label: 'Background colour', type: 'color', presets: shades.map(([v]) => v), names: shades.map(([, n]) => n) },
     { path: 'subtitles.backgroundOpacity', label: 'Background strength', type: 'range', min: 0, max: 1, step: 0.1 },
     { path: 'subtitles.edge', part: 'Edge', label: 'Edge of the letters', type: 'select', options: [['None', 'none'], ['Shadow', 'shadow'], ['Outline', 'outline']] },
@@ -84,7 +85,7 @@ export const settingGroups: SettingGroup[] = [
     place('snapshot', 'Save a picture', 'camera'), place('pip', 'Picture in picture', 'pip'), place('lock', 'Lock', 'lock', { on: 'native' }), place('fullscreen', 'Full screen', 'fullscreen'),
     { path: 'layout.buttons.settings', label: 'Settings', icon: 'settings', type: 'select', chips: true, options: [['Top', 'top'], ['Bottom', 'bottom']] },
     toggle('controls.title', 'Title', 'What else is shown'), toggle('controls.time', 'Time'), toggle('controls.seekButtons', 'Skip back and forward'), toggle('controls.playButton', 'Play and pause at the bottom'),
-    toggle('controls.sideSliders', 'Brightness and volume sliders'), toggle('controls.preview', 'Picture while dragging the timeline'), { ...toggle('controls.volume', 'Volume'), on: 'web' },
+    toggle('controls.sideSliders', 'Brightness and volume sliders'), toggle('controls.part', 'Repeat a part'), toggle('controls.preview', 'Picture while dragging the timeline'), { ...toggle('controls.volume', 'Volume'), on: 'web' },
   ] },
   { title: 'Battery', about: 'Saving power, highest quality', icon: 'battery', fields: [
     { path: 'power.saver', label: 'Battery saver', type: 'select', options: [['Automatic', 'auto'], ['On', 'on'], ['Off', 'off']] },

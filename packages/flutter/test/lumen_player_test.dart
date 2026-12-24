@@ -534,6 +534,72 @@ void main() {
     await finish(t, c);
   });
 
+  testWidgets('repeats a part', (t) async {
+    final c = await start(t);
+    await c.seek(const Duration(seconds: 20));
+    await wait(t, 2);
+    c.markPart(start: true, at: const Duration(seconds: 20));
+    await t.pump();
+    expect(find.text('From 0:20'), findsOneWidget);
+    await t.tap(find.text('End here'));
+    await t.pump();
+    c.markPart(start: true, at: const Duration(seconds: 20));
+    c.markPart(start: false, at: const Duration(seconds: 24));
+    c.setPartRate(.5);
+    await t.pump();
+    expect(find.text('0:20 – 0:24 · 0.5×'), findsOneWidget);
+    expect(platform.calls.last, contains('0.5'));
+    platform.calls.clear();
+    await c.seek(const Duration(seconds: 25));
+    await wait(t, 3);
+    expect(platform.calls, contains('seek 20'));
+    c.markPart(start: true, at: const Duration(seconds: 30)); // behind the end: a new part
+    expect([c.partStart?.inSeconds, c.partEnd], [30, null]);
+    c.clearPart();
+    await t.pump();
+    expect(find.textContaining("0:30"), findsNothing);
+    expect(c.repeats, isFalse);
+    await finish(t, c);
+  });
+
+  testWidgets('shows two subtitles at once', (t) async {
+    final c = await start(
+      t,
+      items: const [
+        MediaItem(
+          'https://example.com/film.mp4',
+          id: 'film',
+          textTracks: [
+            TextTrack(label: 'Amharic', language: 'am', isDefault: true, content: '1\n00:00:10,000 --> 00:00:20,000\nሰላም'),
+            TextTrack(label: 'English', language: 'en', content: '1\n00:00:12,000 --> 00:00:20,000\nHello'),
+          ],
+        ),
+      ],
+    );
+    final [am, en] = c.textTracks;
+    await c.setSecondTrack(am); // already the first
+    expect(c.secondTrack, isNull);
+    await c.setSecondTrack(en);
+    await c.seek(const Duration(seconds: 11));
+    await wait(t, 2);
+    expect(
+      [c.cues.value, c.secondCues.value],
+      [
+        ['ሰላም'],
+        <String>[],
+      ],
+    );
+    c.setSecondOffset(const Duration(seconds: -2));
+    await t.pump();
+    expect(find.text('Hello'), findsOneWidget);
+    await c.setTextTrack(en);
+    await t.pump();
+    expect([c.textTrack, c.secondTrack], [en, am]);
+    await c.setTextTrack(null);
+    expect([c.secondTrack, c.secondCues.value], [null, <String>[]]);
+    await finish(t, c);
+  });
+
   testWidgets('finds, uses and remembers subtitles', (t) async {
     final asked = <String>[];
     final client = MockClient((r) async {

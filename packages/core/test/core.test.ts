@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  Player, cuesAt, detectType, formatTime, markerAction, menuRows, mergeConfig, defaultConfig, parseCues, parseThumbnails,
+  Player, cuesAt, detectType, formatTime, markerAction, menuRows, partNote, mergeConfig, defaultConfig, parseCues, parseThumbnails,
   type EngineSink, type MediaEngine, type MediaItem, type PlayerOptions, type StorageAdapter,
 } from '../src';
 
@@ -109,6 +109,158 @@ describe('player', () => {
     t.sink.ended();
     expect(t.player.getState()).toMatchObject({ index: 1, ended: true, wantsPlay: false });
   });
+  it('repeats a part, slower if wanted', async () => {
+    const t = setup();
+    await t.start({ src: 'a' });
+    t.sink.update({ duration: 100, currentTime: 20 });
+    const part = () => t.player.getState().part, time = () => t.player.getState().currentTime;
+    t.player.markPart('start');
+    expect(part()).toEqual({ start: 20, end: null });
+    expect(partNote(t.player)).toMatchObject({ text: 'From 0:20', next: { label: 'End here' } });
+    t.sink.update({ currentTime: 25 });
+    expect(time()).toBe(25);
+    partNote(t.player)!.next!.run();
+    expect(part()).toEqual({ start: 20, end: 25 });
+    expect(time()).toBe(20); // straight back to the start
+    // Old news about the moment before the jump does not count.
+    t.engine.seek.mockClear();
+    t.sink.update({ currentTime: 25.1 });
+    expect(t.engine.seek).not.toHaveBeenCalled();
+    // On time, also between two updates.
+    vi.advanceTimersByTime(500);
+    t.sink.update({ currentTime: 24 });
+    vi.advanceTimersByTime(900);
+    expect(t.engine.seek).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(150);
+    expect(t.engine.seek).toHaveBeenLastCalledWith(20);
+    // Slower, only for the part, and the speed of the viewer comes back.
+    t.player.setRate(1.5);
+    t.player.setPartRate(0.5);
+    expect(t.engine.setRate).toHaveBeenLastCalledWith(0.75);
+    expect(partNote(t.player)!.text).toBe('0:20 – 0:25 · 0.5×');
+    t.player.boost(2);
+    t.player.boost(null);
+    expect(t.engine.setRate).toHaveBeenLastCalledWith(0.75);
+    // Moving an end keeps it a part.
+    t.player.movePart('end', -20);
+    expect(part()).toEqual({ start: 20, end: 20.5 });
+    t.player.movePart('end', 9.5);
+    expect(time()).toBe(28);
+    // While paused a viewer may look around.
+    t.sink.update({ paused: true });
+    t.player.seek(60);
+    vi.advanceTimersByTime(1000);
+    expect(time()).toBe(60);
+    t.sink.update({ paused: false });
+    expect(time()).toBe(20);
+    // A start behind the end begins a new part.
+    t.player.markPart('start', 50);
+    expect(part()).toEqual({ start: 50, end: null });
+    t.player.clearPart();
+    expect([part(), partNote(t.player)]).toEqual([null, null]);
+    expect(t.engine.setRate).toHaveBeenLastCalledWith(1.5);
+    // Until the very end, and gone with the next video.
+    t.player.markPart('start', 90);
+    t.player.markPart('end', 100);
+    vi.advanceTimersByTime(1000);
+    t.sink.update({ currentTime: 95 });
+    t.sink.ended();
+    expect([time(), t.player.getState().ended]).toEqual([90, false]);
+    await t.start({ src: 'b' });
+    expect(part()).toBeNull();
+    expect(t.engine.setRate).toHaveBeenLastCalledWith(1.5);
+  });
+  it('goes on by itself when the device loses its decoder, but not for ever', async () => {
+    const t = setup();
+    await t.start({ src: 'a' });
+    t.sink.update({ currentTime: 40 });
+    t.player.markPart('start', 35);
+    t.engine.load.mockClear();
+    t.sink.error({ code: 'decode' });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.engine.load).toHaveBeenCalledWith(expect.objectContaining({ src: 'a' }), 40);
+    expect([t.player.getState().status, t.player.getState().wantsPlay, t.player.getState().part?.start]).toEqual(['loading', true, 35]);
+    t.sink.update({ ready: true, duration: 100 });
+    // The same again soon after: the file is broken there.
+    t.sink.error({ code: 'decode' });
+    expect(t.player.getState().status).toBe('error');
+  });
+  it('makes a clip of the part', async () => {
+    const t = setup();
+    let finish!: (made: boolean) => void, fail!: (e: Error) => void, progress!: (done: number) => void;
+    const clip = vi.fn((_a: number, _b: number, _n: string, p: (done: number) => void) => { progress = p; return new Promise<boolean>((yes, no) => { finish = yes; fail = no; }); }), stopClip = vi.fn();
+    Object.assign(t.engine, { clip, stopClip, canClip: true });
+    await t.start({ src: 'a', title: 'Trip' });
+    const said: string[] = [];
+    t.player.on('notice', (n) => said.push(n));
+    expect(await t.player.shareClip()).toBe(false); // nothing marked
+    t.player.markPart('start', 10);
+    t.player.markPart('end', 20);
+    let done = t.player.shareClip();
+    expect(clip).toHaveBeenLastCalledWith(10, 20, 'Trip 0.10-0.20', expect.any(Function));
+    progress(0.42);
+    expect(partNote(t.player)).toMatchObject({ text: 'Making the clip · 42%', share: null, next: null });
+    expect(await t.player.shareClip()).toBe(false); // one at a time
+    vi.advanceTimersByTime(20000);
+    expect(t.player.getState().controlsVisible).toBe(true);
+    finish(true);
+    expect([await done, t.player.getState().clipping]).toEqual([true, null]);
+    done = t.player.shareClip();
+    fail(new Error('x'));
+    expect([await done, said]).toEqual([false, ['No clip could be made of this part']]);
+    // Stopped, also by the next video, without a word.
+    done = t.player.shareClip();
+    partNote(t.player)!.stop.run();
+    expect([t.player.getState().clipping, t.player.repeats, stopClip.mock.calls.length > 0]).toEqual([null, true, true]);
+    finish(false);
+    await done;
+    void t.player.shareClip();
+    await t.start({ src: 'b' });
+    progress(0.9);
+    fail(new Error('gone'));
+    await Promise.resolve();
+    expect([t.player.getState().clipping, said.length]).toEqual([null, 1]);
+  });
+  it('shows two subtitles at once, each on time, and remembers the pair', async () => {
+    const data = new Map<string, string>(), storage = { get: (k: string) => data.get(k) ?? null, set: (k: string, v: string) => void data.set(k, v), remove: (k: string) => void data.delete(k) };
+    const cue = (from: number, to: number, text: string) => `1\n00:00:0${from},000 --> 00:00:0${to},000\n${text}`;
+    const film = { src: 'a', textTracks: [{ label: 'አማርኛ', language: 'am', default: true, content: cue(1, 4, 'ሰላም') }, { label: 'English', language: 'en', content: cue(2, 3, 'Hello') }, { label: 'Français', language: 'fr', content: cue(2, 3, 'Salut') }] };
+    const t = setup({ storage });
+    await t.start(film);
+    await vi.advanceTimersByTimeAsync(0);
+    const lines = () => { const s = t.player.getState(); return [s.cues, s.secondCues]; }, ids = () => { const s = t.player.getState(); return [s.textTrackId, s.secondTrackId]; };
+    t.player.setSecondTrack('ext:0'); // already the first
+    expect(ids()).toEqual(['ext:0', null]);
+    t.player.setSecondTrack('ext:1');
+    await vi.advanceTimersByTimeAsync(0);
+    t.sink.update({ currentTime: 0.5 });
+    vi.advanceTimersByTime(510);
+    expect(lines()).toEqual([['ሰላም'], []]);
+    vi.advanceTimersByTime(1000);
+    expect(lines()).toEqual([['ሰላም'], ['Hello']]);
+    vi.advanceTimersByTime(1000);
+    expect(lines()).toEqual([['ሰላም'], []]);
+    t.player.setSecondOffset(1);
+    t.sink.update({ currentTime: 3.2 });
+    expect(lines()).toEqual([['ሰላም'], ['Hello']]);
+    // The second becomes the first: they change places.
+    t.player.setTextTrack('ext:1');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ids()).toEqual(['ext:1', 'ext:0']);
+    t.player.setTextTrack(null);
+    expect(ids()).toEqual([null, null]);
+    expect(lines()).toEqual([[], []]);
+    // Back on, and in the next video: the same pair.
+    t.player.setTextTrack('ext:0');
+    expect(ids()).toEqual(['ext:0', 'ext:1']);
+    await t.start({ ...film, src: 'b' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ids()).toEqual(['ext:0', 'ext:1']);
+    t.player.setSecondTrack(null);
+    await t.start({ ...film, src: 'c' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ids()).toEqual(['ext:0', null]);
+  });
   it('shows external subtitles on time, between progress updates', async () => {
     const t = setup();
     await t.start({ src: 'a', textTracks: [{ label: 'English', language: 'en', default: true, content: '1\n00:00:01,000 --> 00:00:02,000\nHello' }] });
@@ -168,7 +320,7 @@ describe('player', () => {
     const t = setup();
     await t.start('a');
     t.sink.update({ currentTime: 33 });
-    t.sink.error({ code: 'decode' });
+    t.sink.error({ code: 'drm' });
     expect(t.player.getState().status).toBe('error');
     t.player.retry();
     await vi.advanceTimersByTimeAsync(0);
@@ -177,9 +329,9 @@ describe('player', () => {
   it('builds menus from what the video offers', async () => {
     const t = setup();
     await t.start('a');
-    expect(menuRows(t.player, 'root').map((r) => r.id)).toEqual(['tiles', '#play', 'bookmarks', 'speed', 'sleep', 'markers', '#see', 'fit', '#player', 'details', 'buttons', 'customise']);
+    expect(menuRows(t.player, 'root').map((r) => r.id)).toEqual(['tiles', '#play', 'bookmarks', 'speed', 'part', 'sleep', 'markers', '#see', 'fit', '#player', 'details', 'buttons', 'customise']);
     t.sink.update({ qualities: [{ id: '1', height: 1080 }, { id: '0', height: 480 }] });
-    expect(menuRows(t.player, 'root').map((r) => r.id)).toEqual(['tiles', '#play', 'bookmarks', 'speed', 'sleep', 'markers', '#see', 'quality', 'fit', '#player', 'details', 'buttons', 'customise']);
+    expect(menuRows(t.player, 'root').map((r) => r.id)).toEqual(['tiles', '#play', 'bookmarks', 'speed', 'part', 'sleep', 'markers', '#see', 'quality', 'fit', '#player', 'details', 'buttons', 'customise']);
   });
   it('stops everything on destroy', async () => {
     const t = setup();

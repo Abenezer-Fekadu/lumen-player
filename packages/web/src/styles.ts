@@ -89,6 +89,13 @@ svg { width:1.7em; height:1.7em; fill:currentColor; display:block; flex:none }
 .knob::after { content:""; position:absolute; left:-7px; top:6px; width:14px; height:14px; border-radius:50%; background:var(--lp-accent); transition:transform .12s; transform:scale(0) }
 .seek:hover .knob::after, .seek.drag .knob::after, .seek:focus-visible .knob::after { transform:none }
 .pin { position:absolute; top:7px; width:4px; height:12px; margin-left:-2px; border-radius:2px; background:var(--lp-fg); box-shadow:0 0 0 .5px rgba(0,0,0,.5); pointer-events:none }
+.part { position:absolute; top:5px; width:3px; height:16px; margin-left:-1.5px; border-radius:4px; background:var(--lp-fg); pointer-events:none }
+.part.whole { margin:0; background:none; border:2px solid var(--lp-fg) }
+.part-note { pointer-events:auto; display:flex; width:max-content; align-items:center; gap:8px; min-height:38px; margin:0 8px 4px; padding:0 3px 0 12px; border-radius:20px; background:rgba(0,0,0,.5); font-weight:600; font-variant-numeric:tabular-nums } .part-note[hidden], .part[hidden] { display:none }
+.part-note > svg { width:18px; height:18px; color:var(--lp-accent) }
+.part-note button { min-height:32px; padding:0 13px; border-radius:16px; background:var(--lp-accent); color:var(--lp-on-accent); font-weight:650 }
+.part-note button:has(svg) { display:grid; place-items:center; width:34px; padding:0; background:none; color:inherit } .part-note button svg { width:18px; height:18px }
+.sound .part-note { margin-inline:auto }
 .tick { position:absolute; top:10px; width:3px; height:6px; margin-left:-1.5px; background:rgba(0,0,0,.75); pointer-events:none }
 .tip { position:absolute; bottom:28px; left:0; pointer-events:none; text-align:center; opacity:0; width:max-content; max-width:240px }
 .seek:hover .tip, .seek.drag .tip { opacity:1 }
@@ -132,6 +139,7 @@ svg { width:1.7em; height:1.7em; fill:currentColor; display:block; flex:none }
 .cues { position:absolute; left:6%; right:6%; bottom:var(--lp-cue-up); text-align:center; pointer-events:none; transition:transform .2s;
   font-size:calc(clamp(13px,4.6cqh,44px)*var(--lp-cue-scale)); line-height:1.35; font-weight:var(--lp-cue-weight); font-family:var(--lp-cue-font); text-shadow:var(--lp-cue-edge); color:var(--lp-cue-color) }
 .cues span { background:var(--lp-cue-bg); padding:.1em .45em; border-radius:.22em; white-space:pre-line; -webkit-box-decoration-break:clone; box-decoration-break:clone }
+.cues .second { font-size:.84em; color:var(--lp-cue-second) }
 .root:not(.idle) .cues { transform:translateY(calc(-82px*var(--lp-scale))) }
 
 .skip { position:absolute; right:22px; z-index:1; bottom:calc(96px*var(--lp-scale)); padding:10px 18px; border-radius:var(--lp-radius); background:var(--lp-fg); color:#111; font-weight:650 }

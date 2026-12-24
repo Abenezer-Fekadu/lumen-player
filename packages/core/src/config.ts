@@ -27,6 +27,8 @@ export interface ControlFlags {
   subtitles: boolean;
   settings: boolean;
   speed: boolean;
+  /** Lets viewers repeat a part. */
+  part: boolean;
   quality: boolean;
   audio: boolean;
   pip: boolean;
@@ -84,7 +86,7 @@ export interface Labels {
   snapshot: string; snapshotSaved: string; snapshotFailed: string;
   covers: Record<'square' | 'disc' | 'flower', string>; waves: string; lookOfCover: string; shuffle: string; useAs: string; tones: Record<Tone, string>; toneSet: Record<Tone, string>; toneAsk: string; toneFailed: string;
   episodes: string; upNext: string; nowPlaying: string; ambient: string;
-  sleepLeft: string; moreTime: string; audioOnly: string; subtitleStyle: string; choose: string; adjust: string; getSubtitles: string; getAudio: string; customise: string; subtitleSample: string; privateVideo: string;
+  sleepLeft: string; moreTime: string; audioOnly: string; subtitleStyle: string; secondSubtitles: string; secondHint: string; part: string; partHint: string; startHere: string; endHere: string; partStart: string; partEnd: string; partSpeed: string; partStop: string; partFrom: string; clip: string; clipping: string; clipFailed: string; clipStop: string; partUntil: string; choose: string; adjust: string; getSubtitles: string; getAudio: string; customise: string; subtitleSample: string; privateVideo: string;
   rotation: string; rotations: Record<PlayerConfig['rotation'], string>; rotate: string;
   cast: string; casting: string; castingHere: string; connecting: string; searchingDevices: string; stopCasting: string; mirror: string; castFailed: string; castUnreachable: string; castFormat: string; castHint: string;
   subtitleErrors: Record<SubtitleErrorCode, string>;
@@ -151,6 +153,8 @@ export interface PlayerConfig {
   theme: Theme;
   subtitles: {
     color: string;
+    /** Of the second subtitles, when two are shown. */
+    secondColor: string;
     /** Any CSS colour. `backgroundOpacity` applies to those written as #rrggbb; `rgba()` brings its own. */
     background: string; backgroundOpacity: number; scale: number;
     font: 'standard' | 'serif' | 'mono' | 'condensed'; bold: boolean;
@@ -249,7 +253,7 @@ export const defaultLabels: Labels = {
   toneAsk: 'Switch on “Allow modifying system settings”, then come back', toneFailed: 'The sound could not be changed',
   episodes: 'Episodes', upNext: 'Up next', nowPlaying: 'Now playing', ambient: 'Ambient light',
   snapshot: 'Save this picture', snapshotSaved: 'Picture saved', snapshotFailed: 'This picture could not be saved',
-  sleepLeft: '{n} min left', moreTime: '10 minutes more', audioOnly: 'Sound only', subtitleStyle: 'Colours and style', choose: 'Choose', adjust: 'Adjust', getSubtitles: 'Add and save', getAudio: 'Add', customise: 'Customise the player', subtitleSample: 'This is how subtitles look', privateVideo: 'Private video',
+  sleepLeft: '{n} min left', moreTime: '10 minutes more', audioOnly: 'Sound only', subtitleStyle: 'Colours and style', part: 'Repeat a part', partHint: 'Mark where it starts, play on, and mark where it ends. It then plays over and over.', startHere: 'Start here', endHere: 'End here', partStart: 'Start', partEnd: 'End', partSpeed: 'Speed of this part', partStop: 'Stop repeating', partFrom: 'From {n}', clip: 'Share this part', clipping: 'Making the clip · {n}%', clipFailed: 'No clip could be made of this part', clipStop: 'Stop making the clip', partUntil: 'Until {n}', secondSubtitles: 'Second subtitles', secondHint: 'For two languages at once: add or find subtitles in the other language too, then choose them here.', choose: 'Choose', adjust: 'Adjust', getSubtitles: 'Add and save', getAudio: 'Add', customise: 'Customise the player', subtitleSample: 'This is how subtitles look', privateVideo: 'Private video',
   rotation: 'Rotation', rotations: { auto: 'Automatic', system: 'As the phone is set', landscape: 'Landscape', portrait: 'Portrait' }, rotate: 'Turn the picture',
   cast: 'Cast to a TV', casting: 'Playing on {n}', castingHere: 'Playing on another screen', connecting: 'Connecting to {n}…', searchingDevices: 'Looking for devices on this Wi-Fi…', stopCasting: 'Stop casting',
   mirror: 'Mirror the whole screen', castFailed: 'The device could not play this video', castUnreachable: 'The TV could not reach this phone. Both have to be on the same Wi-Fi, not a guest network, with any VPN off.', castFormat: 'The TV cannot play this kind of file. MP4 with H.264 video and AAC sound works on most.',
@@ -276,7 +280,7 @@ export const defaultConfig: PlayerConfig = {
   remember: { position: true, preferences: true, history: true, plays: false },
   background: false, incognito: false, rotation: 'auto',
   controls: {
-    title: true, seekButtons: true, volume: true, time: true, subtitles: true, settings: true, speed: true,
+    title: true, seekButtons: true, volume: true, time: true, subtitles: true, settings: true, speed: true, part: true,
     quality: true, audio: true, pip: true, airplay: true, fullscreen: true, fit: true, lock: true,
     playlist: true, skipMarkers: true, editMarkers: true, sideSliders: true, brightness: true, playButton: true, sleep: true, preview: true, snapshot: true, episodes: true, cast: true, bookmarks: true, favourites: true,
   },
@@ -294,7 +298,7 @@ export const defaultConfig: PlayerConfig = {
     accent: '#ffb23e', onAccent: '#1d1203', foreground: '#ffffff', surface: '#17181c', backdrop: '#000000',
     radius: 12, scale: 1, fontFamily: null,
   },
-  subtitles: { color: '#ffffff', background: '#000000', backgroundOpacity: 0.6, scale: 1, font: 'standard', bold: false, edge: 'none', edgeColor: '#000000', position: 0.05 },
+  subtitles: { color: '#ffffff', secondColor: '#ffe066', background: '#000000', backgroundOpacity: 0.6, scale: 1, font: 'standard', bold: false, edge: 'none', edgeColor: '#000000', position: 0.05 },
   labels: defaultLabels,
   audio: { cover: 'disc', waves: true, motion: 'auto', lyrics: true, crossfade: 0, normalise: true, only: false, background: true, skipSilence: false, equaliser: 'off', channels: 'stereo', boost: 0, level: false, unplug: true, others: 'pause' },
   power: { saver: 'auto', maxHeight: null, saverMaxHeight: 720, capToPlayerSize: true, bufferSeconds: 30 },

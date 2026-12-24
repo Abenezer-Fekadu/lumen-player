@@ -41,6 +41,8 @@ const SAVE_EVERY = 5;
 const HISTORY_EVERY = 30_000;
 const SUBTITLES = 'lumen:subs';
 const KEPT_SUBTITLES = 20;
+/** A part to repeat is at least this long, in seconds. */
+const SHORTEST = 0.5;
 const RECONNECT_AFTER = [1000, 3000, 8000, 15000];
 const emptySearch: SubtitleSearchState = { status: 'idle', query: '', language: 'en', results: [], busyId: null, error: null };
 
@@ -51,10 +53,10 @@ const emptyEngineState: EngineState = {
 };
 const perItemState = {
   ...emptyEngineState, wantsPlay: false, started: false, ended: false, error: null, qualityId: null,
-  textTracks: [], textTrackId: null, textOffset: 0, cues: [], markers: [], marker: null, bookmarks: [], favourite: false, renaming: null, facts: null, audioOffset: 0, subtitleSearch: emptySearch, reconnecting: false,
+  textTracks: [], textTrackId: null, textOffset: 0, cues: [], secondTrackId: null, secondOffset: 0, secondCues: [], part: null, clipping: null, markers: [], marker: null, bookmarks: [], favourite: false, renaming: null, facts: null, audioOffset: 0, subtitleSearch: emptySearch, reconnecting: false,
 } satisfies Partial<PlayerState>;
 
-interface Prefs { volume?: number; muted?: boolean; rate?: number; text?: string; audio?: string; textScale?: number; searchLanguage?: string }
+interface Prefs { volume?: number; muted?: boolean; rate?: number; text?: string; /** The language of the second subtitles. */ second?: string; audio?: string; textScale?: number; searchLanguage?: string }
 
 const markerKey = (m: SkipMarker) => `${m.kind}:${m.start}`;
 
@@ -69,6 +71,10 @@ export class Player {
   private loadToken = 0;
   private externalTracks: ExternalTextTrack[] = [];
   private externalCues: Cue[] | null = null;
+  private secondText: Cue[] | null = null;
+  private partTimer: ReturnType<typeof setTimeout> | undefined;
+  private partAt = 0;
+  private clipToken = 0;
   private cueTimer: ReturnType<typeof setTimeout> | undefined;
   private hideTimer: ReturnType<typeof setTimeout> | undefined;
   private holds = new Set<string>();
@@ -95,13 +101,14 @@ export class Player {
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private reconnects = 0;
   private steadyFrom = 0;
+  private revivedAt = -Infinity;
   private baseBrightness = 1;
   private searchToken = 0;
 
   constructor(readonly engine: MediaEngine, options?: PlayerOptions) {
     const c = (this._config = mergeConfig(defaultConfig, options));
     this.state = {
-      ...perItemState, status: 'idle', item: null, playlist: [], index: -1, shuffled: false, reading: false,
+      ...perItemState, status: 'idle', item: null, playlist: [], index: -1, shuffled: false, reading: false, partRate: 1,
       volume: c.volume, muted: c.muted, rate: c.rate, fit: c.fit, textScale: c.subtitles.scale,
       fullscreen: false, controlsVisible: true, locked: false, deviceLowPower: false,
       powerSave: c.power.saver === 'on', customControls: [], speakers: [], speakerId: null, brightness: 1, sleep: null, sleepAt: null, audioOnly: false,
@@ -221,14 +228,16 @@ export class Player {
     const token = ++this.loadToken;
     const old = this.state;
     const kept = keep ? {
-      texts: this.externalTracks, audio: this.externalAudio, textId: old.textTrackId, audioId: old.audioTrackId, skipped: this.autoSkipped,
+      texts: this.externalTracks, audio: this.externalAudio, textId: old.textTrackId, secondId: old.secondTrackId, audioId: old.audioTrackId, skipped: this.autoSkipped,
     } : null;
+    if (!kept) this.stopClip();
     this.resetItem();
     const listed = playlist[index];
     this.set({
       ...perItemState, status: 'loading', playlist, index, item: listed, wantsPlay: options.autoplay ?? this._config.autoplay,
-      ...(kept ? { currentTime: old.currentTime, duration: old.duration, started: old.started, textOffset: old.textOffset, audioOffset: old.audioOffset, reconnecting: this.reconnects > 0 } : {}),
+      ...(kept ? { currentTime: old.currentTime, duration: old.duration, started: old.started, textOffset: old.textOffset, secondOffset: old.secondOffset, part: old.part, clipping: old.clipping, audioOffset: old.audioOffset, reconnecting: this.reconnects > 0 } : {}),
     });
+    if (old.part) this.applyRate(this.normalRate);
     this.poke();
     try {
       await this.prefsReady;
@@ -248,6 +257,7 @@ export class Player {
       if (kept) this.textDecided = !kept.textId?.startsWith('eng:');
       this.syncTextTracks();
       if (kept?.textId?.startsWith('ext:')) void this.applyTextTrack(kept.textId);
+      if (kept?.secondId) void this.applySecond(kept.secondId);
       this.publishAudio();
       if (kept?.audioId?.startsWith('ext:')) this.openCompanion(kept.audioId);
       else if (!kept) this.pickAudio();
@@ -263,11 +273,13 @@ export class Player {
   unload() {
     this.savePosition();
     this.loadToken++;
+    this.stopClip();
     this.resetItem();
     this.engine.unload();
     this.restoreBrightness();
     this.setAudioOnly(false);
     this.set({ ...perItemState, status: 'idle', item: null, playlist: [], index: -1, controlsVisible: true });
+    this.applyRate(this.normalRate);
     this.forgetOrder();
     this.emit('itemchange', null);
   }
@@ -348,7 +360,8 @@ export class Player {
     this.autoSkipped = new Set();
     this.historyAt = 0;
     this.externalTracks = [];
-    this.externalCues = null;
+    clearTimeout(this.partTimer);
+    this.externalCues = this.secondText = null;
     this.textDecided = this.audioDecided = false;
     this.lastSaved = 0;
   }
@@ -416,12 +429,13 @@ export class Player {
     this.setVolume(muted && volume === 0 ? 0.5 : volume, !muted);
   }
   setRate(rate: number) {
-    this.applyRate(rate);
     this.set({ rate });
+    this.applyRate(this.normalRate);
     this.savePrefs({ rate });
   }
   /** Temporary speed for press-and-hold; pass `null` to return to the chosen speed. */
-  boost(rate: number | null) { this.applyRate(rate ?? this.state.rate); }
+  boost(rate: number | null) { this.applyRate(rate ?? this.normalRate); }
+  private get normalRate() { return this.state.rate * (this.repeats ? this.state.partRate : 1); }
   private applyRate(rate: number) {
     this.rateNow = rate;
     this.engine.setRate(rate);
@@ -590,7 +604,45 @@ export class Player {
 
   setTextTrack(id: string | null) {
     this.savePrefs({ text: id ? this.state.textTracks.find((t) => t.id === id)?.language ?? '' : 'off' });
+    const { textTrackId: old, secondTrackId: second } = this.state;
     void this.applyTextTrack(id);
+    if (!id) void this.applySecond(null);
+    else if (second === id) void this.applySecond(old?.startsWith('ext:') && old !== id ? old : null); // they change places
+    else if (!second) this.pickSecond();
+  }
+
+  /** Shows another subtitle file under the first, such as a translation. Tracks inside the video itself cannot be second. */
+  setSecondTrack(id: string | null) {
+    if (id && (!id.startsWith('ext:') || id === this.state.textTrackId)) return;
+    this.savePrefs({ second: id ? this.state.textTracks.find((t) => t.id === id)?.language ?? '' : '' });
+    void this.applySecond(id);
+  }
+  setSecondOffset(seconds: number) {
+    this.set({ secondOffset: Math.round(seconds * 100) / 100 });
+    this.refresh(this.state.currentTime);
+  }
+  /** Which tracks can be second at the moment. */
+  get secondTracks() { return this.state.textTracks.filter((t) => t.id.startsWith('ext:') && t.id !== this.state.textTrackId); }
+  /** The same two languages as last time, when this video has both. */
+  private pickSecond() {
+    const wanted = this.prefs.second, pick = wanted && this.state.textTrackId ? this.secondTracks.find((t) => sameLanguage(t.language, wanted)) : undefined;
+    if (pick) void this.applySecond(pick.id);
+  }
+  private async applySecond(id: string | null) {
+    this.secondText = null;
+    this.set({ secondTrackId: id, secondCues: [], ...(!id && { secondOffset: 0 }) });
+    if (!id) return;
+    const token = this.loadToken, here = () => token === this.loadToken && this.state.secondTrackId === id;
+    try {
+      const cues = await this.cuesOf(id);
+      if (!here()) return;
+      this.secondText = cues;
+      this.refresh(this.state.currentTime);
+    } catch { if (here()) this.set({ secondTrackId: null }); }
+  }
+  private async cuesOf(id: string): Promise<Cue[]> {
+    const track = this.externalTracks[Number(id.slice(4))];
+    return parseCues(track?.content ?? (track?.src ? await fetchText(track.src) : ''));
   }
 
   /** Subtitles added as text come back with the same video next time. */
@@ -672,13 +724,12 @@ export class Player {
     clearTimeout(this.cueTimer);
     this.set({ textTrackId: id, cues: [] });
     this.engine.setTextTrack(id?.startsWith('eng:') ? id.slice(4) : null);
-    if (!id?.startsWith('ext:')) return this.castText();
+    if (!id?.startsWith('ext:')) { this.refresh(this.state.currentTime); return this.castText(); }
     const token = this.loadToken;
-    const track = this.externalTracks[Number(id.slice(4))];
     try {
-      const text = track?.content ?? (track?.src ? await fetchText(track.src) : '');
+      const cues = await this.cuesOf(id);
       if (token !== this.loadToken || this.state.textTrackId !== id) return;
-      this.externalCues = parseCues(text);
+      this.externalCues = cues;
       this.castText();
       this.refresh(this.state.currentTime);
     } catch {
@@ -698,7 +749,9 @@ export class Player {
     if (wanted === 'off') return;
     const fallback = this.externalTracks.findIndex((t) => t.default);
     const pick = textTracks.find((t) => sameLanguage(t.language, wanted)) ?? textTracks[fallback];
-    if (pick) void this.applyTextTrack(pick.id);
+    if (!pick) return;
+    void this.applyTextTrack(pick.id);
+    this.pickSecond();
   }
 
   // ---- intro and outro ----------------------------------------------------
@@ -826,7 +879,7 @@ export class Player {
     }
     if (patch.paused !== undefined && patch.paused !== prev.paused) {
       this.emit(patch.paused ? 'pause' : 'play', undefined);
-      if (patch.paused) { this.savePosition(); clearTimeout(this.cueTimer); this.poke(); }
+      if (patch.paused) { this.savePosition(); clearTimeout(this.cueTimer); clearTimeout(this.partTimer); this.poke(); }
       else this.refresh(this.state.currentTime);
     }
   }
@@ -845,7 +898,7 @@ export class Player {
   /** Goes over to the next song a little before this one ends, where the engine can play both. */
   private maybeCrossfade() {
     const { crossfade } = this._config.audio, { item, playlist, index, currentTime, duration, paused, status, isLive, sleep, rate } = this.state, next = playlist[index + 1];
-    if (!crossfade || !this.engine.crossfade || !item || !next || paused || isLive || status !== 'ready' || sleep === 'end' || this._config.loop || !this._config.autoNext) return;
+    if (!crossfade || !this.engine.crossfade || !item || !next || paused || isLive || status !== 'ready' || sleep === 'end' || this.repeats || this._config.loop || !this._config.autoNext) return;
     const left = (duration - currentTime) / rate;
     // A short sound would be fading all the time.
     if (left > crossfade || left < 0.5 || duration < crossfade * 3 || !(this.engine.music || isSong(item)) || !isSong(next)) return;
@@ -856,8 +909,9 @@ export class Player {
   }
 
   private onEnded() {
-    const { item } = this.state;
+    const { item, part } = this.state;
     if (!item) return;
+    if (this.repeats) { this.seek(part!.start!); void this.play(); return; }
     this.forgetPosition(item);
     this.recordHistory(true);
     this.emit('ended', item);
@@ -890,26 +944,110 @@ export class Player {
       this.reconnectTimer = setTimeout(() => this.reconnect(), RECONNECT_AFTER[Math.min(this.reconnects++, RECONNECT_AFTER.length - 1)]);
       return;
     }
+    // A phone can lose its decoder, to another app for example. That is no reason to stop a film that played well.
+    if (status === 'ready' && error.code !== 'network' && error.code !== 'drm' && Date.now() - this.revivedAt > 30_000) {
+      this.revivedAt = Date.now();
+      this.savePosition();
+      return this.reconnect();
+    }
     this.closeCompanion();
-    this.set({ status: 'error', error, waiting: false, wantsPlay: false, reconnecting: false, cues: [] });
+    this.set({ status: 'error', error, waiting: false, wantsPlay: false, reconnecting: false, cues: [], secondCues: [] });
     this.poke();
     this.emit('error', error);
   }
 
+  // ---- repeating a part ---------------------------------------------------
+
+  /** Whether a part has both ends, so that it is repeated. */
+  get repeats() { const { part } = this.state; return !!part && part.start !== null && part.end !== null; }
+  /** Marks where the part to repeat starts or ends: now, unless told otherwise. */
+  markPart(which: 'start' | 'end', time = this.state.currentTime) {
+    const { duration, isLive, part: old } = this.state;
+    if (isLive || !(duration > 0)) return;
+    const part = { start: null, end: null, ...old, [which]: clamp(Math.round(time * 100) / 100, 0, duration) };
+    // An end before the start: the newer mark counts.
+    if (part.start !== null && part.end !== null && part.end - part.start < SHORTEST) part[which === 'start' ? 'end' : 'start'] = null;
+    this.setPart(part);
+  }
+  /** Moves an end by some seconds, and plays what is there. */
+  movePart(which: 'start' | 'end', by: number) {
+    const { part, duration } = this.state;
+    if (!part || part[which] === null) return;
+    const from = which === 'end' ? (part.start ?? -SHORTEST) + SHORTEST : 0, to = which === 'start' ? (part.end ?? duration) - SHORTEST : duration;
+    const at = clamp(Math.round((part[which] + by) * 100) / 100, from, Math.max(from, to));
+    this.setPart({ ...part, [which]: at });
+    this.seek(which === 'start' ? at : Math.max(part.start ?? 0, at - 2));
+  }
+  setPartRate(partRate: number) {
+    this.set({ partRate: clamp(partRate, 0.25, 1) });
+    this.applyRate(this.normalRate);
+  }
+  clearPart() { this.setPart(null); }
+  get canClip() { return this.repeats && !!this.engine.clip && !!this.engine.canClip; }
+  /** Makes a clip of the part, and offers it to other apps. */
+  async shareClip(): Promise<boolean> {
+    const { part, item, clipping } = this.state;
+    if (!this.canClip || clipping !== null) return false;
+    const { start, end } = part as { start: number; end: number }, token = ++this.clipToken, mine = () => token === this.clipToken;
+    const at = (t: number) => formatTime(t, end >= 3600).replace(/:/g, '.');
+    this.set({ clipping: 0 });
+    this.hold('clip', true); // shows how far it is
+    let made = false;
+    try {
+      made = await this.engine.clip!(start, end, `${item?.title ?? this.labels.clip} ${at(start)}-${at(end)}`, (done) => { if (mine()) this.set({ clipping: clamp(done, 0, 1) }); });
+    } catch { if (mine()) this.notify(this.labels.clipFailed); }
+    if (mine()) this.stopClip();
+    return made;
+  }
+  stopClip() {
+    if (this.state.clipping === null) return;
+    this.clipToken++;
+    this.engine.stopClip?.();
+    this.set({ clipping: null });
+    this.hold('clip', false);
+  }
+  private setPart(part: PlayerState['part']) {
+    this.set({ part });
+    this.applyRate(this.normalRate);
+    this.refresh(this.state.currentTime);
+    this.poke();
+  }
+  /** Goes back to the start of the part when it is over. True when it did. */
+  private watchPart(time: number): boolean {
+    clearTimeout(this.partTimer);
+    const { part, paused, waiting } = this.state;
+    if (!this.repeats || paused || waiting) return false;
+    const { start, end } = part as { start: number; end: number };
+    if (time >= end - 0.02) {
+      // What the player still says about the moment before the jump is not the end once more.
+      if (Date.now() - this.partAt < 400) return false;
+      this.partAt = Date.now();
+      this.seek(start);
+      return true;
+    }
+    this.partTimer = setTimeout(() => this.watchPart(end), ((end - time) / this.rateNow) * 1000);
+    return false;
+  }
+
   /** Recomputes what depends on time, and wakes up exactly when the next subtitle changes. */
   private refresh(time: number, sought = false) {
+    if (this.watchPart(time)) return;
     const marker = this.state.markers.find((m) => time >= m.start && time < m.end) ?? null;
     if (marker !== this.state.marker) this.set({ marker });
     if (marker && sought) this.autoSkipped.add(markerKey(marker));
     else if (marker) this.maybeAutoSkip(marker);
-    if (!this.externalCues) return;
+    if (!this.externalCues && !this.secondText) return;
     clearTimeout(this.cueTimer);
-    const at = time - this.state.textOffset;
-    const { lines, next } = cuesAt(this.externalCues, at + 0.02);
-    if (!shallowEqual(lines, this.state.cues)) this.set({ cues: lines });
-    if (next !== Infinity && !this.state.paused && !this.state.waiting) {
-      this.cueTimer = setTimeout(() => this.refresh(next + this.state.textOffset), ((next - at) / this.rateNow) * 1000);
-    }
+    let next = Infinity;
+    const show = (all: Cue[] | null, later: number, name: 'cues' | 'secondCues') => {
+      if (!all) return;
+      const now = cuesAt(all, time - later + 0.02);
+      if (!shallowEqual(now.lines, this.state[name])) this.set({ [name]: now.lines });
+      next = Math.min(next, now.next + later);
+    };
+    show(this.externalCues, this.state.textOffset, 'cues');
+    show(this.secondText, this.state.secondOffset, 'secondCues');
+    if (next !== Infinity && !this.state.paused && !this.state.waiting) this.cueTimer = setTimeout(() => this.refresh(next), ((next - time) / this.rateNow) * 1000);
   }
 
   // ---- bookmarks ----------------------------------------------------------
@@ -1115,7 +1253,7 @@ export class Player {
     if (typeof textScale === 'number') patch.textScale = clamp(textScale, 0.5, 2.5);
     this.set(patch);
     this.applyVolume();
-    this.applyRate(this.state.rate);
+    this.applyRate(this.normalRate);
   }
 
   /** Storage can be full, blocked or missing; playback must not care. */
@@ -1132,9 +1270,11 @@ export class Player {
   destroy() {
     this.unwatchSpeakers?.();
     if (this.destroyed) return;
+    this.stopClip();
     this.savePosition();
     this.loadToken++;
     clearTimeout(this.cueTimer);
+    clearTimeout(this.partTimer);
     clearTimeout(this.hideTimer);
     clearTimeout(this.sleepTimer);
     clearTimeout(this.reconnectTimer);

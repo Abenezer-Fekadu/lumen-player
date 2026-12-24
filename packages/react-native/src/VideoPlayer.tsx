@@ -16,6 +16,7 @@ import Svg, { Defs, LinearGradient, Path, RadialGradient, Rect, Stop } from 'rea
 import { ExpoVideoEngine } from './engine';
 import { media } from './media';
 import { Music } from './Music';
+import { PartMark, PartNote } from './Part';
 import { Still, useStill } from './Still';
 
 /** Re-renders only when the selected value changes. */
@@ -523,6 +524,7 @@ function Timeline({ player, start, children }: { player: Player; start: ReactNod
   const text = { color: theme.foreground, fontSize: 13 * theme.scale, fontVariant: ['tabular-nums' as const], fontFamily: theme.fontFamily ?? undefined };
   return (
     <>
+      <PartNote player={player} />
       {controls.time && !!start && !s.live && <Text style={[text, styles.clock, drag !== null && { opacity: 0 }]}>{formatTime(at, long)}<Text style={{ opacity: 0.65 }}> / {formatTime(s.duration, long)}</Text></Text>}
       <View style={styles.seek} onLayout={(e) => { width.current = e.nativeEvent.layout.width || 1; }} {...pan.panHandlers}
         accessible accessibilityRole="adjustable" accessibilityLabel={player.labels.seek}
@@ -547,6 +549,7 @@ function Timeline({ player, start, children }: { player: Player; start: ReactNod
             .map((ch) => <View key={ch.start} style={[styles.tick, { left: pct(ch.start) }]} />)}
         </View>
         {s.duration > 0 && s.bookmarks.map((b) => <View key={b.time} testID="bookmark" pointerEvents="none" style={[styles.pin, { left: pct(b.time), backgroundColor: theme.foreground }]} />)}
+        <PartMark player={player} />
         <View pointerEvents="none" style={[styles.knob, { left: pct(at), backgroundColor: theme.accent, transform: [{ scale: drag === null ? 1 : 1.4 }] }]} />
       </View>
       <View style={styles.row} pointerEvents="box-none">
@@ -642,10 +645,10 @@ const faces = {
   condensed: Platform.select({ android: 'sans-serif-condensed', ios: 'AvenirNextCondensed-Medium', default: 'Arial Narrow' }),
 };
 /** One subtitle in the viewer's style, also for showing what a setting does. */
-export function SubtitleText({ config, size, children }: { config: PlayerConfig; size: number; children: string }) {
+export function SubtitleText({ config, size, second, children }: { config: PlayerConfig; size: number; second?: boolean; children: string }) {
   const { subtitles: look, theme } = config, edge = Math.max(1, size * 0.07);
   const text: TextStyle = {
-    fontSize: size, lineHeight: size * 1.35, color: look.color, fontWeight: look.bold ? '700' : '400', textAlign: 'center',
+    fontSize: size, lineHeight: size * 1.35, color: second ? look.secondColor : look.color, fontWeight: look.bold ? '700' : '400', textAlign: 'center',
     fontFamily: look.font === 'standard' ? theme.fontFamily ?? undefined : faces[look.font],
     ...(look.edge === 'shadow' && { textShadowColor: look.edgeColor, textShadowOffset: { width: edge * 0.6, height: edge * 0.8 }, textShadowRadius: size * 0.16 }),
   };
@@ -661,18 +664,22 @@ export function SubtitleText({ config, size, children }: { config: PlayerConfig;
 }
 
 function Cues({ player, raised, pad, bar }: { player: Player; raised: boolean; pad: Pad; bar: number }) {
-  const s = usePlayerState(player, (x) => ({ cues: x.cues, scale: x.textScale, casting: x.cast.status === 'on' }));
+  const s = usePlayerState(player, (x) => ({ cues: x.cues, second: x.secondCues, inside: !!x.textTrackId?.startsWith('eng:') && !x.cues.length && Platform.OS !== 'web', scale: x.textScale, casting: x.cast.status === 'on' }));
   const [{ width, height }, setBox] = useState({ width: 0, height: 0 });
   const { subtitles, theme } = player.config;
   // The short side, so that the letters are as large upright as they are sideways.
   const size = clamp(Math.min(width, height) * 0.052, 14, 30) * s.scale, up = height * subtitles.position;
   if (s.casting) return null; // shown there
+  const second = s.second.map((text, i) => <SubtitleText key={`second:${i}`} config={player.config} size={size * 0.84} second>{text}</SubtitleText>);
   return (
     <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.cues, { paddingBottom: raised ? Math.max(bar ? bar + 8 : pad.bottom + 106 * theme.scale, up) : up }]}
       onLayout={(e) => { const box = e.nativeEvent.layout; setBox({ width: box.width, height: box.height }); }}>
       {s.cues.map((text, i) => (
         <SubtitleText key={i} config={player.config} size={size}>{text}</SubtitleText>
       ))}
+      {!s.inside && second}
+      {/* Subtitles inside the video are drawn by the system at the bottom, so the others go to the top. */}
+      {s.inside && !!s.second.length && <View style={[StyleSheet.absoluteFill, styles.cues, { justifyContent: 'flex-start', paddingTop: raised ? pad.top + 66 * theme.scale : Math.max(pad.top, up) }]}>{second}</View>}
     </View>
   );
 }
