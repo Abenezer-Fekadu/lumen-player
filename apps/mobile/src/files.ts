@@ -1,4 +1,4 @@
-import type { ExternalAudioTrack, ExternalTextTrack, FileAdapter, MediaItem, PlayerPlugin } from '@lumen-player/react-native';
+import type { ExternalAudioTrack, ExternalTextTrack, FavouriteEntry, FileAdapter, MediaItem, PlayerPlugin } from '@lumen-player/react-native';
 import { episodeOf, historyKey } from '@lumen-player/react-native';
 import { addressOf, nameOf, open, pickFiles, readText, saveText } from './device';
 import { base, byName, isAudio, isSubtitle, type Entry, type Near, type Place } from './model';
@@ -40,10 +40,10 @@ const folderOf = (ref: string) => (ref.startsWith('folder:') ? (JSON.parse(ref.s
 export function toItems(entries: Entry[], near?: Near[], place?: Place): MediaItem[] {
   waiting.clear();
   return entries.map((entry) => {
-    if (/^https?:/.test(entry.ref)) return { src: entry.ref, ref: entry.ref, title: entry.name };
+    if (/^https?:/.test(entry.ref)) return { src: entry.ref, ref: entry.ref, title: entry.name, ...(entry.sound && { sound: true }) };
     const src = `lumen-file:${entry.id}`, from = place ?? folderOf(entry.ref), known = episodeOf(entry.name)?.show, show = known ? `show:${known}` : undefined;
     waiting.set(src, { entry, near, only: entries.length === 1 && !!near });
-    return { src, id: entry.id, ref: entry.ref, title: entry.title ?? base(entry.name), ...(isAudio(entry.name) && { sound: true }), ...(entry.artist && { subtitle: entry.artist }), picture: entry.thumb || undefined, series: from ? `${from.kind}:${from.id}` : show };
+    return { src, id: entry.id, ref: entry.ref, title: entry.title ?? base(entry.name), ...((entry.sound || isAudio(entry.name)) && { sound: true }), ...(entry.artist && { subtitle: entry.artist }), picture: entry.thumb || undefined, series: from ? `${from.kind}:${from.id}` : show };
   });
 }
 export const libraryPlugin: PlayerPlugin = {
@@ -61,6 +61,11 @@ export const libraryPlugin: PlayerPlugin = {
 /** A history entry as something a playlist can hold. Null for files that cannot be found again. */
 export const fromHistory = (e: { key: string; ref?: string; title?: string; duration: number }): Entry | null =>
   (e.ref ? { id: e.key, ref: e.ref, name: e.title ?? 'Video', duration: e.duration, thumb: e.ref.startsWith('media:') ? e.ref.slice(6) : e.ref.startsWith('folder:') ? e.key.slice(5) : '', ...(e.ref.startsWith('folder:') && { uri: e.key.slice(5) }) } : null);
+/** A favourite as it is on the phone now. Without access to the files, as it was when it got its heart. */
+export const fromFavourite = (e: FavouriteEntry, known: Map<string, Entry>): Entry | null => {
+  const kept = known.get(e.key) ?? fromHistory(e);
+  return kept && kept !== known.get(e.key) ? { ...kept, ...(e.subtitle && { artist: e.subtitle }), ...(e.sound && { sound: true }) } : kept;
+};
 export const fromLink = (src: string, name: string): Entry => ({ id: historyKey({ src }), ref: src, name, thumb: '' });
 
 /** The videos to continue with from a history entry, or null when they are gone or no longer allowed. */

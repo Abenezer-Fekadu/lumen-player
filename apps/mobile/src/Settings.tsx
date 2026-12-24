@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { findSettings, getSetting, getTheme, matters, offered, settingGroups, settingParts, SubtitleText, themes, type AppTheme, type Player, type SettingField, type SettingGroup, type Where } from '@lumen-player/react-native';
+import { findSettings, getSetting, getTheme, matters, offered, settingGroups, settingParts, SubtitleText, themes, widget, type AppTheme, type Player, type SettingField, type SettingGroup, type Where } from '@lumen-player/react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { About } from './About';
 import { News } from './News';
@@ -19,6 +19,17 @@ import { fields, layouts, useView } from './view';
 const deep = ['#2f5fdd', '#ab441c', '#b3264f', '#7a3ddb', '#1d7044', '#14171f'];
 const example: Entry = { id: 'example', ref: 'https://example', name: 'Your videos will look like this', duration: 2710, width: 1920, height: 1080, modified: Date.UTC(2024, 11, 24), size: 1_420_000_000, path: 'Movies/Trips/example.mp4', thumb: '' };
 
+/** Puts the widget on the home screen. Not every phone lets an app offer that. */
+function WidgetOffer() {
+  const [can] = useState(widget.canOffer);
+  if (!can) return null;
+  return (
+    <Card title="Widget">
+      <Option icon="plus" label="Add to home screen" onPress={() => void widget.offer()} />
+      <Text style={s.widget}>Shows what plays, with its cover and buttons, in the colours of your theme. Drag its edges to make it bigger.</Text>
+    </Card>
+  );
+}
 /** Looks of the app icon, see plugins/icons.js. */
 const icons = [['black', 'Classic', require('../assets/icons/black.png')], ['gold', 'Gold', require('../assets/icons/gold.png')], ['aurora', 'Aurora', require('../assets/icons/aurora.png')], ['pearl', 'Pearl', require('../assets/icons/pearl.png')]] as [string, string, number][];
 function IconChoice() {
@@ -131,7 +142,7 @@ export function Settings({ player, phone, onTheme, onChange, onReset, updates, o
   const found = findSettings(query, where), native = (f: SettingField) => offered(f, where);
   const works = (title: string) => settingGroups.some((g) => g.title === title && g.fields.some(native));
   const wanted = query.trim().toLowerCase();
-  const looksFit = !!wanted && 'app icon gold aurora pearl logo christmas snow lights season festive theme'.split(' ').some((w) => w.startsWith(wanted));
+  const looksFit = !!wanted && 'widget home screen app icon gold aurora pearl logo christmas snow lights season festive theme'.split(' ').some((w) => w.startsWith(wanted));
   const pages = wanted ? settingGroups.filter((g) => works(g.title) && `${g.title} ${g.about}`.toLowerCase().includes(wanted) || (g.title === 'Appearance' && looksFit)) : [];
   const foldersFit = !!wanted && 'folders hide hidden exclude show library whatsapp'.includes(wanted);
   const aboutFits = !!wanted && `${ABOUT} updates version libraries licences device github what is new release notes`.toLowerCase().includes(wanted);
@@ -201,6 +212,7 @@ export function Settings({ player, phone, onTheme, onChange, onReset, updates, o
             <Text style={[ui.text, { paddingBottom: 12 }]}>A theme colours the whole app and the player.</Text>
             <View accessibilityRole="radiogroup" style={s.themes}>{themes.map((t) => <ThemeCard key={t.id} t={t} on={t.id === look.id} onPress={() => { onTheme(t.id); redraw((n) => n + 1); }} />)}</View>
             <IconChoice />
+            <WidgetOffer />
             <SeasonChoice />
           </View>
         )}
@@ -266,6 +278,7 @@ const s = themed(() => StyleSheet.create({
   icons: { flexDirection: 'row', justifyContent: 'space-between', padding: 16, paddingBottom: 12 },
   iconRim: { padding: 3, borderRadius: 21, borderWidth: 2.5, borderColor: 'transparent' }, appIcon: { width: 58, height: 58, borderRadius: 15 },
   sample: { backgroundColor: c.bg, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 4 },
+  widget: { color: c.dim, fontSize: 14, lineHeight: 20, paddingHorizontal: 16, paddingBottom: 14 },
   bead: { width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: c.panel },
   themes: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 14, columnGap: '3.5%' },
   theme: { width: '31%', alignItems: 'center', gap: 7 },

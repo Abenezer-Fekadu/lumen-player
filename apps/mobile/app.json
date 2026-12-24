@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Lumen Player", "slug": "lumen-player", "version": "0.7.0", "scheme": "lumen",
+    "name": "Lumen Player", "slug": "lumen-player", "version": "0.8.0", "scheme": "lumen",
     "orientation": "default", "backgroundColor": "#0c0d10", "icon": "./assets/icon.png",
     "ios": {
       "bundleIdentifier": "app.lumen.player", "supportsTablet": true,
@@ -32,6 +32,7 @@
       "./plugins/storage.js",
       "./plugins/launch.js",
       "./plugins/icons.js",
+      "./plugins/widget.js",
       "./plugins/updates.js",
       ["expo-media-library", {
         "granularPermissions": ["video", "audio"], "preventAutomaticLimitedAccessAlert": true, "savePhotosPermission": false,

@@ -95,6 +95,9 @@ class LumenController extends ChangeNotifier {
   /// Changes whenever [history] does.
   final ValueNotifier<int> historyChanged = ValueNotifier(0);
 
+  /// Counts up when a heart was given or taken back.
+  final ValueNotifier<int> favouritesChanged = ValueNotifier(0);
+
   LumenConfig _config;
   LumenConfig get config => _config;
   set config(LumenConfig value) {
@@ -258,6 +261,7 @@ class LumenController extends ChangeNotifier {
     }
     _index = index.clamp(0, items.length - 1);
     _item = _playlist[_index];
+    _favourite = false;
     _status = LumenStatus.loading;
     _wantsPlay = autoplay ?? _config.autoplay;
     _reconnecting = _reconnects > 0;
@@ -271,8 +275,10 @@ class LumenController extends ChangeNotifier {
       if (transformItem != null) item = await transformItem!(item);
       final start = startTime ?? item.startTime ?? await _recall(item);
       final marks = await _readMarks(item), found = await _recallSubtitles(item);
+      final id = _id(item), favourite = storage != null && (await favourites()).any((e) => e.key == id);
       if (token != _token) return;
       _item = item;
+      _favourite = favourite;
       _marks = marks;
       _resumeAt = start;
       _textTracks = [...item.textTracks, ...found];
@@ -897,6 +903,63 @@ class LumenController extends ChangeNotifier {
     unawaited(_change((list) => [e, ...list.where((x) => x.key != e.key)]));
   }
 
+  // ---- favourites ----
+
+  /// The viewer gave this one a heart.
+  bool get isFavourite => _favourite;
+  bool _favourite = false;
+
+  /// Hearts are remembered, so there are none without [storage] or in incognito mode.
+  bool get canFavourite => storage != null && !_config.incognito && _item != null;
+  void toggleFavourite() {
+    if (canFavourite) unawaited(setFavourite(_item!, !_favourite));
+  }
+
+  /// Gives a heart to anything, or takes it back, also while something else plays.
+  Future<void> setFavourite(MediaItem item, bool on, {Duration? duration}) {
+    final key = _id(item), here = _item != null && _id(_item!) == key;
+    if (here) {
+      _favourite = on;
+      notifyListeners();
+    }
+    return _writing = _writing.then((_) async {
+      final others = (await readFavourites(storage)).where((e) => e.key != key);
+      final all = [
+        if (on)
+          HistoryEntry(
+            key: key,
+            time: Duration.zero,
+            duration: duration ?? (here ? _video?.value.duration : null) ?? Duration.zero,
+            at: DateTime.now(),
+            title: item.title,
+            subtitle: item.subtitle,
+            poster: item.poster,
+            ref: item.ref,
+          ),
+        ...others,
+      ];
+      await _store((s) async => s.set('lumen:favourites', jsonEncode(all)));
+      if (!_disposed) favouritesChanged.value++;
+    });
+  }
+
+  /// Everything with a heart, the latest first. [HistoryEntry.at] is when it got it.
+  Future<List<HistoryEntry>> favourites() async {
+    await _writing;
+    return readFavourites(storage);
+  }
+
+  static Future<List<HistoryEntry>> readFavourites(LumenStorage? storage) async {
+    try {
+      final list = jsonDecode(await storage?.get('lumen:favourites') ?? '[]') as List;
+      return [
+        for (final e in list) HistoryEntry.fromJson({'time': 0, ...(e as Map).cast<String, dynamic>()}),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
   void setFit(LumenFit fit) {
     _fit = fit;
     notifyListeners();
@@ -1247,7 +1310,17 @@ class LumenController extends ChangeNotifier {
     unawaited(_release(_video));
     _video = null;
     _disposed = true;
-    for (final n in <ChangeNotifier>[position, cues, controlsVisible, marker, volume, brightness, notice, historyChanged]) {
+    for (final n in <ChangeNotifier>[
+      position,
+      cues,
+      controlsVisible,
+      marker,
+      volume,
+      brightness,
+      notice,
+      historyChanged,
+      favouritesChanged,
+    ]) {
       n.dispose();
     }
     super.dispose();

@@ -3,13 +3,17 @@ import { AppState, Platform } from 'react-native';
 import type { VideoPlayer as NativePlayer } from 'expo-video';
 import type { CastAdapter, CastDevice, CastState, EngineSink, MediaFacts, MediaItem, SourceType, Speaker, Tone } from '@lumen-player/core';
 
-interface Shown { title: string; artist: string; artwork: string; uri: string; next: boolean; previous: boolean; step: number; stepBack: number }
+interface Shown { title: string; artist: string; artwork: string; uri: string; next: boolean; previous: boolean; step: number; stepBack: number; /** For the widget: who it is, or '' for what nobody else should see. */ key: string; liked: boolean | null }
 interface Sound { skipSilence: boolean; equaliser: string; boost: number; level: boolean; unplug: boolean; channels: string }
+/** Colours such as #17181c. */
+export interface WidgetLook { panel: string; raised: string; ink: string; dim: string; accent: string; onAccent: string }
 interface Remote { time: number; duration: number; paused: boolean; waiting: boolean; ended: boolean; failed: boolean; reason: '' | 'network' | 'format'; code: number }
 interface Events {
   /** Another app shared something while this one runs. Ask with `takeShared`. */
   shared: Record<string, never>;
-  command: { name: 'next' | 'previous' };
+  command: { name: 'next' | 'previous' | 'like' };
+  /** The widget wants to go on with something. Ask with `takeResume`. */
+  resume: Record<string, never>;
   devices: { devices: CastDevice[] };
   cast: { status: CastState['status']; device: string | null; failed: boolean };
   remote: Remote;
@@ -47,6 +51,19 @@ export interface MediaModule {
   nameOf(uri: string): Promise<string | null>;
   /** What another app shared with this one, once: files, or a text with a link in it. */
   takeShared(): { files: string[]; text: string | null } | null;
+  /** Draws lines of a song as a picture in the colours of its cover, and gives its address. `colour` is for songs without one. */
+  lyricsCard(lines: string[], title: string, artist: string, cover: string, colour: number): Promise<string>;
+  /** Opens the system's sheet for a file that this module made. */
+  share(uri: string, type: string): void;
+  /** What the widget asks to go on with, once: its key in the history. */
+  takeResume(): string | null;
+  /** Whether the app has a widget and the home screen takes one from it. */
+  canOfferWidget(): boolean;
+  /** Asks the viewer to put the widget on the home screen. */
+  offerWidget(): boolean;
+  paintWidget(look: WidgetLook): void;
+  /** Forgets what the widget remembers unless it is one of these. */
+  keepWidget(keys: string[], title: string, artist: string): void;
   /** What a music file says about itself. `cover` is the address of a small file, or ''. */
   tags(uri: string): Promise<{ title: string; artist: string; album: string; genre?: string; cover: string }>;
   /** What a file on the phone says about itself, for people who want to know more. */

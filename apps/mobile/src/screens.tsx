@@ -1,15 +1,16 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { ActivityIndicator, AppState, BackHandler, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
-import { formatTime, historyLabel, type BookmarkEntry, type HistoryEntry, type MediaItem } from '@lumen-player/react-native';
+import { formatTime, historyLabel, type BookmarkEntry, type FavouriteEntry, type HistoryEntry, type MediaItem, type Year } from '@lumen-player/react-native';
 import { FolderChoice, readHidden, writeHidden } from './folders';
 import { access, hasSongs, library, open, openSettings, pickFolder, songAccess, songs as readSongs, type Access } from './device';
 import { FileList, VideoRow, type Actions, type Play, type Seen } from './FileList';
-import { fromHistory, fromLink } from './files';
+import { fromFavourite, fromHistory, fromLink } from './files';
 import { shownOf, type Entry, type Library, type Listing, type Place } from './model';
 import type { Playlists } from './playlists';
 import { samples } from './samples';
 import { useLook } from './theme';
+import { YearPage, YearRow } from './YearInMusic';
 import { useShown, useTools, type Tools } from './tools';
 import { Ask, Bar, c, Chip, confirm, Empty, Fab, Glyph, Heading, IconButton, LongList, Option, Pills, Primary, Row, Sheet, Tile, Toggle, ui, useStable } from './ui';
 
@@ -223,7 +224,30 @@ function Inside({ path, listing, go, refresh, ...rest }: Omit<FileScreen, 'phone
 }
 
 // ---- playlists ----
-export function PlaylistsScreen({ phone, lists, ...rest }: FileScreen & { lists: Playlists }) {
+/** Everything with a heart. It stands above the playlists and fills itself. */
+function Favourites({ entries, onBack, ...rest }: Omit<FileScreen, 'phone'> & { entries: Entry[]; onBack: () => void }) {
+  const tools = useTools('added');
+  return (
+    <>
+      <Back when run={onBack} />
+      <Bar title="Favourites" onBack={onBack} search={tools.search} filter={{ on: tools.filtered, open: tools.open }} />
+      <FileList ordered entries={entries} tools={tools} {...rest} words={['favourite', 'favourites']} empty={<Empty icons={['audio', 'heart', 'play']} title="Nothing here any more" text="Tap the heart on the player, or in the menu of any file, and it shows up here." />}
+        header={entries.length > 0 ? (
+          <View style={{ flexDirection: 'row', gap: 10, paddingBottom: 14 }}>
+            <Chip icon="play" label="Play all" main onPress={() => rest.play(entries, entries[0])} />
+            {entries.length > 1 && <Chip icon="shuffle" label="Shuffle" onPress={() => { const mixed = shuffle(entries); rest.play(mixed, mixed[0]); }} />}
+          </View>
+        ) : undefined} />
+    </>
+  );
+}
+
+export function PlaylistsScreen({ phone, lists, hearts, ...rest }: FileScreen & { lists: Playlists; hearts: FavouriteEntry[] }) {
+  const [loved, setLoved] = useState(false);
+  const liked = useMemo(() => {
+    const known = new Map([...phone.songs, ...phone.videos].map((e) => [e.id, e]));
+    return hearts.map((e) => fromFavourite(e, known)).filter((e) => e !== null);
+  }, [hearts, phone.songs, phone.videos]);
   const [at, setAt] = useState<string | null>(null), [ask, setAsk] = useState<'new' | 'rename' | 'menu' | 'pick' | null>(null);
   const find = useTools(), tools = useTools('added');
   const here = lists.all.find((p) => p.id === at);
@@ -260,11 +284,13 @@ export function PlaylistsScreen({ phone, lists, ...rest }: FileScreen & { lists:
       {ask === 'rename' && <Sheet title="Rename playlist" onClose={close}><Ask label="Name" button="Save" value={here.name} onSubmit={(name) => { lists.rename(here.id, name); close(); }} /></Sheet>}
     </>
   );
+  if (loved) return <Favourites entries={liked} onBack={() => setLoved(false)} {...rest} />;
   const shown = lists.all.filter((p) => find.match(p.name));
   return (
     <>
       <Bar title="Playlists" search={lists.all.length ? find.search : undefined} />
       <ScrollView contentContainerStyle={ui.list} keyboardShouldPersistTaps="handled">
+        {liked.length > 0 && find.match('Favourites') && <Row icon="heart" thumb={liked[0].thumb ?? ''} title="Favourites" detail={`${liked.length} with a heart`} onPress={() => setLoved(true)} />}
         {shown.map((p) => {
           const total = p.entries.reduce((n, e) => n + (e.duration ?? 0), 0);
           return <Row key={p.id} icon="list" thumb={p.entries[0]?.thumb ?? ''} title={p.name} detail={`${p.entries.length} video${p.entries.length === 1 ? '' : 's'}${total ? `, ${formatTime(total)}` : ''}`} onPress={() => setAt(p.id)} />;
@@ -281,7 +307,7 @@ export function PlaylistsScreen({ phone, lists, ...rest }: FileScreen & { lists:
     </>
   );
 }
-const starters = [['clock', 'Watch later'], ['heart', 'Favourites'], ['audio', 'Music']] as const;
+const starters = [['clock', 'Watch later'], ['moon', 'For the evening'], ['audio', 'Music']] as const;
 const shuffle = <T,>(list: T[]) => {
   const mixed = [...list];
   for (let i = mixed.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [mixed[i], mixed[j]] = [mixed[j], mixed[i]]; }
@@ -372,9 +398,11 @@ function Moments({ entry, again, forget, onClose }: { entry: BookmarkEntry; agai
 }
 const asWatched = (e: BookmarkEntry): HistoryEntry => ({ key: e.key, title: e.title, ref: e.ref, poster: e.poster, duration: e.duration, time: e.marks[0]?.time ?? 0, at: e.at, finished: false });
 
-export function History({ history, bookmarks, onForgetBookmark, again, forget, addTo, incognito, onIncognito }: { bookmarks: BookmarkEntry[]; onForgetBookmark: (key: string, time?: number) => void; incognito: boolean; onIncognito: (on: boolean) => void; history: HistoryEntry[]; again: (e: HistoryEntry, at?: number) => void; forget: (key?: string) => void; addTo: (entry: Entry) => void }) {
+export function History({ history, bookmarks, onForgetBookmark, again, forget, addTo, incognito, onIncognito, years, songs, play, onForgetYear }: { years: Year[]; songs: Entry[]; play: Play; onForgetYear: (year: number) => void; bookmarks: BookmarkEntry[]; onForgetBookmark: (key: string, time?: number) => void; incognito: boolean; onIncognito: (on: boolean) => void; history: HistoryEntry[]; again: (e: HistoryEntry, at?: number) => void; forget: (key?: string) => void; addTo: (entry: Entry) => void }) {
   const [about, setAbout] = useState<HistoryEntry | null>(null), tools = useTools();
   const [saved, setSaved] = useState(false), [marked, setMarked] = useState<string | null>(null), open = bookmarks.find((e) => e.key === marked);
+  const [story, setStory] = useState(false);
+  if (story && years.length) return <><Back when run={() => setStory(false)} /><YearPage {...{ years, songs, play }} onForget={onForgetYear} onBack={() => setStory(false)} /></>;
   return (
     <>
       <Bar title="History" search={history.length || bookmarks.length ? tools.search : undefined} />
@@ -388,6 +416,7 @@ export function History({ history, bookmarks, onForgetBookmark, again, forget, a
             </View>
             <View pointerEvents="none"><Toggle label="" on={incognito} onChange={() => {}} /></View>
           </Pressable>
+          {years.length > 0 && <YearRow year={years[0]} onOpen={() => setStory(true)} />}
           <View style={{ paddingTop: 14 }}><Pills options={{ watched: 'Watched', saved: 'Bookmarks' }} on={(k) => (k === 'saved') === saved} press={(k) => setSaved(k === 'saved')} /></View>
           {!saved && history.length > 0 && !tools.search.value && (
             <View style={ui.listHead}>

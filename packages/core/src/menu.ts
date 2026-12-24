@@ -95,6 +95,10 @@ function speakerLink(player: Player): MenuRow[] {
   if (!speakers.length || cast.status === 'on') return [];
   return [{ kind: 'link', id: 'speakers', icon: now ? speakerIcon(now) : 'speaker', page: 'speakers', label: player.labels.speakers, value: now ? speakerName(player, now) : '' }];
 }
+function heartRow(player: Player): MenuRow[] {
+  const { favourite } = player.getState(), l = player.labels;
+  return player.canFavourite ? [{ kind: 'action', id: 'favourite', icon: favourite ? 'heart' : 'heartEmpty', label: favourite ? l.unfavourite : l.favourite, run: () => player.toggleFavourite() }] : [];
+}
 const sounds = ['audio.normalise', 'audio.crossfade', 'audio.channels', 'audio.equaliser', 'audio.boost', 'audio.level', 'audio.skipSilence'];
 
 const signed = (n: number) => `${n > 0 ? '+' : ''}${n.toFixed(2)} s`;
@@ -115,6 +119,7 @@ export function menuRows(player: Player, page: MenuPage): MenuRow[] {
       tiles.push({ id: 'saver', icon: 'battery', label: l.batterySaver, on: s.powerSave, run: () => player.configure({ power: { saver: s.powerSave ? 'off' : 'on' } }) });
       if (c.pip && player.engine.features.pip && !s.audioOnly) tiles.push({ id: 'pip', icon: 'pip', label: l.pip, closes: true, run: () => void Promise.resolve(player.setPip(true)).catch(() => {}) });
 
+      play.push(...heartRow(player));
       if (offersBookmarks(player)) play.push({ kind: 'link', id: 'bookmarks', icon: 'bookmark', page: 'bookmarks', label: l.bookmarks, value: s.bookmarks.length ? String(s.bookmarks.length) : '' });
       if (c.speed) play.push({ kind: 'link', id: 'speed', icon: 'speed', page: 'speed', label: l.speed, value: speedLabel(player, s.rate) });
       if (c.sleep) play.push({
@@ -172,6 +177,7 @@ export function menuRows(player: Player, page: MenuPage): MenuRow[] {
         settingRow(player, settingGroups.flatMap((g) => g.fields).find((f) => f.path === 'audio.motion')!),
         ...section('#useAs', l.useAs, player.canUseAsTone ? (['ringtone', 'notification', 'alarm'] as const).map((x): MenuRow => ({ kind: 'action', id: x, icon: tones[x], label: l.tones[x], closes: true, run: () => void player.useAs(x) })) : []),
         ...section('#play', l.watching, [
+          ...heartRow(player),
           ...(offersEpisodes(player) ? [{ kind: 'link', id: 'episodes', icon: 'list', page: 'episodes', label: l.upNext, value: `${s.index + 1} / ${s.playlist.length}` } as MenuRow] : []),
           ...(offersCast(player) ? [{ kind: 'link', id: 'cast', icon: 'cast', page: 'cast', label: l.cast, value: s.cast.device ?? '' } as MenuRow] : []),
           ...speakerLink(player),
@@ -364,7 +370,7 @@ export function markerAction(player: Player): { label: string; run(): void } | n
 /** What a menu depends on; interfaces redraw an open menu when it changes. */
 export const menuState = (s: PlayerState) => [
   s.qualities, s.qualityId, s.activeHeight, s.rate, s.audioTracks, s.audioTrackId, s.audioOffset, s.textTracks, s.textTrackId, s.textOffset, s.textScale,
-  s.powerSave, s.volume, s.muted, s.markers, s.brightness, s.sleep, s.subtitleSearch, s.duration > 0, s.playlist, s.index, s.fit, s.bookmarks, s.facts, s.speakers, s.speakerId, s.item, s.duration, s.videoHeight, s.renaming, s.cast, s.audioOnly, s.sleepAt && Math.ceil((s.sleepAt - Date.now()) / 60_000),
+  s.powerSave, s.volume, s.muted, s.markers, s.brightness, s.sleep, s.subtitleSearch, s.duration > 0, s.playlist, s.index, s.fit, s.bookmarks, s.favourite, s.facts, s.speakers, s.speakerId, s.item, s.duration, s.videoHeight, s.renaming, s.cast, s.audioOnly, s.sleepAt && Math.ceil((s.sleepAt - Date.now()) / 60_000),
 ];
 
 /** One of the buttons whose place the viewer can choose. `page` opens a menu; the rest is up to the interface. */

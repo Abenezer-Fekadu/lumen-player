@@ -37,6 +37,17 @@ const moved = /^\[lumen-later:(-?[\d.]+)\]\n/;
 export const lyricsLater = (text: string): number => Number(moved.exec(text)?.[1] ?? 0) || 0;
 export const withLater = (text: string, seconds: number): string => { const bare = text.replace(moved, ''), s = Math.round(seconds * 10) / 10; return s ? `[lumen-later:${s}]\n${bare}` : bare; };
 
+/** A tap while choosing lines to share: they stay together, `most` of them. Null when none is left. */
+export function pickLine(chosen: [from: number, to: number] | null, i: number, most = 6): [from: number, to: number] | null {
+  if (!chosen) return [i, i];
+  const [from, to] = chosen;
+  if (i < from) return to - i < most ? [i, to] : [i, i];
+  if (i > to) return i - from < most ? [from, i] : [i, i];
+  if (from === to) return null;
+  // Within them: the nearer end moves. A tap on an end takes that line out.
+  return i === from ? [from + 1, to] : i === to ? [from, to - 1] : i - from < to - i ? [i, to] : [from, i];
+}
+
 const extras = /[([][^)\]]*\b(?:official|lyrics?|video|audio|visuali[sz]er|hd|hq|4k|mv|m\/v|remaster(?:ed)?|explicit|kbps|prod)\b[^)\]]*[)\]]/gi;
 /** The song in a file name such as "03. Artist - Title (Official Video)". What the file says about itself goes first. */
 export function songOf(name: string, tags: Partial<Song> = {}): Song {

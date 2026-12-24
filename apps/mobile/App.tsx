@@ -6,7 +6,7 @@ import { KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
 import { initialWindowMetrics, SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
   defaultConfig, episodesOf, fileName, onShared, getSetting, getTheme, mergeConfig, upgradeOptions, playerColours, lrclib, publicSubtitles, setTone, settingGroups, usePlayer, usePlayerState, VideoPlayer, withSetting,
-  type BookmarkEntry, type HistoryEntry, type MediaItem, type PlayerOptions, type StorageAdapter,
+  widget, type Year, type BookmarkEntry, type FavouriteEntry, type HistoryEntry, type MediaItem, type PlayerOptions, type StorageAdapter,
 } from '@lumen-player/react-native';
 import { addressOf, asksTwice, paintBars, remove, stopAskingTwice } from './src/device';
 import type { Actions, Play } from './src/FileList';
@@ -29,7 +29,7 @@ const storage: StorageAdapter = {
 };
 const CUSTOM = 'lumen:custom';
 /** What this app does unless the viewer chose otherwise. */
-const usual: PlayerOptions = { background: true };
+const usual: PlayerOptions = { background: true, remember: { plays: true } };
 const start = mergeConfig(defaultConfig, usual);
 const subtitles = publicSubtitles();
 const lyrics = lrclib(Platform.OS === 'web' ? {} : { headers: { 'User-Agent': 'Lumen Player' } });
@@ -61,14 +61,14 @@ export default function Root() {
 
 function App({ saved }: { saved: PlayerOptions }) {
   const { look, choose } = useLook();
-  const player = usePlayer({ ...usual, ...saved, theme: { ...saved.theme, ...playerColours(getTheme(look.id, look.accent)) }, storage, autoplay: true, files: deviceFiles, subtitleProvider: subtitles, lyricsProvider: lyrics, plugins: [libraryPlugin] });
+  const player = usePlayer({ ...usual, ...saved, remember: { ...usual.remember, ...saved.remember }, theme: { ...saved.theme, ...playerColours(getTheme(look.id, look.accent)) }, storage, autoplay: true, files: deviceFiles, subtitleProvider: subtitles, lyricsProvider: lyrics, plugins: [libraryPlugin] });
   const playing = usePlayerState(player, (st) => st.status !== 'idle');
   const [custom, setCustom] = useState(saved);
   const [tab, setTab] = useState<Tab>('videos'), [settings, setSettings] = useState(false);
   const [visited, setVisited] = useState<Tab[]>(['videos']);
   const [linkProblem, setLinkProblem] = useState('');
   const [problem, setProblem] = useState<{ text: string; again?: () => void } | null>(null);
-  const [history, setHistory] = useState<HistoryEntry[]>([]), [bookmarks, setBookmarks] = useState<BookmarkEntry[]>([]);
+  const [history, setHistory] = useState<HistoryEntry[]>([]), [hearts, setHearts] = useState<FavouriteEntry[]>([]), [resume, setResume] = useState<string | null>(null), [bookmarks, setBookmarks] = useState<BookmarkEntry[]>([]);
   const seen = useMemo(() => new Map(history.map((e) => [e.key, e])), [history]);
   const updates = useUpdates(), [updating, setUpdating] = useState(false);
   const phone = usePhone(playing), lists = usePlaylists();
@@ -76,16 +76,24 @@ function App({ saved }: { saved: PlayerOptions }) {
   const incognito = custom.incognito ?? false;
   const openSettings = useCallback(() => setSettings(true), []);
 
+  // This year and the last one: in January there is hardly anything in the new one.
+  const [years, setYears] = useState<Year[]>([]), readYears = useCallback(async () => {
+    const now = new Date().getFullYear();
+    setYears((await Promise.all([player.listened(now), player.listened(now - 1)])).filter((y) => y !== null));
+  }, [player]);
   // The lists behind a playing video are left alone, which saves battery.
   useEffect(() => {
     if (playing) return;
-    const read = () => void player.history().then(setHistory);
+    const read = () => void player.history().then((list) => { setHistory(list); widget.keep(list); });
     read();
     const marks = () => void player.allBookmarks().then(setBookmarks);
     marks();
-    const offs = [player.on('historychange', read), player.on('bookmarkschange', marks)];
+    const loved = () => void player.favourites().then(setHearts);
+    loved();
+    void readYears();
+    const offs = [player.on('historychange', read), player.on('bookmarkschange', marks), player.on('favouriteschange', loved)];
     return () => offs.forEach((off) => off());
-  }, [player, playing]);
+  }, [player, playing, readYears]);
 
   const show = (next: Tab) => { setTab(next); setVisited((v) => (v.includes(next) ? v : [...v, next])); };
   const close = () => { player.setFullscreen(false); player.unload(); };
@@ -193,12 +201,15 @@ function App({ saved }: { saved: PlayerOptions }) {
       lists.gone(entry.id);
       forget(entry.id);
       void player.forgetBookmarks(entry.id);
+      void player.forgetFavourite(entry.id);
       setGone((n) => n + 1);
       await Promise.all([phone.load(), phone.loadSongs()]);
     } catch { setProblem({ text: `“${entry.name}” could not be deleted. Another app may be using it, or its folder is read-only.` }); }
   })(), asksTwice() && !entry.ref.startsWith('folder:') ? { label: 'Stop Android from asking again', run: stopAskingTwice } : undefined);
   const more: Actions = {
     subtitles: setFinding, remove: removeFile,
+    liked: (entry) => hearts.some((e) => e.key === entry.id),
+    like: (entry, on) => void player.setFavourite(toItems([entry])[0], on, entry.duration),
     tone: Platform.OS !== 'android' ? undefined : (entry, kind) => void (async () => {
       try {
         const done = await setTone(await addressOf(entry), entry.title ?? base(entry.name), kind);
@@ -212,9 +223,17 @@ function App({ saved }: { saved: PlayerOptions }) {
     videos: <Videos {...files} />,
     folders: <Folders {...files} gone={gone} onFiles={() => void openFiles()} />,
     network: <Network history={history} again={(e) => void again(e)} forget={forget} addTo={setAdding} onLink={openLink} problem={linkProblem} onSample={(item) => { setLinkProblem(''); void player.load({ ...item, ref: item.src }); }} />,
-    playlists: <PlaylistsScreen {...files} lists={lists} />,
-    history: <History history={history} bookmarks={bookmarks} onForgetBookmark={(key, time) => void player.forgetBookmarks(key, time)} again={(e, at) => void again(e, at)} forget={forget} addTo={setAdding} incognito={incognito} onIncognito={(on) => change('incognito', on)} />,
+    playlists: <PlaylistsScreen {...files} lists={lists} hearts={hearts} />,
+    history: <History history={history} bookmarks={bookmarks} onForgetBookmark={(key, time) => void player.forgetBookmarks(key, time)} again={(e, at) => void again(e, at)} forget={forget} addTo={setAdding} incognito={incognito} onIncognito={(on) => change('incognito', on)} years={years} songs={phone.songs} play={play} onForgetYear={(y) => void player.forgetListened(y).then(readYears)} />,
   };
+  // Play on the widget while the app was closed: go on with the last one, once the files it may belong to are known.
+  useEffect(() => widget.onResume(setResume), []);
+  useEffect(() => {
+    if (!resume || (Platform.OS === 'android' && (phone.access === null || phone.songAccess === null))) return;
+    setResume(null);
+    if (!playing) void player.history().then((list) => { const last = list.find((e) => e.key === resume); if (last) void again(last); });
+  }, [resume, phone.access, phone.songAccess]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { widget.paint(getTheme(look.id, look.accent)); }, [look]);
   useEffect(() => paintBars(!!c.light && !playing), [c.light, playing]);
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>

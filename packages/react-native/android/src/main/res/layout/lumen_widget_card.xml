@@ -1,0 +1,26 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/lumen_widget" android:layout_width="match_parent" android:layout_height="match_parent">
+  <ImageView android:id="@+id/lumen_back" android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/lumen_widget_back" android:scaleType="fitXY" android:tint="#17181c" android:importantForAccessibility="no" />
+  <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center_vertical" android:orientation="horizontal" android:padding="14dp">
+    <FrameLayout android:layout_width="96dp" android:layout_height="96dp">
+      <FrameLayout android:id="@+id/lumen_blank" android:layout_width="match_parent" android:layout_height="match_parent">
+        <ImageView android:id="@+id/lumen_blank_back" android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/lumen_widget_tile" android:scaleType="fitXY" android:tint="#24262d" android:importantForAccessibility="no" />
+        <ImageView android:id="@+id/lumen_blank_sign" android:layout_width="26dp" android:layout_height="26dp" android:layout_gravity="center" android:src="@drawable/lumen_play" android:tint="#ffb23e" android:importantForAccessibility="no" />
+      </FrameLayout>
+      <ImageView android:id="@+id/lumen_cover" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitCenter" android:visibility="gone" android:importantForAccessibility="no" />
+    </FrameLayout>
+    <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="14dp" android:gravity="center_vertical" android:orientation="vertical">
+      <TextView android:id="@+id/lumen_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end" android:textSize="17sp" android:textStyle="bold" android:textColor="#f3f1ec" />
+      <TextView android:id="@+id/lumen_artist" android:layout_width="match_parent" android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end" android:textSize="14sp" android:textColor="#a5a29b" />
+      <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:gravity="center_vertical" android:orientation="horizontal">
+        <ImageView android:id="@+id/lumen_previous" android:layout_width="44dp" android:layout_height="48dp" android:padding="10dp" android:src="@drawable/lumen_previous" android:tint="#f3f1ec" android:contentDescription="@string/lumen_widget_previous" android:visibility="gone" />
+        <FrameLayout android:id="@+id/lumen_play" android:layout_width="48dp" android:layout_height="48dp" android:padding="1dp" android:contentDescription="@string/lumen_widget_play">
+        <ImageView android:id="@+id/lumen_play_back" android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/lumen_widget_round" android:tint="#ffb23e" android:importantForAccessibility="no" />
+        <ImageView android:id="@+id/lumen_play_sign" android:layout_width="22dp" android:layout_height="22dp" android:layout_gravity="center" android:src="@drawable/lumen_play" android:tint="#1d1203" android:importantForAccessibility="no" />
+      </FrameLayout>
+        <ImageView android:id="@+id/lumen_next" android:layout_width="44dp" android:layout_height="48dp" android:padding="10dp" android:src="@drawable/lumen_next" android:tint="#f3f1ec" android:contentDescription="@string/lumen_widget_next" android:visibility="gone" />
+        <FrameLayout android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+        <ImageView android:id="@+id/lumen_heart" android:layout_width="44dp" android:layout_height="48dp" android:padding="10dp" android:src="@drawable/lumen_heart_empty" android:tint="#a5a29b" android:contentDescription="@string/lumen_widget_like" android:visibility="gone" />
+      </LinearLayout>
+    </LinearLayout>
+  </LinearLayout>
+</FrameLayout>

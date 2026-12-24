@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { lineAt, lrclib, parseLyrics, songOf } from '../src';
+import { lineAt, lrclib, parseLyrics, pickLine, songOf } from '../src';
 
 const same = (a: unknown, b: unknown) => expect(a).toEqual(b);
 
@@ -40,4 +40,16 @@ test('prefers the recording of the same length with timed words, and says when t
     globalThis.fetch = (async () => { throw new TypeError('offline'); }) as typeof fetch;
     await expect(lrclib().search({ title: 'x' })).rejects.toMatchObject({ code: 'network' });
   } finally { globalThis.fetch = real; }
+});
+
+test('lines to share stay together, six at the most', () => {
+  same(pickLine(null, 4), [4, 4]);
+  same(pickLine([4, 4], 6), [4, 6]);
+  same(pickLine([4, 6], 2), [2, 6]);
+  same(pickLine([2, 6], 9), [9, 9]); // too far: starts again there
+  same(pickLine([2, 6], 2), [3, 6]);
+  same(pickLine([2, 6], 6), [2, 5]);
+  same(pickLine([2, 6], 3), [3, 6]);
+  same(pickLine([2, 6], 5), [2, 5]);
+  same(pickLine([4, 4], 4), null);
 });

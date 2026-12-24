@@ -90,7 +90,7 @@ export const settingGroups: SettingGroup[] = [
     { path: 'power.saver', label: 'Battery saver', type: 'select', options: [['Automatic', 'auto'], ['On', 'on'], ['Off', 'off']] },
     { path: 'power.maxHeight', label: 'Highest quality', type: 'select', options: [['No limit', null], ['1080p', 1080], ['720p', 720], ['480p', 480]] },
   ] },
-  { title: 'Privacy', about: 'Incognito, watch history', icon: 'lock', fields: [toggle('incognito', 'Incognito mode', 'History'), toggle('remember.history', 'Keep a watch history')] },
+  { title: 'Privacy', about: 'Incognito, watch history', icon: 'lock', fields: [toggle('incognito', 'Incognito mode', 'History'), toggle('remember.history', 'Keep a watch history'), { path: 'remember.plays', part: 'Music', label: 'Count songs for my year in music', type: 'toggle', on: 'native' }] },
 ];
 
 export type Where = 'web' | 'ios' | 'android';

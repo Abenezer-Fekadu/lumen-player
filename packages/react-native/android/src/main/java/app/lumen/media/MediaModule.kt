@@ -56,6 +56,8 @@ class ShownRecord : Record {
   @Field val previous: Boolean = false
   @Field val step: Int = 10
   @Field val stepBack: Int = 10
+  @Field val key: String = ""
+  @Field val liked: Boolean? = null
 }
 class SoundRecord : Record {
   @Field val skipSilence: Boolean = false
@@ -112,13 +114,46 @@ class MediaModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("LumenMedia")
-    Events("shared", "command", "devices", "cast", "remote", "speakers")
+    Events("shared", "command", "devices", "cast", "remote", "speakers", "resume")
 
-    OnNewIntent { intent -> if (sharing(intent)) { given = intent; sendEvent("shared", Bundle()) } }
+    OnNewIntent { intent -> if (sharing(intent)) { given = intent; sendEvent("shared", Bundle()) }; if (resuming(intent)) { again = intent; sendEvent("resume", Bundle()) } }
     Function("takeShared") { takeShared() }
+    /** What the widget asks to go on with, once. */
+    Function("takeResume") {
+      val intent = again ?: appContext.currentActivity?.intent
+      again = null
+      if (resuming(intent)) intent!!.let { it.putExtra(TAKEN, true); it.getStringExtra(RESUME) } else null
+    }
+    /** Draws lines of a song as a picture. Gives the address of the file, which `share` hands on. */
+    AsyncFunction("lyricsCard") { lines: List<String>, title: String, artist: String, cover: String, colour: Int, promise: Promise ->
+      val app = context.applicationContext
+      pictures.execute {
+        try {
+          val card = Sharing.card(lines, title, artist, app.applicationInfo.loadLabel(app.packageManager).toString(), Sharing.picture(app, cover), colour)
+          val file = File(Sharing.folder(app), "lyrics-${System.currentTimeMillis()}.png")
+          file.outputStream().use { card.compress(Bitmap.CompressFormat.PNG, 100, it) }
+          promise.resolve(Uri.fromFile(file).toString())
+        } catch (e: Exception) { promise.reject("ERR_CARD", e.message ?: "It could not be drawn", e) }
+      }
+    }
+    Function("share") { address: String, type: String ->
+      val name = Uri.parse(address).lastPathSegment ?: return@Function
+      appContext.currentActivity?.startActivity(Sharing.chooser(context, File(Sharing.folder(context), name), type))
+      Unit
+    }
+    Function("canOfferWidget") { LumenWidget.offered(context.applicationContext) }
+    Function("offerWidget") { LumenWidget.offer(context.applicationContext) }
+    Function("paintWidget") { look: Map<String, String> -> LumenWidget.paint(context.applicationContext, look) }
+    Function("keepWidget") { keys: List<String>, title: String, artist: String -> LumenWidget.keep(context.applicationContext, keys, title, artist) }
 
-    OnCreate { (context.applicationContext as? Application)?.registerActivityLifecycleCallbacks(activities) }
+    OnCreate {
+      home = context.applicationContext
+      LumenWidget.command = command
+      LumenWidget.wanted = { main.post { picturedFor = null; widget() } }
+      (context.applicationContext as? Application)?.registerActivityLifecycleCallbacks(activities)
+    }
     OnDestroy {
+      if (LumenWidget.command === command) { LumenWidget.command = null; LumenWidget.wanted = null }
       (appContext.reactContext?.applicationContext as? Application)?.unregisterActivityLifecycleCallbacks(activities)
       main.post { close(); untuneAll(); caster?.release(); caster = null; speakers?.close(); speakers = null }
       if (loudness.isInitialized()) loudness.value.close()
@@ -204,7 +239,7 @@ class MediaModule : Module() {
     }
     Function("setImmersive") { on: Boolean -> main.post { immerse(on) }; Unit }
     Function("untune") { player: VideoPlayer -> main.post { if ((session?.player as? LocalPlayer)?.exo === player.player) handOver(); tuners.remove(player)?.close() }; Unit }
-    Function("show") { what: ShownRecord? -> main.post { show(what?.let { Shown(it.title, it.artist, it.artwork, it.uri, it.next, it.previous, it.step, it.stepBack) }) }; Unit }
+    Function("show") { what: ShownRecord? -> main.post { show(what?.let { Shown(it.title, it.artist, it.artwork, it.uri, it.next, it.previous, it.step, it.stepBack, it.key, it.liked) }) }; Unit }
     Function("setPicture") { on: Boolean -> main.post { picture = on; applyPicture() }; Unit }
     AsyncFunction("waitForTurn") { wide: Boolean, promise: Promise -> main.post { waitForTurn(wide, promise) }; Unit }
 
@@ -240,6 +275,8 @@ class MediaModule : Module() {
   // ---- sharing ----
 
   private var given: Intent? = null
+  private var again: Intent? = null
+  private fun resuming(intent: Intent?) = runCatching { intent != null && intent.hasExtra(RESUME) && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0 && !intent.getBooleanExtra(TAKEN, false) }.getOrDefault(false)
   // What is inside was packed by another app, and may not even be readable.
   private fun sharing(intent: Intent?) = runCatching { intent != null && (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE) &&
     // Coming back through the list of recent apps gives the old intent again.
@@ -323,6 +360,33 @@ class MediaModule : Module() {
       PlaybackService.running?.let { if (!it.isSessionAdded(s)) it.addSession(s) }
         ?: context.startService(Intent(context, PlaybackService::class.java))
     } catch (_: IllegalStateException) { /* the app went away in the meantime */ }
+    widget()
+  }
+
+  // ---- the widget on the home screen ----
+
+  /** The module outlives its React context for a moment. */
+  private var home: Context? = null
+  private var heard: Player? = null
+  private var picturedFor: MediaMetadata? = null
+  private val beat = object : Player.Listener {
+    override fun onEvents(player: Player, events: Player.Events) { if (events.containsAny(Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED)) widget() }
+  }
+  private fun widget() {
+    val app = home ?: return
+    val player = session?.player
+    if (player !== heard) { heard?.removeListener(beat); player?.addListener(beat); heard = player }
+    val what = shown
+    if (player == null || what == null) { picturedFor = null; return LumenWidget.show(app, null) }
+    LumenWidget.show(app, Track(what.key, what.title, what.artist, LumenWidget.going(player), what.next, what.previous, what.liked))
+    val data = local?.metadata ?: return
+    if (data == picturedFor || what.key.isEmpty() || !LumenWidget.used(app)) return
+    picturedFor = data
+    // The session keeps the picture that it has loaded, so it is not fetched twice.
+    val loading = session?.bitmapLoader?.loadBitmapFromMetadata(data)
+    // A file is looked into first. Until then the old picture must not stand beside the new name.
+    if (loading == null) return LumenWidget.cover(app, null)
+    loading.addListener({ val picture = runCatching { loading.get() }.getOrNull(); main.post { if (picturedFor == data) LumenWidget.cover(app, picture) } }, { it.run() })
   }
 
   /** Skipping stands next to play when there is no other video to go to, and further out when there is. */
@@ -361,6 +425,7 @@ class MediaModule : Module() {
     val metadata = data.build()
     local?.let { it.metadata = metadata; it.refresh() }
     onTv?.let { it.metadata = metadata; it.refresh() }
+    if (session != null) widget()
   }
 
   /** Takes a picture out of a file on the phone. */
@@ -472,6 +537,7 @@ class MediaModule : Module() {
     session = null
     drawn = ""
     artwork = null
+    widget()
   }
 
   /** Another screen took over, gave back, or says where it is. */

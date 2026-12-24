@@ -4,6 +4,8 @@ export interface Entry {
   id: string; ref: string; name: string;
   /** What a song says about itself. */
   title?: string; artist?: string;
+  /** It is a song, though its name does not say so. */
+  sound?: boolean;
   /** Seconds, milliseconds since 1970, pixels. Folders added by hand do not tell these. */
   duration?: number; modified?: number; width?: number; height?: number; size?: number;
   /** Where it is, to show to people. */

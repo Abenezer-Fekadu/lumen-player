@@ -487,6 +487,22 @@ void main() {
     await finish(t, c);
   });
 
+  testWidgets('remembers what got a heart', (t) async {
+    final storage = MemoryStorage(), c = await start(t, storage: storage);
+    expect(c.isFavourite, isFalse);
+    c.toggleFavourite();
+    expect(c.isFavourite, isTrue);
+    await c.setFavourite(const MediaItem('https://x/b.mp3', id: 'b', title: 'B'), true);
+    expect((await c.favourites()).map((e) => e.key), ['b', 'film']);
+    expect((await c.favourites()).last.title, 'The Long Way North');
+    await finish(t, c);
+    final again = await start(t, storage: storage);
+    expect(again.isFavourite, isTrue);
+    again.toggleFavourite();
+    expect((await again.favourites()).map((e) => e.key), ['b']);
+    await finish(t, again);
+  });
+
   testWidgets('reconnects where it stopped', (t) async {
     final c = await start(t);
     await c.seek(const Duration(seconds: 33));

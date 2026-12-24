@@ -55,6 +55,8 @@ export interface ControlFlags {
   episodes: boolean;
   /** Moments the viewer saves in a video, to go back to. */
   bookmarks: boolean;
+  /** A heart for what the viewer likes. Needs `storage`. */
+  favourites: boolean;
 }
 
 /** Buttons that can stand in either row of the player. */
@@ -71,11 +73,11 @@ export interface Labels {
   skipIntro: string; skipRecap: string; skipCredits: string; nextEpisode: string;
   batterySaver: string; subtitleDelay: string; subtitleSize: string;
   live: string; retry: string; close: string; backToMenu: string; upTo: string;
-  bookmarks: string; addBookmark: string; bookmarkAdded: string; bookmarkName: string; noBookmarks: string; saved: string; rename: string; remove: string; buttons: string; watching: string; picture: string; player: string;
+  favourite: string; unfavourite: string; bookmarks: string; addBookmark: string; bookmarkAdded: string; bookmarkName: string; noBookmarks: string; saved: string; rename: string; remove: string; buttons: string; watching: string; picture: string; player: string;
   /** Names that fit under an icon. */
   short: Record<ButtonName, string>;
   brightness: string; audioDelay: string; originalAudio: string; addAudio: string; addSubtitles: string;
-  saveSubtitles: string; findSubtitles: string; search: string; title: string; language: string; searching: string; noSubtitles: string; searchIn: string; showPicture: string; sound: string; lyrics: string; findLyrics: string; noLyrics: string; unsureLyrics: string; changeLyrics: string; synced: string; growLyrics: string; shrinkLyrics: string; lyricsTime: string; lyricsLater: string; lyricsEarlier: string; speakers: string; speakerAuto: string; speakerMore: string; speakerKinds: Record<Speaker['kind'], string>; details: string; facts: Record<FactName, string>; repeat: string; cover: string; more: string;
+  saveSubtitles: string; findSubtitles: string; search: string; title: string; language: string; searching: string; noSubtitles: string; searchIn: string; showPicture: string; sound: string; lyrics: string; findLyrics: string; noLyrics: string; unsureLyrics: string; changeLyrics: string; synced: string; shareLyrics: string; shareHint: string; share: string; shareFailed: string; growLyrics: string; shrinkLyrics: string; lyricsTime: string; lyricsLater: string; lyricsEarlier: string; speakers: string; speakerAuto: string; speakerMore: string; speakerKinds: Record<Speaker['kind'], string>; details: string; facts: Record<FactName, string>; repeat: string; cover: string; more: string;
   subtitlesAdded: string; subtitlesSaved: string; notSaved: string; fileUnreadable: string; audioFailed: string; save: string; saveKey: string;
   markers: string; autoSkip: string; introStart: string; introEnd: string; outroStart: string; clearMarkers: string; skipped: string; markersHint: string;
   sleep: string; minutes: string; endOfVideo: string; sleeping: string; reconnecting: string;
@@ -115,6 +117,8 @@ export interface PlayerConfig {
     position: boolean; preferences: boolean;
     /** What was watched and where it stopped, for lists like "Continue watching". */
     history: boolean;
+    /** Counts songs and hours for `player.listened()`. They stay on the device. */
+    plays: boolean;
   };
   /** Keep playing when the viewer leaves the app, with buttons in the notifications and on the lock screen (native only). `pip` shrinks to a small window instead. */
   background: boolean | 'pip';
@@ -224,13 +228,13 @@ export const defaultLabels: Labels = {
   skipIntro: 'Skip intro', skipRecap: 'Skip recap', skipCredits: 'Skip outro', nextEpisode: 'Next episode',
   batterySaver: 'Battery saver', subtitleDelay: 'Delay', subtitleSize: 'Size',
   live: 'Live', retry: 'Try again', close: 'Close', backToMenu: 'Back', upTo: 'Up to {n}',
-  bookmarks: 'Bookmarks', addBookmark: 'Bookmark this moment', bookmarkAdded: 'Bookmark added at {n}', bookmarkName: 'Name of the bookmark', noBookmarks: 'Save moments you want to come back to. They are kept for this video.', saved: 'Saved moments', rename: 'Rename', remove: 'Remove',
+  favourite: 'Add to favourites', unfavourite: 'Remove from favourites', bookmarks: 'Bookmarks', addBookmark: 'Bookmark this moment', bookmarkAdded: 'Bookmark added at {n}', bookmarkName: 'Name of the bookmark', noBookmarks: 'Save moments you want to come back to. They are kept for this video.', saved: 'Saved moments', rename: 'Rename', remove: 'Remove',
   buttons: 'Buttons', watching: 'Playback', picture: 'Picture', player: 'Player',
   short: { cast: 'Cast', sleep: 'Sleep', snapshot: 'Photo', bookmarks: 'Marks', pip: 'Pop out', episodes: 'List', speed: 'Speed', subtitles: 'Subtitles', audio: 'Audio', lock: 'Lock', fit: 'Size', settings: 'Settings', fullscreen: 'Full' },
   brightness: 'Brightness', audioDelay: 'Delay', originalAudio: 'Original audio', addAudio: 'Add audio file', addSubtitles: 'Add subtitle file',
   saveSubtitles: 'Save subtitle file', findSubtitles: 'Find subtitles online', search: 'Search', title: 'Title', language: 'Language',
   searching: 'Searching…', noSubtitles: 'No subtitles found. Try a shorter title or another language.',
-  searchIn: 'Search in {n}', showPicture: 'Show the picture', sound: 'Sound', lyrics: 'Lyrics', findLyrics: 'Song and artist', noLyrics: 'No lyrics found. Try the name of the song and the artist.', unsureLyrics: 'None of these fits for certain. Choose the right one, or search in other words.', changeLyrics: 'Find other lyrics', synced: 'In time', growLyrics: 'Lyrics on the whole screen', shrinkLyrics: 'Make the lyrics small', lyricsTime: 'Timing', lyricsLater: '{n} s later', lyricsEarlier: '{n} s earlier', details: 'Details',
+  searchIn: 'Search in {n}', showPicture: 'Show the picture', sound: 'Sound', lyrics: 'Lyrics', findLyrics: 'Song and artist', noLyrics: 'No lyrics found. Try the name of the song and the artist.', unsureLyrics: 'None of these fits for certain. Choose the right one, or search in other words.', changeLyrics: 'Find other lyrics', synced: 'In time', shareLyrics: 'Share lines', shareHint: 'Tap the lines you want', share: 'Share', shareFailed: 'The picture could not be made', growLyrics: 'Lyrics on the whole screen', shrinkLyrics: 'Make the lyrics small', lyricsTime: 'Timing', lyricsLater: '{n} s later', lyricsEarlier: '{n} s earlier', details: 'Details',
   speakers: 'Play sound on', speakerAuto: 'Automatic', speakerMore: 'Connect another one', speakerKinds: { phone: 'This device', headphones: 'Headphones', bluetooth: 'Bluetooth', speaker: 'Speaker', tv: 'TV', usb: 'USB sound', car: 'Car' },
   facts: { title: 'Title', artist: 'Artist', album: 'Album', genre: 'Genre', year: 'Year', length: 'Length', format: 'Format', size: 'Size', picture: 'Picture', video: 'Video', audio: 'Audio', bitrate: 'Data rate', changed: 'Changed', location: 'Location' },
   repeat: 'Repeat', cover: 'Change the look of the cover', more: 'More',
@@ -253,7 +257,7 @@ export const defaultLabels: Labels = {
   subtitleErrors: {
     key: 'The service did not accept the key. Check it and save it again.',
     limit: 'The download limit for today has been reached.',
-    network: 'The subtitle service could not be reached.',
+    network: 'The service could not be reached. Check your connection.',
   },
   errors: {
     network: 'The video could not be reached. Check the link or your connection.',
@@ -269,12 +273,12 @@ export const defaultConfig: PlayerConfig = {
   rates: [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2],
   seekStep: 10, seekBackStep: null, fit: 'contain', autoNext: true, ambient: true, autoSkip: false, reconnect: 4,
   preferredAudioLanguage: null, preferredTextLanguage: null,
-  remember: { position: true, preferences: true, history: true },
+  remember: { position: true, preferences: true, history: true, plays: false },
   background: false, incognito: false, rotation: 'auto',
   controls: {
     title: true, seekButtons: true, volume: true, time: true, subtitles: true, settings: true, speed: true,
     quality: true, audio: true, pip: true, airplay: true, fullscreen: true, fit: true, lock: true,
-    playlist: true, skipMarkers: true, editMarkers: true, sideSliders: true, brightness: true, playButton: true, sleep: true, preview: true, snapshot: true, episodes: true, cast: true, bookmarks: true,
+    playlist: true, skipMarkers: true, editMarkers: true, sideSliders: true, brightness: true, playButton: true, sleep: true, preview: true, snapshot: true, episodes: true, cast: true, bookmarks: true, favourites: true,
   },
   hideDelay: 3000,
   gestures: { doubleTapSeek: true, longPressRate: 2, brightness: true, volume: true },

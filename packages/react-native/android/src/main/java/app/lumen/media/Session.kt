@@ -19,7 +19,7 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 
 /** What the notification and the lock screen say about the video. */
-data class Shown(val title: String, val artist: String, val artwork: String, val uri: String, val next: Boolean, val previous: Boolean, val step: Int, val stepBack: Int)
+data class Shown(val title: String, val artist: String, val artwork: String, val uri: String, val next: Boolean, val previous: Boolean, val step: Int, val stepBack: Int, /** For the widget. '' for what nobody else should see. */ val key: String = "", val liked: Boolean? = null)
 
 private val NEXT = intArrayOf(Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
 private val PREVIOUS = intArrayOf(Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
@@ -123,7 +123,10 @@ class PlaybackService : MediaSessionService() {
   override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
   /** Swiping the app away ends the film too. */
-  override fun onTaskRemoved(rootIntent: Intent?) = pauseAllPlayersAndStopSelf()
+  override fun onTaskRemoved(rootIntent: Intent?) {
+    LumenWidget.show(this, null)
+    pauseAllPlayersAndStopSelf()
+  }
 
   override fun onDestroy() {
     running = null

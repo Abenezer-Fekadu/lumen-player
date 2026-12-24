@@ -1,0 +1,12 @@
+<resources>
+  <string name="lumen_widget_about">What plays, with its cover and buttons</string>
+  <string name="lumen_widget_song">Your music</string>
+  <string name="lumen_widget_artist">Always one tap away</string>
+  <string name="lumen_widget_nothing">Nothing played yet</string>
+  <string name="lumen_widget_play">Play</string>
+  <string name="lumen_widget_pause">Pause</string>
+  <string name="lumen_widget_next">Next</string>
+  <string name="lumen_widget_previous">Previous</string>
+  <string name="lumen_widget_like">Add to favourites</string>
+  <string name="lumen_widget_unlike">Remove from favourites</string>
+</resources>

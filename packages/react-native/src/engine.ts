@@ -24,6 +24,8 @@ export class ExpoVideoEngine implements MediaEngine {
 
   private sink!: EngineSink;
   private token = 0;
+  /** The player has the present item, not only the wish to open it. */
+  private opened = false;
   private startTime = 0;
   private rate = 1;
   private loaded = false;
@@ -104,7 +106,8 @@ export class ExpoVideoEngine implements MediaEngine {
         // Not a timer: those wait while the app is in the background.
         const late = this.leaving ? Date.now() - this.leftAt : 0;
         if (late > 60_000 || (late > 0 && !this.leaving!.playing)) this.drop();
-        if (this.loaded && !this.startTime)
+        // News of the file before can still come in while the next one opens, and would be kept as its place.
+        if (this.loaded && this.opened && !this.startTime)
           sink.update({ currentTime, bufferedEnd: Math.max(0, bufferedPosition), duration: finite(p.duration) });
       }),
       p.addListener('sourceLoad', (e) => {
@@ -213,7 +216,7 @@ export class ExpoVideoEngine implements MediaEngine {
     const token = ++this.token;
     if (!this.going) this.drop();
     this.going = false;
-    this.loaded = false;
+    this.loaded = this.opened = false;
     this.heights = [];
     this.quality = null;
     this.item = { item, at: startTime };
@@ -241,7 +244,9 @@ export class ExpoVideoEngine implements MediaEngine {
       if (token === this.token) this.sink.error({ code: codeOf(String(e)), detail: String(e) });
       return;
     }
-    if (token === this.token) this.native.playbackRate = this.rate;
+    if (token !== this.token) return;
+    this.opened = true;
+    this.native.playbackRate = this.rate;
   }
 
   /** A tiny picture of a moment in a file on the device. Null for streams, which would have to be downloaded twice. */

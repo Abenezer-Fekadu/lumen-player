@@ -33,7 +33,7 @@ export const VideoRow = memo(function VideoRow({ entry, seen, checked, onPress, 
   };
   const compact = layout === 'compact';
   return (
-    <Row icon={isLink(entry) ? 'globe' : isAudio(entry.name) ? 'audio' : 'file'} thumb={compact ? undefined : entry.thumb ?? ''} large={layout === 'large'} title={entry.title ?? entry.name}
+    <Row icon={isLink(entry) ? 'globe' : entry.sound || isAudio(entry.name) ? 'audio' : 'file'} thumb={compact ? undefined : entry.thumb ?? ''} large={layout === 'large'} title={entry.title ?? entry.name}
       badge={!compact && entry.duration ? formatTime(entry.duration) : undefined} tags={[...(compact && entry.duration ? [{ text: formatTime(entry.duration), kind: 'plain' as const, icon: 'clock' as const, line: 2 as const, column: 52 }] : []), ...order.filter((f) => entry.title === undefined || f === 'format' || f === 'size').flatMap((f) => (fields.includes(f) && text[f] ? [{ ...looks[f], text: text[f] }] : []))]}
       note={entry.artist ?? (seen && historyLabel(seen))} entry={seen} checked={checked}
       onPress={() => onPress(entry)} action={onMore && { icon: 'more', label: `Details of ${entry.name}`, run: () => onMore(entry) }} />
@@ -93,6 +93,8 @@ export interface Actions {
   subtitles: (entry: Entry) => void;
   watched: (entry: Entry, on: boolean) => void;
   remove: (entry: Entry) => void;
+  liked: (entry: Entry) => boolean;
+  like: (entry: Entry, on: boolean) => void;
   /** Makes a song a sound of the phone. Not everywhere. */
   tone?: (entry: Entry, kind: Tone) => void;
 }
@@ -126,13 +128,14 @@ function About({ entry, seen, play, addTo, extra, more: act, onClose }: { addTo?
       {([['phone', 'Ringtone', 'ringtone'], ['bell', 'Notification sound', 'notification'], ['clock', 'Alarm sound', 'alarm']] as const).map(([icon, label, kind]) => <Option key={kind} icon={icon} label={label} onPress={() => { onClose(); act.tone!(entry, kind); }} />)}
     </Sheet>
   );
-  const then = (run: () => void) => () => { onClose(); run(); }, audio = isAudio(entry.name);
+  const then = (run: () => void) => () => { onClose(); run(); }, audio = !!entry.sound || isAudio(entry.name);
   return (
     <Sheet title={entry.title ?? entry.name} onClose={onClose} lead={<HeadThumb uri={entry.thumb} icon={isLink(entry) ? 'globe' : audio ? 'audio' : 'file'} />}>
       <Option icon="play" label={seen && !seen.finished ? 'Continue' : 'Play'} onPress={() => play({})} />
       {seen && !seen.finished && <Option icon="replay" label="Play from the start" onPress={() => play({ fromStart: true })} />}
       {!audio && <Option icon="audio" label="Play as audio" onPress={() => play({ audioOnly: true })} />}
       {!audio && <Option icon="subtitles" label="Find subtitles" onPress={then(() => act.subtitles(entry))} />}
+      {act.liked(entry) ? <Option icon="heart" label="Remove from favourites" onPress={then(() => act.like(entry, false))} /> : <Option icon="heartEmpty" label="Add to favourites" onPress={then(() => act.like(entry, true))} />}
       {addTo && <Option icon="list" label="Add to playlist" onPress={then(() => addTo(entry))} />}
       {audio && !isLink(entry) && act.tone && <Option icon="bell" label="Set as ringtone" onPress={() => setTones(true)} />}
       {!audio && <Option icon="check" label={seen?.finished ? 'Mark as not watched' : 'Mark as watched'} onPress={then(() => act.watched(entry, !seen?.finished))} />}

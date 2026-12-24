@@ -1,11 +1,12 @@
 import {
-  clamp, fill, formatTime, historyKey, icons, lineAt, lyricsLater, moodOf, parseLyrics, songOf, withLater, stepOf, SubtitleError,
+  clamp, fill, formatTime, historyKey, icons, lineAt, lyricsLater, moodOf, parseLyrics, pickLine, songOf, withLater, stepOf, SubtitleError,
   type LyricLine, type Lyrics, type LyricsResult, type MediaItem, type MenuPage, type Player, type Song,
 } from '@lumen-player/core';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { ActivityIndicator, AppState, BackHandler, KeyboardAvoidingView, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, AppState, BackHandler, KeyboardAvoidingView, PanResponder, Platform, Pressable, processColor, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { Ambient, Cover, shapes, useStillness } from './Cover';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
+import { Image } from 'expo-image';
 import type { ExpoVideoEngine } from './engine';
 import { media } from './media';
 import { useStill } from './Still';
@@ -82,7 +83,7 @@ function useLyrics(player: Player, item: MediaItem | null, song: Song, on: boole
 
 /** Playing sound without a picture: the cover, the song and a few large buttons. */
 export function Music({ player, pad, busy, onMenu, onClose }: { player: Player; pad: Pad; busy: boolean; onMenu(p: MenuPage): void; onClose?: () => void }) {
-  const s = usePlayerState(player, (x) => ({ item: x.item, on: x.wantsPlay, ended: x.ended, many: x.playlist.length > 1, count: x.playlist.length, index: x.index, sleep: x.sleep !== null, sounds: x.audioOnly && !x.item?.sound, casting: x.cast.status === 'on', shuffled: x.shuffled, reading: x.reading && !!player.config.lyricsProvider }));
+  const s = usePlayerState(player, (x) => ({ item: x.item, on: x.wantsPlay, ended: x.ended, many: x.playlist.length > 1, count: x.playlist.length, index: x.index, sleep: x.sleep !== null, sounds: x.audioOnly && !x.item?.sound, casting: x.cast.status === 'on', shuffled: x.shuffled, favourite: x.favourite, reading: x.reading && !!player.config.lyricsProvider }));
   const { controls, lyricsProvider } = player.config;
   const { theme, audio, loop, incognito } = player.config, { labels: l } = player;
   const { song, genre, cover: art, frame, known } = useSong(player, s.item), cover = incognito && !onPhone(art) ? undefined : art;
@@ -168,10 +169,10 @@ export function Music({ player, pad, busy, onMenu, onClose }: { player: Player; 
         </View>
         <View style={[{ flex: 1 }, wide && { flexDirection: 'row', alignItems: 'center', gap: 20, paddingHorizontal: 20 }]}>
           <View style={[{ flex: 1, justifyContent: 'center' }, wide && { alignSelf: 'stretch' }]}>
-            {reading ? <Sung player={player} words={words} song={song} later={later} onMove={move} onSearch={(q) => void search({ title: q }, false)} onChoose={choose} /> : picture}
+            {reading ? <Sung player={player} words={words} song={song} later={later} onMove={move} cover={cover} colour={mood[0]} onSearch={(q) => void search({ title: q }, false)} onChoose={choose} /> : picture}
           </View>
           <View style={[{ gap: 14, paddingHorizontal: 26 }, wide && { flex: 1, paddingHorizontal: 0, gap: 4 }]}>
-            <View style={{ gap: 3 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}><View style={{ flex: 1, gap: 3 }}>
               <Text accessibilityRole="header" numberOfLines={wide || reading ? 1 : 2} style={{ color: ink, fontFamily: font, fontSize: reading || wide ? 19 : 24, fontWeight: '800', letterSpacing: -0.3 }}>{song.title}</Text>
               {(!!song.artist || !!genre) && (
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -179,7 +180,7 @@ export function Music({ player, pad, busy, onMenu, onClose }: { player: Player; 
                   {!!genre && <Text numberOfLines={1} style={[m.genre, { color: ink }]}>{genre}</Text>}
                 </View>
               )}
-            </View>
+            </View>{player.canFavourite && button(icons[s.favourite ? 'heart' : 'heartEmpty'], s.favourite ? l.unfavourite : l.favourite, () => player.toggleFavourite(), { size: 26, active: s.favourite })}</View>
             <Seek player={player} />
             <View style={m.row}>
               {s.many && mode(icons.shuffle, l.shuffle, s.shuffled, () => player.setShuffle(!s.shuffled))}
@@ -276,16 +277,54 @@ function Seek({ player }: { player: Player }) {
   );
 }
 
-function Sung({ player, words, song, later, onMove, onSearch, onChoose }: { player: Player; words: Words | null; song: Song; later: number; onMove: (later: number) => void; onSearch: (q: string) => void; onChoose: (r: LyricsResult) => void }) {
+function Sung({ player, words, song, cover, colour, later, onMove, onSearch, onChoose }: { player: Player; words: Words | null; song: Song; cover?: string; colour: string; later: number; onMove: (later: number) => void; onSearch: (q: string) => void; onChoose: (r: LyricsResult) => void }) {
   const { theme } = player.config, { labels: l } = player, ink = theme.foreground;
   const [asking, setAsking] = useState(false), [query, setQuery] = useState('');
   useEffect(() => { setAsking(false); setQuery([song.artist, song.title].filter(Boolean).join(' ')); }, [song.artist, song.title]);
   const lyrics = words?.lyrics;
+  const [chosen, setChosen] = useState<[number, number] | null>(null), [card, setCard] = useState(''), [sharing, setSharing] = useState(false);
+  const done = useCallback(() => { setSharing(false); setChosen(null); setCard(''); }, []);
+  useEffect(done, [lyrics, done]);
+  // The picture is what will be sent, drawn again after every tap.
+  useEffect(() => {
+    if (!media || !sharing || !lyrics || !chosen) return setCard('');
+    let live = true;
+    const lines = lyrics.lines.slice(chosen[0], chosen[1] + 1).map((x) => x.text).filter(Boolean);
+    media.lyricsCard(lines, song.title, song.artist ?? '', cover ?? '', processColor(colour) as number).then((uri) => { if (live) setCard(uri); }, () => { if (live) player.notify(player.labels.shareFailed); });
+    return () => { live = false; };
+  }, [sharing, chosen, lyrics, song, cover, colour, player]);
+  useEffect(() => {
+    if (!sharing) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => { done(); return true; });
+    return () => sub.remove();
+  }, [sharing, done]);
+  const share = (i?: number) => {
+    const at = i ?? (lyrics!.synced ? Math.max(0, lineAt(lyrics!, player.getState().currentTime - later)) : 0), first = lyrics!.lines.findIndex((x, n) => n >= at && !!x.text);
+    setChosen([Math.max(0, first), Math.max(0, first)]); setSharing(true);
+  };
+  if (lyrics && !asking && sharing) return (
+    <View style={{ flex: 1 }}>
+      <Lines player={player} lyrics={lyrics} later={later} chosen={chosen ?? [-1, -1]} onPick={(i) => setChosen((x) => pickLine(x, i))} />
+      <View style={m.share}>
+        {card ? <Image source={{ uri: card }} accessibilityLabel={l.shareLyrics} contentFit="contain" style={{ width: 104, height: 118, borderRadius: 12 }} /> : <View style={{ width: 104, height: 118, alignItems: 'center', justifyContent: 'center' }}>{!!chosen && <ActivityIndicator color={ink} />}</View>}
+        <View style={{ flex: 1, gap: 10 }}>
+          <Text style={{ color: ink, opacity: 0.8, fontSize: 14, lineHeight: 20 }}>{l.shareHint}</Text>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <Pressable accessibilityRole="button" disabled={!card} onPress={() => { media!.share(card, 'image/png'); }} style={({ pressed }) => [m.search, { height: 42, paddingHorizontal: 18, backgroundColor: theme.accent, opacity: !card ? 0.5 : pressed ? 0.7 : 1 }]}><Text style={{ color: theme.onAccent, fontWeight: '700' }}>{l.share}</Text></Pressable>
+            <Pressable accessibilityRole="button" onPress={done} style={({ pressed }) => [m.search, { height: 42, paddingHorizontal: 16, backgroundColor: 'rgba(255,255,255,0.16)' }, pressed && { opacity: 0.7 }]}><Text style={{ color: ink, fontWeight: '600' }}>{l.close}</Text></Pressable>
+          </View>
+        </View>
+      </View>
+    </View>
+  );
   if (lyrics && !asking) return (
     <View style={{ flex: 1 }}>
-      <Lines player={player} lyrics={lyrics} later={later} />
+      <Lines player={player} lyrics={lyrics} later={later} onHold={media ? share : undefined} />
       {lyrics.synced && <Timing player={player} later={later} onMove={onMove} />}
-      <Pressable accessibilityRole="button" onPress={() => { setAsking(true); onSearch(query); }} hitSlop={8} style={{ alignSelf: 'center', padding: 8, marginBottom: 6 }}><Text style={{ color: ink, opacity: 0.6, fontSize: 13 }}>{l.changeLyrics}</Text></Pressable>
+      <View style={{ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 18, marginBottom: 6 }}>
+        {!!media && <Pressable accessibilityRole="button" onPress={() => share()} hitSlop={8} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, padding: 8 }}><Icon path={icons.share} size={15} color={ink} /><Text style={{ color: ink, opacity: 0.85, fontSize: 13, fontWeight: '600' }}>{l.shareLyrics}</Text></Pressable>}
+        <Pressable accessibilityRole="button" onPress={() => { setAsking(true); onSearch(query); }} hitSlop={8} style={{ padding: 8 }}><Text style={{ color: ink, opacity: 0.6, fontSize: 13 }}>{l.changeLyrics}</Text></Pressable>
+      </View>
     </View>
   );
   const go = () => { if (query.trim()) { setAsking(true); onSearch(query.trim()); } };
@@ -310,18 +349,18 @@ function Sung({ player, words, song, later, onMove, onSearch, onChoose }: { play
 }
 
 /** Timed words follow the song, and a tap on a line goes there. Others are only read. */
-function Lines({ player, lyrics, later, small = false }: { player: Player; lyrics: Lyrics; later: number; /** In the card, where the page scrolls instead. */ small?: boolean }) {
+function Lines({ player, lyrics, later, small = false, chosen, onPick, onHold }: { player: Player; lyrics: Lyrics; later: number; /** While lines are chosen to be shared. */ chosen?: [number, number]; onPick?: (i: number) => void; onHold?: (i: number) => void; /** In the card, where the page scrolls instead. */ small?: boolean }) {
   const at = usePlayerState(player, (x) => lineAt(lyrics, x.currentTime + 0.15 - later));
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null), places = useRef<number[]>([]), room = useRef(0), touched = useRef(0);
   const follow = useCallback((animated: boolean) => {
     const y = places.current[Math.max(0, at)];
-    if (lyrics.synced && y !== undefined && Date.now() - touched.current > 4000) scroll.current?.scrollTo({ y: Math.max(0, y - room.current * 0.36), animated });
-  }, [at, lyrics]);
+    if (!chosen && lyrics.synced && y !== undefined && Date.now() - touched.current > 4000) scroll.current?.scrollTo({ y: Math.max(0, y - room.current * 0.36), animated });
+  }, [at, lyrics, !chosen]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { follow(true); }, [follow]);
   const { foreground, fontFamily } = player.config.theme;
   const line = (x: LyricLine, i: number) => (
-    <Pressable key={i} disabled={x.time === null} accessibilityRole={x.time === null ? 'text' : 'button'} accessibilityState={{ selected: i === at }} onPress={() => { touched.current = 0; player.seek(Math.max(0, x.time! + later)); }} onLayout={(e) => { places.current[i] = e.nativeEvent.layout.y; if (i === Math.max(0, at)) follow(false); }}>
-      <Text style={{ color: foreground, fontFamily: fontFamily ?? undefined, opacity: !lyrics.synced ? 0.92 : i === at ? 1 : 0.42, fontSize: small ? 19 : lyrics.synced ? 23 : 18, lineHeight: small ? 27 : lyrics.synced ? 31 : 27, fontWeight: lyrics.synced || small ? '800' : '500', letterSpacing: -0.2 }}>{x.text || (lyrics.synced ? '♪' : ' ')}</Text>
+    <Pressable key={i} disabled={chosen ? !x.text : x.time === null && !onHold} accessibilityRole={x.time === null && !chosen ? 'text' : 'button'} accessibilityState={{ selected: chosen ? i >= chosen[0] && i <= chosen[1] : i === at }} onLongPress={onHold && x.text ? () => onHold(i) : undefined} onPress={() => { if (chosen) return onPick!(i); if (x.time === null) return; touched.current = 0; player.seek(Math.max(0, x.time! + later)); }} onLayout={(e) => { places.current[i] = e.nativeEvent.layout.y; if (i === Math.max(0, at)) follow(false); }}>
+      <Text style={{ color: foreground, fontFamily: fontFamily ?? undefined, opacity: chosen ? (i >= chosen[0] && i <= chosen[1] ? 1 : 0.42) : !lyrics.synced ? 0.92 : i === at ? 1 : 0.42, fontSize: small ? 19 : lyrics.synced ? 23 : 18, lineHeight: small ? 27 : lyrics.synced ? 31 : 27, fontWeight: lyrics.synced || small ? '800' : '500', letterSpacing: -0.2 }}>{x.text || (lyrics.synced ? '♪' : ' ')}</Text>
     </Pressable>
   );
   return (
@@ -345,6 +384,7 @@ const m = StyleSheet.create({
   side: { width: 54, height: 54, alignItems: 'center', justifyContent: 'center' },
   dot: { position: 'absolute', bottom: 5, width: 16, height: 3, borderRadius: 2 },
   genre: { fontSize: 11.5, fontWeight: '700', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, overflow: 'hidden', backgroundColor: 'rgba(255,255,255,0.18)', maxWidth: 130 },
+  share: { flexDirection: 'row', alignItems: 'center', gap: 16, marginHorizontal: 16, marginBottom: 10, padding: 12, borderRadius: 20, backgroundColor: 'rgba(0,0,0,0.32)' },
   track: { height: 4, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.28)', overflow: 'hidden' },
   knob: { position: 'absolute', width: 13, height: 13, borderRadius: 7, marginLeft: -6.5 },
   input: { flex: 1, minWidth: 0, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10, fontSize: 16, backgroundColor: 'rgba(255,255,255,0.14)' },

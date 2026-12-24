@@ -1,6 +1,8 @@
 import { isSong } from './speakers';
 import { defaultConfig, mergeConfig, type Labels, type PlayerConfig, type PlayerOptions } from './config';
 import { readBookmarks, writeBookmarks } from './bookmarks';
+import { forgetYear, readYear, Tally, type Year } from './plays';
+import { readFavourites, writeFavourites } from './favourites';
 import { historyKey, readHistory, writeHistory } from './history';
 import { nameTracks } from './languages';
 import { findMarkers, type Marks } from './markers';
@@ -8,7 +10,7 @@ import { parseTitle } from './opensubtitles';
 import { fits, nextFit } from './fit';
 import { cuesAt, parseCues, toVtt, type Cue } from './subtitles';
 import type {
-  Bookmark, BookmarkEntry,
+  Bookmark, BookmarkEntry, FavouriteEntry,
   AudioCompanion, CastState, CustomControl, EngineSink, EngineState, ExternalAudioTrack, ExternalTextTrack, Fit, HistoryEntry, MediaEngine, MediaItem,
   MediaTrack, PlayerError, PlayerEvents, PlayerState, SkipMarker, SubtitleSearchState,
   Tone,
@@ -49,7 +51,7 @@ const emptyEngineState: EngineState = {
 };
 const perItemState = {
   ...emptyEngineState, wantsPlay: false, started: false, ended: false, error: null, qualityId: null,
-  textTracks: [], textTrackId: null, textOffset: 0, cues: [], markers: [], marker: null, bookmarks: [], renaming: null, facts: null, audioOffset: 0, subtitleSearch: emptySearch, reconnecting: false,
+  textTracks: [], textTrackId: null, textOffset: 0, cues: [], markers: [], marker: null, bookmarks: [], favourite: false, renaming: null, facts: null, audioOffset: 0, subtitleSearch: emptySearch, reconnecting: false,
 } satisfies Partial<PlayerState>;
 
 interface Prefs { volume?: number; muted?: boolean; rate?: number; text?: string; audio?: string; textScale?: number; searchLanguage?: string }
@@ -87,6 +89,8 @@ export class Player {
   private historyAt = 0;
   private historyJob: Promise<void> = Promise.resolve();
   private bookmarkJob: Promise<void> = Promise.resolve();
+  private tally = new Tally(() => this._config);
+  private favouriteJob: Promise<void> = Promise.resolve();
   private sleepTimer: ReturnType<typeof setTimeout> | undefined;
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private reconnects = 0;
@@ -169,6 +173,7 @@ export class Player {
     const changed = (Object.keys(patch) as (keyof PlayerState)[]).some((k) => !Object.is(prev[k], patch[k]));
     if (!changed || this.destroyed) return;
     this.state = { ...prev, ...patch };
+    this.tally.follow(this.state, prev);
     this.listeners.forEach((fn) => fn(this.state, prev));
   }
 
@@ -229,8 +234,8 @@ export class Player {
       await this.prefsReady;
       let item = listed;
       for (const transform of this.transforms) item = await transform(item);
-      const [saved, marks, bookmarks, texts] = await Promise.all([
-        this.recallPosition(item), this.readJson<Marks>(this.marksKey(item)), kept ? old.bookmarks : this.recallBookmarks(item), kept ? [] : this.recallSubtitles(item),
+      const [saved, marks, bookmarks, texts, favourite] = await Promise.all([
+        this.recallPosition(item), this.readJson<Marks>(this.marksKey(item)), kept ? old.bookmarks : this.recallBookmarks(item), kept ? [] : this.recallSubtitles(item), kept ? old.favourite : this.isFavourite(historyKey(item)),
       ]);
       const startTime = options.startTime ?? item.startTime ?? saved;
       if (token !== this.loadToken) return;
@@ -238,7 +243,7 @@ export class Player {
       this.externalTracks = kept?.texts ?? [...(item.textTracks ?? []), ...texts];
       this.externalAudio = kept?.audio ?? item.audioTracks ?? [];
       if (kept) this.autoSkipped = kept.skipped;
-      this.set({ item, currentTime: startTime, bookmarks });
+      this.set({ item, currentTime: startTime, bookmarks, favourite });
       this.updateMarkers();
       if (kept) this.textDecided = !kept.textId?.startsWith('eng:');
       this.syncTextTracks();
@@ -963,13 +968,55 @@ export class Player {
   }
   private async recallBookmarks(item: MediaItem) { return (await this.allBookmarks()).find((e) => e.key === historyKey(item))?.marks ?? []; }
 
+  // ---- favourites ---------------------------------------------------------
+
+  /** Hearts are remembered, so there are none in incognito mode. */
+  get canFavourite() { const { controls, storage, incognito } = this._config; return controls.favourites && !!storage && !incognito && !!this.state.item; }
+  /** Gives this one a heart, or takes it back. */
+  toggleFavourite() { const { item, favourite } = this.state; if (item && this.canFavourite) void this.setFavourite(item, !favourite); }
+  /** The same for anything, also while something else plays. `duration` in seconds, if you know it. */
+  setFavourite(item: MediaItem, on: boolean, duration = 0): Promise<void> {
+    const key = historyKey(item), here = this.state.item;
+    if (here && historyKey(here) === key) { this.set({ favourite: on }); duration ||= this.state.duration; }
+    return this.changeFavourites((list) => {
+      const others = list.filter((e) => e.key !== key);
+      return on ? [{
+        key, title: item.title, subtitle: item.subtitle, ref: item.ref, poster: /^https?:/.test(item.poster ?? '') ? item.poster : undefined, ...(item.sound && { sound: true }),
+        duration: Math.floor(duration), at: Date.now(),
+      }, ...others] : others;
+    });
+  }
+  /** Everything with a heart, the latest first. */
+  async favourites(): Promise<FavouriteEntry[]> {
+    await this.favouriteJob;
+    return readFavourites(this._config.storage);
+  }
+  async isFavourite(key: string) { return (await this.favourites()).some((e) => e.key === key); }
+  /** Takes the heart from something that is gone. */
+  forgetFavourite(key: string) {
+    const { item } = this.state;
+    if (item && historyKey(item) === key) this.set({ favourite: false });
+    return this.changeFavourites((list) => list.filter((e) => e.key !== key));
+  }
+  private changeFavourites(change: (list: FavouriteEntry[]) => FavouriteEntry[]) {
+    const { storage } = this._config;
+    return (this.favouriteJob = this.favouriteJob.then(async () => {
+      await writeFavourites(storage, change(await readFavourites(storage)));
+      this.emit('favouriteschange', undefined);
+    }));
+  }
+
   // ---- memory ------------------------------------------------------------
 
   private positionKey = (item: MediaItem) => `lumen:pos:${historyKey(item)}`;
   private marksKey = (item: MediaItem) => `lumen:marks:${hash(item.series ?? historyKey(item))}`;
 
   /** Remembers the position now. Platform packages call this when the app or page goes away. */
-  save() { this.savePosition(); }
+  save() { this.savePosition(); this.tally.close(false); }
+
+  /** What was listened to in a year, with `remember.plays`. Null when nothing was counted. */
+  async listened(year = new Date().getFullYear()): Promise<Year | null> { this.tally.close(false); await this.tally.settled(); return readYear(this._config.storage, year); }
+  async forgetListened(year = new Date().getFullYear()) { await this.tally.settled(); await forgetYear(this._config.storage, year); }
 
   private savePosition(routine = false) {
     const { item, currentTime: time, duration, isLive, started, ended } = this.state;

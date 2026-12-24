@@ -16,7 +16,7 @@ Call `controller.dispose()` when done. Your app needs `uses-material-design: tru
 
 | Pass to `LumenController` | For |
 | --- | --- |
-| `storage` | Resume, `history()`, `LumenController.readHistory(storage)`, intro and outro marks |
+| `storage` | Resume, the heart on the music screen (`favourites()`, `setFavourite()`), `history()`, `LumenController.readHistory(storage)`, intro and outro marks |
 | `subtitleProvider: PublicSubtitles()` | Finding subtitles online, without an account or key. `OpenSubtitles(apiKey: …)` uses the official API instead |
 | `pickSubtitles`, `pickAudio` | "Add subtitle file" and "Add audio file" in the menus |
 | `saveSubtitles` | Saving a subtitle file |

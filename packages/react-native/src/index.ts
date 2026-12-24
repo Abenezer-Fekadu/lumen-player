@@ -1,11 +1,11 @@
-import { Player, stepOf, type PlayerOptions } from '@lumen-player/core';
+import { historyKey, Player, stepOf, type PlayerOptions } from '@lumen-player/core';
 import * as Battery from 'expo-battery';
 import { useEffect, useRef, useState } from 'react';
-import { AppState } from 'react-native';
+import { AppState, processColor } from 'react-native';
 import { ExpoVideoEngine } from './engine';
-import type { MediaFacts } from '@lumen-player/core';
-import { media } from './media';
-export { setTone } from './media';
+import type { HistoryEntry, MediaFacts } from '@lumen-player/core';
+import { media, type WidgetLook } from './media';
+export { setTone, type WidgetLook } from './media';
 /** What a file on the phone says about itself; `factTexts` puts it into words. Nothing where that is not possible. */
 export const factsOf = async (uri: string): Promise<MediaFacts> => (await media?.details(uri).catch(() => null)) ?? {};
 
@@ -22,6 +22,30 @@ export function onShared(run: (what: { files: string[]; text: string | null }) =
   const sub = media?.addListener('shared', take);
   return () => sub?.remove();
 }
+/**
+ * The widget for the home screen: what plays, with its cover and buttons. Android only; the app declares the receiver
+ * `app.lumen.media.LumenWidget` in its manifest. Without it nothing here does anything.
+ */
+export const widget = {
+  /** Whether it can be put on the home screen from here. */
+  canOffer: () => media?.canOfferWidget() ?? false,
+  offer: () => media?.offerWidget() ?? false,
+  paint: ({ panel, raised, ink, dim, accent, onAccent }: WidgetLook) => media?.paintWidget({ panel, raised, ink, dim, accent, onAccent }),
+  /** Call this with the history when it changes: the widget forgets with it, and offers the latest when nothing plays. */
+  keep: (history: HistoryEntry[]) => media?.keepWidget(history.map((e) => e.key), history[0]?.title ?? '', history[0]?.subtitle ?? ''),
+  /** Play was pressed while the app was closed. `run` gets the key of the history entry to go on with. */
+  onResume(run: (key: string) => void): () => void {
+    const take = () => { const key = media?.takeResume(); if (key) run(key); };
+    take();
+    const sub = media?.addListener('resume', take);
+    return () => sub?.remove();
+  },
+};
+/** Shares a few lines as a picture, in the colours of the cover of the song `uri`. Null where that is not possible. */
+export const shareAsPicture = media && (async (what: { lines: string[]; title: string; artist?: string; uri?: string; colour: string }) => {
+  const cover = what.uri ? (await media!.tags(what.uri).catch(() => null))?.cover : '';
+  media!.share(await media!.lyricsCard(what.lines, what.title, what.artist ?? '', cover ?? '', processColor(what.colour) as number), 'image/png');
+});
 export const fileName = async (uri: string): Promise<string | null> => (await media?.nameOf(uri).catch(() => null)) ?? null;
 
 /** Creates a player outside React, for example one shared by several screens. Call `destroy()` when done. */
@@ -51,6 +75,7 @@ function nowPlaying(player: Player) {
       // A file has no poster, so a picture is taken out of it.
       artwork: incognito ? '' : item.poster ?? (/^https?:/.test(item.picture ?? '') ? item.picture! : ''), uri: incognito ? '' : item.picture || item.src,
       next: player.hasNext, previous: player.hasPrevious, step: stepOf(player.config, 1), stepBack: stepOf(player.config, -1),
+      key: incognito ? '' : historyKey(item), liked: player.canFavourite ? player.getState().favourite : null,
     };
     const text = JSON.stringify(shown);
     if (text !== last) { last = text; media!.show(shown); }
@@ -59,12 +84,12 @@ function nowPlaying(player: Player) {
   const offs = [
     player.subscribe(() => {
       const s = player.getState();
-      if (s.item !== was.item || s.status !== was.status || s.index !== was.index || s.playlist !== was.playlist || s.audioOnly !== was.audioOnly || s.duration !== was.duration || s.cast !== was.cast) tell();
+      if (s.item !== was.item || s.status !== was.status || s.index !== was.index || s.playlist !== was.playlist || s.audioOnly !== was.audioOnly || s.favourite !== was.favourite || s.duration !== was.duration || s.cast !== was.cast) tell();
       was = s;
     }),
     player.on('configchange', tell),
   ];
-  const sub = media!.addListener('command', ({ name }) => { if (name === 'next') player.next(); else player.previous(); });
+  const sub = media!.addListener('command', ({ name }) => { if (name === 'next') player.next(); else if (name === 'previous') player.previous(); else player.toggleFavourite(); });
   player.on('destroy', () => { offs.forEach((off) => off()); sub.remove(); });
 }
 

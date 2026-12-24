@@ -513,21 +513,34 @@ class _MusicState extends State<_Music> with TickerProviderStateMixin {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 spacing: wide ? 4 : 14,
                 children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  Row(
                     children: [
-                      Text(
-                        c.item?.title ?? '',
-                        maxLines: wide ? 1 : 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: (wide ? 19 : 24) * t.scale, fontWeight: FontWeight.w800, letterSpacing: -.3),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              c.item?.title ?? '',
+                              maxLines: wide ? 1 : 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: (wide ? 19 : 24) * t.scale, fontWeight: FontWeight.w800, letterSpacing: -.3),
+                            ),
+                            if (c.item?.subtitle != null)
+                              Text(
+                                c.item!.subtitle!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(color: t.foreground.withValues(alpha: .78), fontSize: (wide ? 14 : 16) * t.scale),
+                              ),
+                          ],
+                        ),
                       ),
-                      if (c.item?.subtitle != null)
-                        Text(
-                          c.item!.subtitle!,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: t.foreground.withValues(alpha: .78), fontSize: (wide ? 14 : 16) * t.scale),
+                      if (c.canFavourite)
+                        tool(
+                          c.isFavourite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                          c.isFavourite ? 'unfavourite' : 'favourite',
+                          c.toggleFavourite,
+                          c.isFavourite,
                         ),
                     ],
                   ),

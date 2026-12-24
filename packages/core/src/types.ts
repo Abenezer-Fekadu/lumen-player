@@ -353,6 +353,8 @@ export interface PlayerState extends EngineState {
   audioOffset: number;
   /** Saved moments in this video, in order. */
   bookmarks: Bookmark[];
+  /** The viewer gave this one a heart. */
+  favourite: boolean;
   /** The moment whose name is being changed. */
   renaming: number | null;
   /** 0 to 1. */
@@ -378,6 +380,9 @@ export interface Bookmark { time: number; name?: string }
 /** The moments saved in one video. */
 export interface BookmarkEntry { key: string; title?: string; ref?: string; poster?: string; duration: number; /** When it last changed. */ at: number; marks: Bookmark[] }
 
+/** Something the viewer gave a heart. */
+export interface FavouriteEntry { key: string; title?: string; subtitle?: string; ref?: string; poster?: string; /** It is sound without a picture. */ sound?: boolean; duration: number; at: number }
+
 export interface PlayerEvents {
   play: void;
   pause: void;
@@ -390,6 +395,7 @@ export interface PlayerEvents {
   progress: { item: MediaItem; time: number; duration: number };
   historychange: void;
   bookmarkschange: void;
+  favouriteschange: void;
   /** A short message for the viewer. */
   notice: string;
   destroy: void;

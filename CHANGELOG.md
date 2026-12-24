@@ -2,6 +2,14 @@
 
 The part for a version becomes the text of its release, which the app shows before it updates. The app carries all of it too: run `node tools/notes.mjs` after a change.
 
+## 0.8.0
+
+- A widget for the home screen: the cover, the song, and buttons for play, next, previous and the heart, in the colours of your theme. Add it in Settings, Appearance. Make it bigger or smaller by its edges. When nothing plays, one tap goes on with the last song.
+- Favourites: tap the heart on the music screen, or in the menu of any song or video. They have a list of their own on the Playlists tab.
+- Share lyrics as a picture: open the lyrics on the whole screen, press "Share lines" or hold a line, and tap the lines you want. The picture takes the colours of the cover.
+- Your year in music: hours, top songs, top artists and your busiest month, on the History tab. It is counted on your phone only and never sent anywhere. Settings, Privacy can turn it off, and one tap forgets it.
+- Fixed: the buttons on an empty Playlists tab and "Allow access" were squeezed into thin bars without words.
+
 ## 0.7.0
 
 - Lyrics stand in a card under the player: scroll down to follow them. One button makes them fill the screen, another makes them small again. The card only shows when there are lyrics.
