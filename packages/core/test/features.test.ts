@@ -579,7 +579,10 @@ describe('music', () => {
       expect(far).toBeGreaterThan(0.35);
     }
     const quiet = waveHeight([0, 0, 0, 0, 0, 0], 0.5, 1);
-    expect(quiet).toBeGreaterThan(0.2);
-    expect(waveHeight([1, 1, 1, 1, 1, 1], 0.5, 1)).toBeGreaterThan(quiet * 2);
+    expect(quiet).toBeGreaterThan(0.1);
+    expect(waveHeight([1, 1, 1, 1, 1, 1], 0.5, 1)).toBeGreaterThan(quiet);
+    // The highest line moves on around the edge, in silence too.
+    const top = (t: number) => { const all = Array.from({ length: 72 }, (_, i) => waveHeight([0, 0, 0, 0, 0, 0], i / 72 / 4, t)); return all.indexOf(Math.max(...all)); };
+    expect(top(0.5) - top(0.2)).toBeGreaterThan(8);
   });
 });

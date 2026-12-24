@@ -726,13 +726,8 @@ void main() {
     final rest = angle();
     await t.pump(const Duration(milliseconds: 500));
     expect(angle(), rest, reason: 'and rests with the sound');
-    expect(find.byTooltip('Sleep timer'), findsNothing, reason: 'only what controls the song has a button');
-    await t.tap(find.byTooltip('More'));
-    await wait(t, 6);
-    expect(find.text('Sleep timer'), findsOneWidget);
-    await t.tap(find.text('Flower'));
-    await t.pump();
-    await t.tapAt(const Offset(195, 40)); // beside the menu, which closes it
+    expect(find.byTooltip('Sleep timer'), findsOneWidget);
+    await t.tap(find.byTooltip('Flower'));
     await wait(t, 6);
     expect(find.byKey(const ValueKey('cover-flower')), findsOneWidget);
     // Mixed, and back in order, without touching what plays.

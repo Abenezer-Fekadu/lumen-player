@@ -161,6 +161,8 @@ export interface PlayerConfig {
     cover: 'square' | 'disc' | 'flower';
     /** Bars around the cover that move with the sound. */
     waves: boolean;
+    /** Whether the cover turns and the lines move: 'auto' follows what the viewer asked their device for. */
+    motion: 'auto' | 'always' | 'never';
     /** Open videos as sound only. The picture is a tap away. */
     only: boolean;
     /** Keep playing sound without a picture when the viewer leaves the app, whatever `background` says. */
@@ -280,7 +282,7 @@ export const defaultConfig: PlayerConfig = {
   },
   subtitles: { color: '#ffffff', background: '#000000', backgroundOpacity: 0.6, scale: 1, font: 'standard', bold: false, edge: 'none', edgeColor: '#000000', position: 0.05 },
   labels: defaultLabels,
-  audio: { cover: 'square', waves: true, only: false, background: true, skipSilence: false, equaliser: 'off', channels: 'stereo', boost: 0, level: false, unplug: true, others: 'pause' },
+  audio: { cover: 'disc', waves: true, motion: 'auto', only: false, background: true, skipSilence: false, equaliser: 'off', channels: 'stereo', boost: 0, level: false, unplug: true, others: 'pause' },
   power: { saver: 'auto', maxHeight: null, saverMaxHeight: 720, capToPlayerSize: true, bufferSeconds: 30 },
   storage: null,
   files: null,

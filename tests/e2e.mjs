@@ -69,7 +69,7 @@ test('music: covers, waves, rest, shuffle', async (page, t) => {
   await t.do((p) => p.load([1, 2, 3].map((n) => ({ src: `/media/Someone%20-%20Hello.mp3?${n}`, title: `Song ${n}`, subtitle: 'Someone', ...(n === 2 && { poster: '/media/thumb3.jpg' }) })), { autoplay: true }));
   await t.until(playing);
   const at = (what) => page.locator(what).evaluate((e) => getComputedStyle(e).transform);
-  const look = async (name) => { await page.mouse.move(600, 300); await page.getByRole('button', { name: 'Settings', exact: true }).click(); await page.getByRole('radio', { name: `Cover: ${name}` }).click(); await page.keyboard.press('Escape'); };
+  const look = async (name) => { await page.getByRole('radio', { name, exact: true }).click(); };
   assert.deepEqual(await Promise.all(['Save this picture', 'Sleep timer', 'Shuffle', 'Repeat'].map((x) => page.getByLabel(x, { exact: true }).isVisible())), [false, false, true, true]);
   await look('Disc');
   await page.waitForTimeout(900);

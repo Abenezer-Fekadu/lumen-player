@@ -32,15 +32,20 @@ export function coverEdge(shape: Shape, count: number): { x: number; y: number; 
 
 /** Six bands from low to high for where the sound itself cannot be watched: a calm movement. */
 export const calmLevels = (t: number) => Array.from({ length: 6 }, (_, b) => 0.36 + 0.2 * Math.sin(t * (1.9 + b * 0.55) + b * 2) + 0.14 * Math.sin(t * (4.1 - b * 0.4) + b));
-/** The lines stand at least this high while music plays, so that they frame the cover in quiet parts too. */
-const WAVE_REST = 0.24;
-/** How high the line at `part` (0 to 1) of the way around stands: low notes at four places, high ones between them. */
-export function waveBand(part: number): number { const fold = (part * 4) % 1; return (fold < 0.5 ? fold : 1 - fold) * 2; }
-export function waveHeight(bands: readonly number[], band: number, t: number): number {
-  const at = band * (bands.length - 1), low = Math.floor(at), mix = (bands[low] ?? 0) * (1 - at + low) + (bands[low + 1] ?? 0) * (at - low);
-  // Neighbours differ a little, or the ring would look like a few steps.
-  return Math.max(WAVE_REST, Math.min(1, mix * (0.84 + 0.22 * Math.sin(t * 7 + band * 26))));
+/** Low notes at four places of the way around, high ones between them. */
+export function waveBand(part: number): number { const fold = (((part * 4) % 1) + 1) % 1; return (fold < 0.5 ? fold : 1 - fold) * 2; }
+/**
+ * How high the line at `part` (0 to 1) of the way around stands. Four crests chase each other along the edge, as high as
+ * the notes there are loud, and all of them jump with the beat. The same in every quarter of the way.
+ */
+export function waveHeight(bands: readonly number[], part: number, t: number): number {
+  const band = waveBand(part), at = band * (bands.length - 1), low = Math.floor(at), own = (bands[low] ?? 0) * (1 - at + low) + (bands[low + 1] ?? 0) * (at - low);
+  const loud = Math.max(0.34, own * 0.55 + (bands[0] ?? 0) * 0.45), crest = (0.5 + 0.5 * Math.cos(2 * Math.PI * (part * 4 - t * 0.7))) ** 2;
+  // Neighbours differ a little, or it would look like a wheel.
+  return Math.min(1, 0.14 + loud * (0.16 + 0.92 * crest) * (0.9 + 0.16 * Math.sin(t * 7 + band * 26)));
 }
+/** The lines rise and lie down one after the other along the edge, over this many seconds. */
+export const waveSweep = 0.8;
 
 const moods: [RegExp, [string, string, string]][] = [
   [/jazz|blues|soul|swing/i, ['#2f4a8c', '#b9772f', '#5a2f63']], [/class|orchest|opera|piano/i, ['#7a5a34', '#4d3a63', '#a58a5a']],

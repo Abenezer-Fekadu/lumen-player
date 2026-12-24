@@ -114,7 +114,7 @@ All are optional and can be changed while playing with `player.configure({ … }
 | `autoSkip` | Skip intros, recaps and outros without asking |
 | `ambient` | Soft light in the colours of the video in the empty bars. Off while saving battery. On phones the colours come from a still of a local file every 10 seconds, or from the poster or accent colour for streams and in Flutter |
 | `reconnect` | How often to try again when the connection drops |
-| `audio` | Music and sound only: `cover` (`square`, `disc` or `flower`), `waves` (sound waves around it), `only`, `background`, and on Android `channels` (`stereo`, `mono`, `left` or `right` for one ear only, `swap`, `leftBoth` or `rightBoth` for one side in both ears), `equaliser`, `boost`, `level`, `skipSilence`, `unplug`, `others` |
+| `audio` | Music and sound only: `cover` (`square`, `disc` or `flower`), `waves` (sound waves around it), `motion` (`auto` follows the device, `always`, `never`), `only`, `background`, and on Android `channels` (`stereo`, `mono`, `left` or `right` for one ear only, `swap`, `leftBoth` or `rightBoth` for one side in both ears), `equaliser`, `boost`, `level`, `skipSilence`, `unplug`, `others` |
 | `subtitleProvider`, `files` | Online subtitle search, and picking or saving files. See below |
 | `seekStep`, `seekBackStep`, `rates`, `hideDelay`, `keyboard` | Behaviour |
 | `fit` | `'contain'`, `'cover'`, `'fill'`, `'16:9'`, `'4:3'`, `'21:9'` or `'original'`. The button goes through them, and `player.cycleFit()` does the same |

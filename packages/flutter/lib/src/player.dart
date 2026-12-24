@@ -1380,14 +1380,12 @@ class _MenuState extends State<_Menu> {
           note(cfg.label('markersHint')),
         ],
         'song' => [
-          for (final shape in LumenCover.values) choice(cfg.label('cover.${shape.name}'), c.cover == shape, () => c.cover = shape),
           for (final x in c.songActions)
             action(x.label, () {
               widget.onClose();
               if (c.item != null) x.onSelected(c.item!);
             }),
           if (c.playlist.length > 1) link('upNext', '${c.index + 1} / ${c.playlist.length}'),
-          if (c.playlist.length < 2) toggle(cfg.label('repeat'), c.loop, (on) => c.loop = on),
           ?sleep,
           link('settings', ''),
         ],

@@ -4,7 +4,7 @@ import {
 } from '@lumen-player/core';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { ActivityIndicator, AppState, BackHandler, KeyboardAvoidingView, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
-import { Ambient, Cover, useStillness } from './Cover';
+import { Ambient, Cover, shapes, useStillness } from './Cover';
 import type { ExpoVideoEngine } from './engine';
 import { media } from './media';
 import { useStill } from './Still';
@@ -78,14 +78,15 @@ function useLyrics(player: Player, item: MediaItem | null, song: Song, on: boole
 
 /** Playing sound without a picture: the cover, the song and a few large buttons. */
 export function Music({ player, pad, busy, onMenu, onClose }: { player: Player; pad: Pad; busy: boolean; onMenu(p: MenuPage): void; onClose?: () => void }) {
-  const s = usePlayerState(player, (x) => ({ item: x.item, on: x.wantsPlay, ended: x.ended, many: x.playlist.length > 1, count: x.playlist.length, index: x.index, saving: x.powerSave, casting: x.cast.status === 'on', shuffled: x.shuffled, reading: x.reading && !!player.config.lyricsProvider }));
+  const s = usePlayerState(player, (x) => ({ item: x.item, on: x.wantsPlay, ended: x.ended, many: x.playlist.length > 1, count: x.playlist.length, index: x.index, sleep: x.sleep !== null, sounds: x.audioOnly && !x.item?.sound, casting: x.cast.status === 'on', shuffled: x.shuffled, reading: x.reading && !!player.config.lyricsProvider }));
+  const { controls, lyricsProvider } = player.config;
   const { theme, audio, loop, incognito } = player.config, { labels: l } = player;
   const { song, genre, cover: art, frame } = useSong(player, s.item), cover = incognito && !onPhone(art) ? undefined : art;
   const { reading } = s, { words, search, choose } = useLyrics(player, s.item, song, reading);
   const [here, setHere] = useState(true), { width, height } = useWindowDimensions(), wide = width > height;
   // Times come more often while someone looks, and rarely once the app is away.
   useEffect(() => {
-    const look = (state: string) => { player.hold('music', state === 'active'); setHere(state === 'active'); };
+    const look = (state: string) => { player.hold('music', state === 'active'); setHere(state !== 'background'); };
     look(AppState.currentState ?? 'active');
     const sub = AppState.addEventListener('change', look);
     return () => { sub.remove(); player.hold('music', false); };
@@ -96,7 +97,7 @@ export function Music({ player, pad, busy, onMenu, onClose }: { player: Player; 
     return () => sub.remove();
   }, [reading, player]);
 
-  const ink = theme.foreground, font = theme.fontFamily ?? undefined, moving = !useStillness() && !s.saving && here, mood = useMemo(() => moodOf(genre, song.title), [genre, song.title]);
+  const ink = theme.foreground, font = theme.fontFamily ?? undefined, still = useStillness(), moving = here && (audio.motion === 'always' || (audio.motion === 'auto' && !still)), mood = useMemo(() => moodOf(genre, song.title), [genre, song.title]);
   // A short wait for more of the file does not stop the record.
   const [stuck, setStuck] = useState(busy);
   useEffect(() => { if (!busy) return setStuck(false); const late = setTimeout(() => setStuck(true), 700); return () => clearTimeout(late); }, [busy]);
@@ -115,10 +116,16 @@ export function Music({ player, pad, busy, onMenu, onClose }: { player: Player; 
       <View style={{ width: 34, height: 34 }}><Icon path={icon} size={34} color={ink} />{badge > 0 && <Seconds text={String(badge)} size={34} color={ink} />}</View>
     </Pressable>
   );
-  const room = Math.floor(wide ? Math.min(height - pad.top - pad.bottom - 118, width * 0.4) : Math.min(width - 32, height * 0.42));
+  const room = Math.floor(wide ? Math.min(height - pad.top - pad.bottom - 128, width * 0.4) : Math.min(width - 32, height * 0.4));
   const picture = (
-    <View style={{ alignSelf: 'center' }}>
+    <View style={{ alignItems: 'center', gap: wide ? 4 : 16 }}>
       <Cover uri={cover} frame={frame} size={room} shape={audio.cover} playing={playing} moving={moving} waves={audio.waves} levels={s.casting ? undefined : engine.levels} mood={mood} colour={ink} />
+      <View accessibilityRole="radiogroup" accessibilityLabel={l.lookOfCover} style={m.looks}>
+        {shapes.map(({ shape, icon }) => (
+          <Pressable key={shape} accessibilityRole="radio" accessibilityLabel={l.covers[shape]} accessibilityState={{ checked: audio.cover === shape }} hitSlop={{ top: 6, bottom: 6 }} onPress={() => player.configure({ audio: { cover: shape } })}
+            style={({ pressed }) => [m.look, audio.cover === shape && { backgroundColor: 'rgba(255,255,255,0.26)' }, pressed && { opacity: 0.6 }]}><Icon path={icons[icon]} size={20} color={ink} /></Pressable>
+        ))}
+      </View>
     </View>
   );
   /** Shuffle and repeat, lit while they are on. */
@@ -127,6 +134,15 @@ export function Music({ player, pad, busy, onMenu, onClose }: { player: Player; 
       <Icon path={icon} size={24} color={ink} />
       {on && <View style={[m.dot, { backgroundColor: theme.accent }]} />}
     </Pressable>
+  );
+  /** What is used now and then, in a quiet row under the rest. */
+  const tools = (
+    <View style={m.tools}>
+      {controls.sleep && button(icons.moon, l.sleep, () => onMenu('sleep'), { active: s.sleep })}
+      {!!lyricsProvider && button(icons.lyrics, l.lyrics, () => player.setReading(!reading), { active: reading })}
+      {s.many ? button(icons.list, l.upNext, () => onMenu('episodes')) : mode(icons.repeat, l.repeat, loop, () => player.configure({ loop: !loop }))}
+      {button(icons.more, l.more, () => onMenu('song'))}
+    </View>
   );
   return (
     <View style={[StyleSheet.absoluteFill, { backgroundColor: '#15161a' }]}>
@@ -139,13 +155,13 @@ export function Music({ player, pad, busy, onMenu, onClose }: { player: Player; 
             <Text style={{ color: ink, fontFamily: font, fontSize: 15, fontWeight: '700' }}>{l.nowPlaying}</Text>
             {s.many && <Text style={{ color: ink, opacity: 0.7, fontSize: 12.5, fontVariant: ['tabular-nums'] }}>{s.index + 1} / {s.count}</Text>}
           </View>
-          <View style={[m.corner, { justifyContent: 'flex-end' }]}>{s.casting && button(icons.cast, l.cast, () => onMenu('cast'), { active: true })}{s.many && button(icons.list, l.upNext, () => onMenu('episodes'))}{button(icons.more, l.more, () => onMenu('song'))}</View>
+          <View style={[m.corner, { justifyContent: 'flex-end' }]}>{s.casting && button(icons.cast, l.cast, () => onMenu('cast'), { active: true })}{s.sounds && !!player.engine.setPicture && !engine.music && button(icons.file, l.showPicture, () => player.setAudioOnly(false))}</View>
         </View>
         <View style={[{ flex: 1 }, wide && { flexDirection: 'row', alignItems: 'center', gap: 20, paddingHorizontal: 20 }]}>
           <View style={[{ flex: 1, justifyContent: 'center' }, wide && { alignSelf: 'stretch' }]}>
             {reading ? <Sung player={player} words={words} song={song} onSearch={(q) => void search({ title: q }, false)} onChoose={choose} /> : picture}
           </View>
-          <View style={[{ gap: 18, paddingHorizontal: 26 }, wide && { flex: 1, paddingHorizontal: 0, gap: 8 }]}>
+          <View style={[{ gap: 14, paddingHorizontal: 26 }, wide && { flex: 1, paddingHorizontal: 0, gap: 4 }]}>
             <View style={{ gap: 3 }}>
               <Text accessibilityRole="header" numberOfLines={wide || reading ? 1 : 2} style={{ color: ink, fontFamily: font, fontSize: reading || wide ? 19 : 24, fontWeight: '800', letterSpacing: -0.3 }}>{song.title}</Text>
               {(!!song.artist || !!genre) && (
@@ -165,6 +181,7 @@ export function Music({ player, pad, busy, onMenu, onClose }: { player: Player; 
               {s.many ? side(icons.next, l.next, () => player.next(), !player.hasNext) : side(icons.forward, fill(l.forward, stepOf(player.config, 1)), () => player.seekBy(stepOf(player.config, 1)), false, stepOf(player.config, 1))}
               {s.many && mode(icons.repeat, l.repeat, loop, () => player.configure({ loop: !loop }))}
             </View>
+            {tools}
           </View>
         </View>
       </View></KeyboardAvoidingView>
@@ -254,6 +271,9 @@ const m = StyleSheet.create({
   top: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, minHeight: 48 },
   button: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   corner: { flexDirection: 'row', width: 96 },
+  looks: { flexDirection: 'row', gap: 2, padding: 4, borderRadius: 24, backgroundColor: 'rgba(255,255,255,0.12)' },
+  look: { width: 46, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  tools: { flexDirection: 'row', justifyContent: 'space-between', marginHorizontal: -10 },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 14 },
   play: { width: 72, height: 72, borderRadius: 36, alignItems: 'center', justifyContent: 'center' }, playSmall: { width: 58, height: 58 },
   side: { width: 54, height: 54, alignItems: 'center', justifyContent: 'center' },

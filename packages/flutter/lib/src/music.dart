@@ -57,14 +57,23 @@ class _WavePainter extends CustomPainter {
       ..strokeCap = StrokeCap.round
       ..strokeWidth = math.max(2.5, size.width * .011);
     final middle = size.center(Offset.zero), t = time.value;
+    final beat = calm(0, t);
     for (var i = 0; i < bars; i++) {
       final e = _edge(shape, i / bars), fold = (i + .5) / bars * 4 % 1, band = (fold < .5 ? fold : 1 - fold) * 10;
-      final level = .36 + .2 * math.sin(t * (1.9 + band * .55) + band * 2) + .14 * math.sin(t * (4.1 - band * .4) + band);
+      // Four crests chase each other along the edge, and jump with the beat.
+      final crest = math.pow(.5 + .5 * math.cos(2 * math.pi * (i / bars * 4 - t * .7)), 2);
+      final level = math.max(.34, calm(band, t) * .55 + beat * .45);
+      // They rise and lie down one after the other along the edge.
+      final stands = ((height.value * 1.3 - i / bars) / .3).clamp(0.0, 1.0);
+      if (stands == 0) continue;
       final from = middle + e.at * size.width;
-      final up = (level * (.84 + .22 * math.sin(t * 7 + band * 4.8))).clamp(.24, 1.0) * height.value;
+      final up = math.min(1, .14 + level * (.16 + .92 * crest) * (.9 + .16 * math.sin(t * 7 + band * 5.2))) * stands;
       canvas.drawLine(from, from + Offset(math.sin(e.angle), -math.cos(e.angle)) * reach * up, pen);
     }
   }
+
+  static double calm(double band, double t) =>
+      .36 + .2 * math.sin(t * (1.9 + band * .55) + band * 2) + .14 * math.sin(t * (4.1 - band * .4) + band);
 
   @override
   bool shouldRepaint(_WavePainter old) => old.shape != shape || old.color != color || old.reach != reach;
@@ -83,7 +92,7 @@ class _Music extends StatefulWidget {
 class _MusicState extends State<_Music> with TickerProviderStateMixin {
   LumenController get c => widget.widget.controller;
   final _time = ValueNotifier<double>(0);
-  late final _height = AnimationController(vsync: this, duration: const Duration(milliseconds: 700));
+  late final _height = AnimationController(vsync: this, duration: const Duration(milliseconds: 800));
   late final Ticker _ticker = createTicker(_tick);
   Duration _last = Duration.zero;
   double? _drag;
@@ -103,8 +112,7 @@ class _MusicState extends State<_Music> with TickerProviderStateMixin {
         !c.ended &&
         !c.buffering &&
         c.status == LumenStatus.ready &&
-        !c.powerSave &&
-        !MediaQuery.disableAnimationsOf(context);
+        (c.config.audio.motion ?? !MediaQuery.disableAnimationsOf(context));
     if (on == _moving) return;
     _moving = on;
     if (on) {
@@ -313,13 +321,52 @@ class _MusicState extends State<_Music> with TickerProviderStateMixin {
         face,
       ],
     );
-    return SizedBox.square(
-      dimension: room,
-      child: Center(
-        child: SizedBox.square(
-          key: ValueKey('cover-${shape.name}'),
-          dimension: size,
-          child: shape == LumenCover.square ? whole : _turning(shape == LumenCover.disc ? 20 : 36, whole),
+    return ScaleTransition(
+      // It comes closer when the music starts, and steps back when it stops.
+      scale: Tween(begin: .92, end: 1.0).chain(CurveTween(curve: Curves.easeOutBack)).animate(_height),
+      child: SizedBox.square(
+        dimension: room,
+        child: Center(
+          child: SizedBox.square(
+            key: ValueKey('cover-${shape.name}'),
+            dimension: size,
+            child: shape == LumenCover.square ? whole : _turning(shape == LumenCover.disc ? 9 : 18, whole),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The looks to choose from, right under the cover.
+  Widget _looks() {
+    final ink = c.config.theme.foreground;
+    return DecoratedBox(
+      decoration: BoxDecoration(color: ink.withValues(alpha: .12), borderRadius: BorderRadius.circular(24)),
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final (shape, icon) in const [
+              (LumenCover.disc, Icons.album_rounded),
+              (LumenCover.square, Icons.square_rounded),
+              (LumenCover.flower, Icons.local_florist_rounded),
+            ])
+              IconButton(
+                tooltip: c.config.label('cover.${shape.name}'),
+                isSelected: c.cover == shape,
+                iconSize: 20,
+                constraints: const BoxConstraints.tightFor(width: 46, height: 36),
+                padding: EdgeInsets.zero,
+                style: IconButton.styleFrom(
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  foregroundColor: ink,
+                  backgroundColor: c.cover == shape ? ink.withValues(alpha: .26) : null,
+                ),
+                onPressed: () => c.cover = shape,
+                icon: Icon(icon, color: ink),
+              ),
+          ],
         ),
       ),
     );
@@ -431,6 +478,17 @@ class _MusicState extends State<_Music> with TickerProviderStateMixin {
         if (many) tool(Icons.repeat_rounded, 'repeat', () => c.loop = !c.loop, c.loop),
       ],
     );
+    // What is used now and then, in a quiet row under the rest.
+    final tools = Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        if (on.sleep) tool(Icons.bedtime_rounded, 'sleep', () => widget.onMenu('sleep'), c.sleep != null || c.sleepAtEnd),
+        many
+            ? tool(Icons.queue_music_rounded, 'upNext', () => widget.onMenu('upNext'))
+            : tool(Icons.repeat_rounded, 'repeat', () => c.loop = !c.loop, c.loop),
+        if (on.settings) tool(Icons.more_vert_rounded, 'more', () => widget.onMenu('song')),
+      ],
+    );
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -443,9 +501,13 @@ class _MusicState extends State<_Music> with TickerProviderStateMixin {
               // Small places inside a page show less, so that nothing is cut off.
               final small = box.maxHeight < 330,
                   room = wide
-                      ? math.min(box.maxHeight - (small ? 60 : 130), box.maxWidth * .4)
-                      : math.min(box.maxWidth - 32, box.maxHeight * .42);
-              final cover = Column(mainAxisAlignment: MainAxisAlignment.center, spacing: 8, children: [_cover(math.max(room, 40))]);
+                      ? math.min(box.maxHeight - (small ? 60 : 140), box.maxWidth * .4)
+                      : math.min(box.maxWidth - 32, box.maxHeight * .4);
+              final cover = Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                spacing: wide ? 4 : 14,
+                children: [_cover(math.max(room, 40)), if (!small) _looks()],
+              );
               final song = Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -471,6 +533,7 @@ class _MusicState extends State<_Music> with TickerProviderStateMixin {
                   ),
                   _seek(),
                   FittedBox(fit: BoxFit.scaleDown, child: buttons),
+                  if (!small) tools,
                 ],
               );
               return Column(
@@ -500,8 +563,8 @@ class _MusicState extends State<_Music> with TickerProviderStateMixin {
                           ),
                         ),
                         ...widget.widget.topActions,
-                        if (many) tool(Icons.queue_music_rounded, 'upNext', () => widget.onMenu('upNext')),
-                        if (on.settings) tool(Icons.more_vert_rounded, 'more', () => widget.onMenu('song')),
+                        if (small && many) tool(Icons.queue_music_rounded, 'upNext', () => widget.onMenu('upNext')),
+                        if (small && on.settings) tool(Icons.more_vert_rounded, 'more', () => widget.onMenu('song')),
                       ],
                     ),
                   Expanded(

@@ -23,7 +23,7 @@ Call `controller.dispose()` when done. Your app needs `uses-material-design: tru
 | `songActions` | Your own entries in the menu of a song, such as casting it or making it a ringtone |
 | `saveSnapshot` | The camera button. It hands over the present frame as a PNG |
 
-Sound without a picture gets a screen of its own: the cover as a rounded square, a record or a flower that turns while it plays, waves around it, and shuffle, repeat and the list of what comes next. Set it with `LumenAudio(cover: LumenCover.flower, waves: true)`, or in JSON with `{'audio': {'cover': 'flower'}}`. The same choices are on the controller: `controller.cover`, `controller.shuffled`, `controller.loop`.
+Sound without a picture gets a screen of its own: the cover as a record or a flower that turns while it plays, or a rounded square, to choose right under it, strokes chasing each other around the edge, and shuffle, repeat and the list of what comes next. It follows what the viewer asked their device for about animations, unless you set `motion`. Set it with `LumenAudio(cover: LumenCover.flower, waves: true, motion: true)`, or in JSON with `{'audio': {'cover': 'flower'}}`. The same choices are on the controller: `controller.cover`, `controller.shuffled`, `controller.loop`.
 
 The [example](example/lib/main.dart) uses all of them. Separate audio files go in `MediaItem.audioTracks`. The example has no folder browser; the full file library is in the React Native and web apps.
 

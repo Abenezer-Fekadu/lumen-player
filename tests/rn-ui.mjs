@@ -14,9 +14,7 @@ page.on('console', (m) => { if (m.type() === 'error') console.log('console:', m.
 const shot = (n) => page.screenshot({ path: `${here}shots/rn-${n}.png` });
 let ok = true;
 const cover = async (look) => {
-  await page.getByLabel('More', { exact: true }).click();
-  await page.getByRole('radio', { name: `Cover: ${look}` }).click();
-  await page.getByLabel('Close').last().click();
+  await page.getByRole('radio', { name: look, exact: true }).click();
   await page.waitForTimeout(350);
 };
 try {
@@ -525,8 +523,8 @@ try {
   await page.getByText('Someone', { exact: true }).waitFor();
   await page.waitForTimeout(400);
   await shot('music');
-  // Three looks. Beside the ones that control the song there are few buttons: the rest is in the menu.
-  for (const name of ['Lyrics', 'Sleep timer', 'Save this picture']) if (await page.getByLabel(name).count()) throw new Error(`${name} has a button`);
+  // Three looks to choose from under the cover, and a row of tools at the bottom.
+  for (const name of ['Lyrics', 'Sleep timer', 'Repeat', 'More']) await page.getByRole('button', { name, exact: true }).waitFor();
   for (const [look, name] of [['Disc', 'disc'], ['Flower', 'flower']]) {
     await cover(look);
     await page.getByTestId(`cover-${name}`).waitFor();
@@ -549,11 +547,10 @@ try {
   await page.setViewportSize({ width: 844, height: 390 });
   await page.waitForTimeout(400);
   await shot('music-wide');
-  const low = await page.getByLabel(/^(Play|Pause)$/).boundingBox(), high = await page.getByText('Hello', { exact: true }).boundingBox();
+  const low = await page.getByRole('button', { name: 'Lyrics', exact: true }).boundingBox(), high = await page.getByText('Hello', { exact: true }).boundingBox();
   if (low.y + low.height > 390 || high.y < 0) throw new Error('the music screen does not fit on its side');
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByLabel('More', { exact: true }).click();
-  await page.getByText('Lyrics', { exact: true }).click();
+  await page.getByRole('button', { name: 'Lyrics', exact: true }).click();
   await page.getByRole('button', { name: 'Line 9.', exact: true }).click();
   // The line being sung is the bright one, and stays in sight.
   const sung = () => page.getByText(/^Line \d+\.$/).evaluateAll((all) => { const e = all.find((x) => getComputedStyle(x).opacity === '1'); const y = e?.getBoundingClientRect().y; return e && { n: parseInt(e.innerText.slice(5)), seen: y > 60 && y < 560 }; });
@@ -611,8 +608,8 @@ try {
   await page.getByLabel('More', { exact: true }).click();
   await page.waitForTimeout(400);
   await shot('music-menu');
-  await page.getByRole('radio', { name: 'Cover: Rounded' }).click();
   await page.getByLabel('Close').last().click();
+  await cover('Rounded');
   await page.getByTestId('cover-square').waitFor();
   await page.waitForTimeout(300);
   await shot('music-library');

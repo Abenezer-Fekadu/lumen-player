@@ -280,7 +280,8 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
     const layers: HTMLElement[] = [poster, shade, cues, surface, chrome, center, rails, spin, skip, toast, menu, error];
     root.append(...layers);
     const music = mountMusic(player, root);
-    surface.before(music.box);
+    // Over the surface, for the buttons under the cover. Everything else lets clicks through.
+    surface.after(music.box);
     subs.push(music.stop);
     layers.push(music.box);
 

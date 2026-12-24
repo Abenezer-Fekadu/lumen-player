@@ -31,8 +31,8 @@ svg { width:1.7em; height:1.7em; fill:currentColor; display:block; flex:none }
 .music { position:absolute; inset:0; overflow:hidden; pointer-events:none; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1.6cqh; padding:52px 16px 100px; background:#15161a }
 .mood { position:absolute; left:50%; top:50%; width:150cqmax; height:150cqmax; margin:-75cqmax; background-size:cover; background-position:center; animation:lp-turn 80s linear infinite paused }
 .mood.still { background-blend-mode:screen } .mood.art { filter:blur(60px) saturate(1.2); width:125cqmax; height:125cqmax; margin:-62.5cqmax } .mood::after { content:""; position:absolute; inset:0; background:rgba(12,12,16,.42) }
-.stage { position:relative; width:min(46cqh,78cqw); aspect-ratio:1; flex:none } .turn { position:absolute; inset:0 }
-.disc.turn, .flower.turn { animation:lp-turn 36s linear infinite paused } .disc.turn { animation-duration:20s }
+.stage { position:relative; width:min(46cqh,78cqw); aspect-ratio:1; flex:none; transition:transform .5s cubic-bezier(.3,1.7,.5,1) } .resting .stage { transform:scale(.92) } .turn { position:absolute; inset:0 }
+.disc.turn, .flower.turn { animation:lp-turn 18s linear infinite paused } .disc.turn { animation-duration:9s }
 .sounding .mood, .sounding .turn { animation-play-state:running }
 @keyframes lp-turn { to { transform:rotate(1turn) } }
 .waves { position:absolute; inset:0; width:100%; height:100% }
@@ -45,6 +45,7 @@ svg { width:1.7em; height:1.7em; fill:currentColor; display:block; flex:none }
 .disc .face { border-radius:50%; background:conic-gradient(from 0deg,transparent,rgba(255,255,255,.16),transparent 25%,transparent 50%,rgba(255,255,255,.16),transparent 75%),#111114 }
 .disc .label { inset:17.5%; border-radius:50%; border:.3em solid #f1e9dc; background:var(--mood2) } .disc .face::after { content:""; position:absolute; inset:45.5%; border-radius:50%; background:#111114; box-shadow:0 0 0 2px #f1e9dc }
 .disc .face::before { content:""; position:absolute; inset:0; border-radius:50%; background:repeating-radial-gradient(circle,transparent 0 5%,rgba(255,255,255,.09) 5.2%,transparent 5.6%); mask:radial-gradient(circle,transparent 46%,#000 46.2%) }
+.looks { position:relative; display:flex; gap:2px; padding:4px; border-radius:24px; background:rgba(255,255,255,.12); pointer-events:auto } .look { width:46px; height:34px; border:0; border-radius:17px; padding:0; background:none; color:inherit; display:grid; place-items:center; cursor:pointer } .look svg { width:19px; height:19px; fill:currentColor } .look[aria-checked=true] { background:rgba(255,255,255,.26) } .look:focus-visible { outline:2px solid var(--lp-accent) }
 .song { position:relative; text-align:center; max-width:86cqw } .songname { font-size:1.5em; font-weight:800; letter-spacing:-.02em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap } .songby { opacity:.75 }
 .mix { display:none } .sound .mix:not([hidden]) { display:inline-flex }
 /* Music needs a few buttons only. The rest is in its menu. */

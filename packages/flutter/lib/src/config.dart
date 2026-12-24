@@ -28,13 +28,25 @@ enum LumenCover { square, disc, flower }
 
 /// Playing sound without a picture.
 class LumenAudio {
-  const LumenAudio({this.cover = LumenCover.square, this.waves = true});
-  factory LumenAudio.fromJson(Map<String, dynamic> j) =>
-      LumenAudio(cover: LumenCover.values.asNameMap()[j['cover']] ?? LumenCover.square, waves: j['waves'] as bool? ?? true);
+  const LumenAudio({this.cover = LumenCover.disc, this.waves = true, this.motion});
+  factory LumenAudio.fromJson(Map<String, dynamic> j) => LumenAudio(
+    cover: LumenCover.values.asNameMap()[j['cover']] ?? LumenCover.disc,
+    waves: j['waves'] as bool? ?? true,
+    motion: j['motion'] is bool
+        ? j['motion'] as bool
+        : switch (j['motion']) {
+            'always' => true,
+            'never' => false,
+            _ => null,
+          },
+  );
   final LumenCover cover;
 
-  /// Lines around the cover that move while it plays. Still while saving battery.
+  /// Lines around the cover that move while it plays.
   final bool waves;
+
+  /// Whether the cover turns and the lines move. Without a value it follows what the viewer asked their device for.
+  final bool? motion;
 }
 
 enum CueEdge { none, shadow, outline }

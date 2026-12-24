@@ -62,7 +62,7 @@ export const offersSnapshot = (player: Player) => player.config.controls.snapsho
 const turns = (player: Player) => player.engine.name === 'expo-video';
 
 const signs: Record<string, IconName> = {
-  'audio.equaliser': 'bars', 'audio.channels': 'headphones', 'audio.boost': 'volume', 'audio.level': 'sliders', 'audio.skipSilence': 'next',
+  'audio.equaliser': 'bars', 'audio.channels': 'headphones', 'audio.boost': 'volume', 'audio.level': 'sliders', 'audio.motion': 'coverDisc', 'audio.skipSilence': 'next',
   seekStep: 'forward', seekBackStep: 'back', 'gestures.longPressRate': 'speed', 'gestures.doubleTapSeek': 'next', 'layout.sliderShade': 'sun', hideDelay: 'clock', 'layout.buttonLabels': 'letters', 'layout.seekButtons': 'play',
 };
 /** A row that changes one of the settings. */
@@ -153,12 +153,10 @@ export function menuRows(player: Player, page: MenuPage): MenuRow[] {
       ];
     }
     case 'song': {
-      const { cover, waves } = player.config.audio, covers = ['disc', 'square', 'flower'] as const, tones = { ringtone: 'phone', notification: 'bell', alarm: 'clock' } as const;
+      const { waves } = player.config.audio, tones = { ringtone: 'phone', notification: 'bell', alarm: 'clock' } as const;
       return [
-        { kind: 'options', id: 'cover', icon: ({ disc: 'coverDisc', square: 'coverSquare', flower: 'coverFlower' } as const)[cover], label: l.lookOfCover, options: covers.map((x) => ({ label: l.covers[x], selected: x === cover })), pick: (i) => player.configure({ audio: { cover: covers[i] } }) },
         { kind: 'toggle', id: 'waves', icon: 'bars', label: l.waves, on: waves, toggle: () => player.configure({ audio: { waves: !waves } }) },
-        ...(player.engine.music !== undefined && player.config.lyricsProvider ? [{ kind: 'action', id: 'lyrics', icon: 'lyrics', label: s.reading ? l.lookOfCover : l.lyrics, closes: true, run: () => player.setReading(!s.reading) } as MenuRow] : []),
-        ...(s.audioOnly && player.engine.setPicture && !player.engine.music && !s.item?.sound ? [{ kind: 'action', id: 'picture', icon: 'file', label: l.showPicture, closes: true, run: () => player.setAudioOnly(false) } as MenuRow] : []),
+        settingRow(player, settingGroups.flatMap((g) => g.fields).find((f) => f.path === 'audio.motion')!),
         ...section('#useAs', l.useAs, player.canUseAsTone ? (['ringtone', 'notification', 'alarm'] as const).map((x): MenuRow => ({ kind: 'action', id: x, icon: tones[x], label: l.tones[x], closes: true, run: () => void player.useAs(x) })) : []),
         ...section('#play', l.watching, [
           ...(offersEpisodes(player) ? [{ kind: 'link', id: 'episodes', icon: 'list', page: 'episodes', label: l.upNext, value: `${s.index + 1} / ${s.playlist.length}` } as MenuRow] : []),

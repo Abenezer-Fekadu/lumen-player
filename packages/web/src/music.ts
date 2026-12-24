@@ -1,4 +1,4 @@
-import { calmLevels, coverEdge, flowerPath, icons, moodOf, waveBand, waveHeight, type Player, type Shape } from '@lumen-player/core';
+import { calmLevels, coverEdge, flowerPath, icons, moodOf, waveHeight, waveSweep, type Player, type Shape } from '@lumen-player/core';
 
 const BARS = 72;
 const make = (cls: string, tag = 'div') => { const e = document.createElement(tag); e.className = cls; return e; };
@@ -17,17 +17,31 @@ export function mountMusic(player: Player, root: HTMLElement) {
   face.innerHTML = `<div class="label"><div class="print"></div></div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icons.audio}"/></svg>`;
   turn.append(waves, face);
   stage.append(turn);
-  box.append(defs, light, stage, words);
+  const looks = make('looks');
+  looks.setAttribute('role', 'radiogroup');
+  looks.setAttribute('aria-label', player.labels.lookOfCover);
+  for (const [kind, icon] of [['disc', 'coverDisc'], ['square', 'coverSquare'], ['flower', 'coverFlower']] as const) {
+    const b = make('look', 'button');
+    b.setAttribute('role', 'radio');
+    b.setAttribute('aria-label', player.labels.covers[kind]);
+    b.setAttribute('aria-checked', String(kind === shape));
+    b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icons[icon]}"/></svg>`;
+    b.onclick = (e) => { e.stopPropagation(); player.configure({ audio: { cover: kind } }); };
+    looks.append(b);
+  }
+  box.append(defs, light, stage, looks, words);
 
   const calm = matchMedia('(prefers-reduced-motion: reduce)'), edge = coverEdge(shape, BARS), pen = audio.waves ? waves.getContext('2d') : null;
-  let on = false, up = 0, frame = 0, last = 0, clock = 0, colour = '#fff';
+  const heights = new Float32Array(BARS);
+  let on = false, since = 0, up = false, frame = 0, last = 0, clock = 0, colour = '#fff';
   const draw = (now: number) => {
     frame = 0;
     if (now - last >= 40) { // 25 pictures a second are plenty
       const step = last ? Math.min(0.1, (now - last) / 1000) : 0.04;
       last = now;
       clock += step;
-      up = Math.max(0, Math.min(1, up + (on ? step : -step) / 0.6));
+      since += step;
+      up = false;
       const size = Math.round(waves.clientWidth * Math.min(2, devicePixelRatio));
       if (pen && size) {
         if (waves.width !== size) waves.width = waves.height = size; else pen.clearRect(0, 0, size, size);
@@ -38,17 +52,24 @@ export function mountMusic(player: Player, root: HTMLElement) {
         pen.lineWidth = Math.max(2, side * 0.011);
         pen.beginPath();
         edge.forEach(({ x, y, angle }, i) => {
-          const h = waveHeight(bands, waveBand((i + 0.5) / BARS), clock) * up * reach, px = size / 2 + x * side, py = size / 2 + y * side;
+          // They rise and lie down one after the other along the edge.
+          const part = i / BARS, stands = on === part <= since / waveSweep;
+          heights[i] += ((stands ? waveHeight(bands, part, clock) : 0) - heights[i]) * Math.min(1, step / (on ? 0.09 : 0.16));
+          up ||= heights[i] > 0.02;
+          const h = heights[i] > 0.02 ? heights[i] * reach : 0, px = size / 2 + x * side, py = size / 2 + y * side;
           if (h > 0.5) { pen.moveTo(px, py); pen.lineTo(px + Math.sin(angle) * h, py - Math.cos(angle) * h); }
         });
         pen.stroke();
       }
     }
-    if (on || up > 0) frame = requestAnimationFrame(draw); else last = 0;
+    if (on || up || (pen && since < waveSweep)) frame = requestAnimationFrame(draw); else last = 0;
   };
   const follow = () => {
     const s = player.getState();
-    on = !box.hidden && s.wantsPlay && !s.waiting && !s.ended && !s.powerSave && !calm.matches;
+    const was = on, { motion } = player.config.audio, moves = motion === 'always' || (motion === 'auto' && !calm.matches);
+    on = !box.hidden && s.wantsPlay && !s.waiting && !s.ended && moves;
+    if (on !== was) since = 0;
+    root.classList.toggle('resting', moves && !s.wantsPlay);
     root.classList.toggle('sounding', on);
     if (pen && on && !frame) { colour = getComputedStyle(root).color; frame = requestAnimationFrame(draw); }
   };
@@ -77,7 +98,7 @@ export function mountMusic(player: Player, root: HTMLElement) {
       by.textContent = item.subtitle ?? '';
       follow();
     }),
-    player.select((s) => [s.wantsPlay, s.waiting, s.ended, s.powerSave], follow),
+    player.select((s) => [s.wantsPlay, s.waiting, s.ended], follow),
   ];
-  return { box, stop() { offs.forEach((f) => f()); cancelAnimationFrame(frame); player.hold('music', false); root.classList.remove('sound', 'sounding'); } };
+  return { box, stop() { offs.forEach((f) => f()); cancelAnimationFrame(frame); player.hold('music', false); root.classList.remove('sound', 'sounding', 'resting'); } };
 }

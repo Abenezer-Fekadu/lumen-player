@@ -1,8 +1,8 @@
-import { calmLevels, coverCorner, coverEdge, flowerPath, icons, waveBand, waveHeight, type IconName, type Shape } from '@lumen-player/core';
+import { calmLevels, coverCorner, coverEdge, flowerPath, icons, waveHeight, waveSweep, type IconName, type Shape } from '@lumen-player/core';
 import { Image as Picture } from 'expo-image';
 import { requireNativeView } from 'expo';
 import { memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AccessibilityInfo, Animated, Easing, processColor, StyleSheet, useWindowDimensions, View, type ViewProps } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, Platform, processColor, StyleSheet, useWindowDimensions, View, type ViewProps } from 'react-native';
 import Svg, { Circle, ClipPath, Defs, G, Image as SvgImage, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { media } from './media';
 
@@ -23,23 +23,41 @@ export function useStillness() {
 
 /** Turns while `on`. It goes on from where it stood, and runs out slowly when it stops, like a record. */
 function useTurn(on: boolean, seconds: number) {
-  const turn = useRef(new Animated.Value(0)).current;
+  const turn = useRef(new Animated.Value(0)).current, RUN = 1.1;
+  // The phone moves it without telling where it is, so that is worked out from the time.
+  const at = useRef<() => number>(() => 0);
   useEffect(() => {
     if (!on) return;
-    let live = true;
-    const go = () => turn.stopAnimation((v) => {
-      if (!live) return;
-      const from = v % 1;
+    let live = true, loop: Animated.CompositeAnimation | undefined;
+    const go = () => {
+      const from = at.current() % 1, began = Date.now();
+      at.current = () => from + (Date.now() - began) / 1000 / seconds;
       turn.setValue(from);
-      Animated.timing(turn, { toValue: from + 1, duration: seconds * 1000, easing: Easing.linear, useNativeDriver: true }).start(({ finished }) => { if (finished && live) go(); });
-    });
+      const round = Animated.timing(turn, { toValue: from + 1, duration: seconds * 1000, easing: Easing.linear, useNativeDriver: true });
+      // The phone repeats a turn by itself, however busy the app is. A browser would start the next one at 0.
+      if (Platform.OS === 'web') round.start(({ finished }) => { if (finished && live) go(); });
+      else (loop = Animated.loop(round)).start();
+    };
     go();
     return () => {
       live = false;
-      turn.stopAnimation((v) => Animated.timing(turn, { toValue: v + 0.5 / seconds, duration: 1100, easing: Easing.out(Easing.quad), useNativeDriver: true }).start());
+      loop?.stop();
+      const from = at.current(), way = RUN / 2 / seconds, began = Date.now();
+      at.current = () => { const left = 1 - Math.min(1, (Date.now() - began) / 1000 / RUN); return from + way * (1 - left * left); };
+      Animated.timing(turn, { toValue: from + way, duration: RUN * 1000, easing: Easing.out(Easing.quad), useNativeDriver: true }).start();
     };
   }, [on, seconds, turn]);
-  return turn.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] });
+  return useMemo(() => turn.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] }), [turn]);
+}
+
+/** Comes closer when the music starts, and steps back when it stops. */
+function useStep(on: boolean, moving: boolean) {
+  const step = useRef(new Animated.Value(on || !moving ? 1 : 0.92)).current;
+  useEffect(() => {
+    if (!moving) return step.setValue(1);
+    Animated.spring(step, { toValue: on ? 1 : 0.92, friction: on ? 5 : 9, tension: 60, useNativeDriver: true }).start();
+  }, [on, moving, step]);
+  return step;
 }
 
 /** The colours of the cover, or of the music, in a slow drift behind everything. */
@@ -66,12 +84,13 @@ export const Ambient = memo(function Ambient({ uri, frame, mood, moving }: { uri
 
 // ---- the sound around it ----
 
-const BARS = 64, VALUES = 7;
+// Every quarter of the way around moves alike, so its lines share their values with those of the others.
+const BARS = 72, VALUES = BARS / 4;
 
 /** Android draws them itself, which costs far less for something that moves all the time. */
 const NativeWaves = media ? requireNativeView<ViewProps & { edge: number[]; cover: number; colour: unknown; on: boolean; calm: boolean }>('LumenMedia') : null;
 const Lines = memo(function Lines({ shape, size, reach, colour, on, levels }: { shape: Shape; size: number; reach: number; colour: string; on: boolean; levels?: () => number[] }) {
-  const room = size + reach * 2, edge = useMemo(() => coverEdge(shape, 72).flatMap(({ x, y, angle }, i) => [x, y, Math.sin(angle), -Math.cos(angle), waveBand((i + 0.5) / 72)]), [shape]);
+  const room = size + reach * 2, edge = useMemo(() => coverEdge(shape, 72).flatMap(({ x, y, angle }, i) => [x, y, Math.sin(angle), -Math.cos(angle), i / 72]), [shape]);
   return NativeWaves
     ? <NativeWaves pointerEvents="none" style={{ position: 'absolute', left: -reach, top: -reach, width: room, height: room }} edge={edge} cover={size / room} colour={processColor(colour)} on={on} calm={!levels} />
     : <Waves shape={shape} size={size} reach={reach} colour={colour} on={on} levels={levels} />;
@@ -83,19 +102,19 @@ const Waves = memo(function Waves({ shape, size, reach, colour, on, levels }: { 
   heard.current = levels;
   useEffect(() => {
     if (!on) return;
+    const began = Date.now();
     const tick = () => {
       const t = Date.now() / 1000, bands = heard.current?.() ?? calmLevels(t);
       Animated.parallel(values.map((value, i) => {
-        return Animated.timing(value, { toValue: waveHeight(bands, i / (VALUES - 1), t), duration: 170, easing: Easing.linear, useNativeDriver: true });
+        return Animated.timing(value, { toValue: Date.now() - began < (i / VALUES) * waveSweep * 1000 ? 0 : waveHeight(bands, i / BARS, t), duration: 130, easing: Easing.linear, useNativeDriver: true });
       })).start();
     };
     tick();
-    const timer = setInterval(tick, 160);
-    return () => { clearInterval(timer); Animated.parallel(values.map((value) => Animated.timing(value, { toValue: 0, duration: 700, easing: Easing.out(Easing.cubic), useNativeDriver: true }))).start(); };
+    const timer = setInterval(tick, 120);
+    return () => { clearInterval(timer); Animated.parallel(values.map((value, i) => Animated.timing(value, { toValue: 0, delay: (i / VALUES) * waveSweep * 500, duration: 450, easing: Easing.out(Easing.cubic), useNativeDriver: true }))).start(); };
   }, [on, values]);
   const bars = useMemo(() => coverEdge(shape, BARS).map(({ x, y, angle }, i) => {
-    // Low notes at four places, high notes between them.
-    const value = values[Math.floor(waveBand((i + 0.5) / BARS) * VALUES)], width = Math.max(2.5, size * 0.011);
+    const value = values[i % VALUES], width = Math.max(2.5, size * 0.011);
     return (
       <Animated.View key={i} style={{ position: 'absolute', left: size / 2 + x * size - width / 2, top: size / 2 + y * size - reach, width, height: reach * 2, borderRadius: width, backgroundColor: colour,
         opacity: value.interpolate({ inputRange: [0, 0.12, 1], outputRange: [0, 0.6, 0.95] }), transform: [{ rotate: `${angle}rad` }, { scaleY: value.interpolate({ inputRange: [0, 1], outputRange: [0.02, 1] }) }] }} />
@@ -126,14 +145,14 @@ const Finish = ({ frame, mood, id }: { frame?: boolean; mood: [string, string, s
 export function Cover({ uri, frame, size: room, shape, playing, moving, waves, levels, mood, colour }: {
   uri?: string; /** The picture is a moment of a video, not a cover made for it. */ frame?: boolean; size: number; shape: Shape; playing: boolean; /** Whether anything may move at all. */ moving: boolean; waves: boolean; levels?: () => number[]; mood: [string, string, string]; colour: string;
 }) {
-  const reach = room * 0.085, size = room - reach * 2, turns = shape !== 'square', angle = useTurn(turns && playing && moving, shape === 'disc' ? 20 : 36), id = useId().replace(/\W/g, '');
+  const reach = room * 0.085, size = room - reach * 2, turns = shape !== 'square', angle = useTurn(turns && playing && moving, shape === 'disc' ? 9 : 18), step = useStep(playing, moving), id = useId().replace(/\W/g, '');
   const note = (part: number, tint = 'rgba(255,255,255,0.85)'): ReactNode => <Svg width={size * part} height={size * part} viewBox="0 0 24 24"><Path d={icons.audio} fill={tint} /></Svg>;
   const inner = size * 0.6;
   // Closer in, which leaves the black bars of films outside.
   const picture = <Picture accessible={false} source={{ uri }} style={[StyleSheet.absoluteFill, frame && { transform: [{ scale: 1.35 }] }]} contentFit="cover" transition={250} />;
   const finish = <Svg style={StyleSheet.absoluteFill} width="100%" height="100%" viewBox="0 0 100 100"><Finish frame={frame} mood={mood} id={id} /></Svg>;
   return (
-    <View style={{ width: room, height: room, alignItems: 'center', justifyContent: 'center' }}>
+    <Animated.View style={{ width: room, height: room, alignItems: 'center', justifyContent: 'center', transform: [{ scale: step }] }}>
       <Animated.View testID={`cover-${shape}`} style={[{ width: size, height: size }, turns && { transform: [{ rotate: angle }] }]}>
         {waves && <Lines shape={shape} size={size} reach={reach} colour={colour} on={playing && moving} levels={levels} />}
         {shape === 'square' && (
@@ -170,7 +189,7 @@ export function Cover({ uri, frame, size: room, shape, playing, moving, waves, l
           </Svg>
         )}
       </Animated.View>
-    </View>
+    </Animated.View>
   );
 }
 const s = StyleSheet.create({ middle: { alignItems: 'center', justifyContent: 'center' } });

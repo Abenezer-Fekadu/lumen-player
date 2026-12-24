@@ -2,6 +2,16 @@
 
 The part for a version becomes the text of its release, which the app shows before it updates. The app carries all of it too: run `node tools/notes.mjs` after a change.
 
+## 0.6.1
+
+- The cover of a song is now a record from the start, and it turns faster, so that you can see it. It keeps turning in battery saver.
+- The strokes around the cover chase each other along the edge and jump with the beat. They rise one after the other when you play and lie down the same way when you pause, while the cover steps back a little.
+- Fixed: the record could jump backwards when paused.
+- Disc, rounded or flower: choose right under the cover, while the song plays.
+- Lyrics, sleep timer, repeat or the list of songs, and the menu are back in a row at the bottom of the music screen.
+- Going back to the picture of a video is an icon at the top again.
+- If animations are off on your phone, the cover rests. "Turning and moving" in the menu of the song can change that.
+
 ## 0.6.0
 
 - Audio channels: "Left ear only" and "Right ear only" now really silence the other ear. Before, the same sound went to both ears, so on earphones hardly anything changed. Songs recorded in mono follow the choice too. Playing one side of a recording in both ears is a choice of its own.
