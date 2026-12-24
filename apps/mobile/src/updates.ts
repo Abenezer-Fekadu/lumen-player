@@ -59,7 +59,7 @@ export function useUpdates(): Updates {
     const { release } = s;
     if (!release || busy.current) return;
     busy.current = true;
-    set((x) => ({ ...x, stage: 'loading', problem: '' }));
+    set((x) => ({ ...x, stage: 'loading', part: 0, problem: '' }));
     try {
       path.current ??= await native!.download(release.url, `lumen-${release.version}.apk`, release.sha256);
       set((x) => ({ ...x, stage: 'ready', part: 1 }));

@@ -7,6 +7,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.media.AudioDeviceInfo
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -100,6 +101,10 @@ class MediaModule : Module() {
 
   private val tuners = HashMap<VideoPlayer, Tuner>()
   private val meter = Meter.shared
+  private val loudness = lazy { Loudness(context.applicationContext) }
+  private var speakers: Speakers? = null
+  private var speaker: AudioDeviceInfo? = null
+  private fun tuner(player: VideoPlayer) = tuners.getOrPut(player) { speaker?.let { player.player.setPreferredAudioDevice(it) }; Tuner(player.player) }
   private var caster: Caster? = null
   private var onTv: RemotePlayer? = null
   private var tilt: OrientationEventListener? = null
@@ -107,7 +112,7 @@ class MediaModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("LumenMedia")
-    Events("shared", "command", "devices", "cast", "remote")
+    Events("shared", "command", "devices", "cast", "remote", "speakers")
 
     OnNewIntent { intent -> if (sharing(intent)) { given = intent; sendEvent("shared", Bundle()) } }
     Function("takeShared") { takeShared() }
@@ -115,7 +120,8 @@ class MediaModule : Module() {
     OnCreate { (context.applicationContext as? Application)?.registerActivityLifecycleCallbacks(activities) }
     OnDestroy {
       (appContext.reactContext?.applicationContext as? Application)?.unregisterActivityLifecycleCallbacks(activities)
-      main.post { close(); untuneAll(); caster?.release(); caster = null }
+      main.post { close(); untuneAll(); caster?.release(); caster = null; speakers?.close(); speakers = null }
+      if (loudness.isInitialized()) loudness.value.close()
       frames.execute { closeFrames() }
       frames.shutdown()
       if (lazyThumbs.isInitialized()) thumbs.close()
@@ -124,7 +130,50 @@ class MediaModule : Module() {
     Function("attach") { player: VideoPlayer, stay: Boolean -> main.post { attach(player, stay) }; Unit }
     Function("detach") { main.post { close(); untuneAll(); local = null }; Unit }
     Function("tune") { player: VideoPlayer, s: SoundRecord ->
-      main.post { tuners.getOrPut(player) { Tuner(player.player) }.apply(Sound(s.skipSilence, s.equaliser, s.boost, s.level, s.unplug, s.channels)) }
+      main.post { tuner(player).apply(Sound(s.skipSilence, s.equaliser, s.boost, s.level, s.unplug, s.channels)) }
+      Unit
+    }
+    /** One player goes quiet while the other, still empty, will come up with its first sound. False when that cannot be done. */
+    Function("crossfade") { from: VideoPlayer, to: VideoPlayer, seconds: Double ->
+      if (tuners[from]?.works != true) return@Function false
+      main.post {
+        // What the app knows of the time may be a little old by now.
+        val old = from.player
+        val left = when {
+          old.playbackState == Player.STATE_ENDED -> 0.0
+          old.duration == C.TIME_UNSET -> seconds
+          else -> ((old.duration - old.currentPosition) / 1000.0 / old.playbackParameters.speed).coerceIn(0.0, seconds)
+        }
+        tuners[from]?.channels?.fade(1f, 0f, left)
+        tuner(to).channels.fade(0f, 1f, left)
+        follow(to)
+      }
+      true
+    }
+    /** Brings a song on the phone to the loudness of all others. '' leaves the sound as it is. */
+    Function("normalise") { player: VideoPlayer, uri: String ->
+      main.post {
+        val tuner = tuner(player)
+        if (tuner.song == uri) return@post
+        tuner.song = uri
+        tuner.channels.level = 1f
+        if (uri.isNotEmpty()) loudness.value.ask(uri) { main.post { if (tuner.song == uri) tuner.channels.level = it } }
+      }
+      Unit
+    }
+    Function("watchSpeakers") { on: Boolean ->
+      main.post {
+        speakers?.close()
+        speakers = if (on) Speakers(context.applicationContext, main) { sendEvent("speakers", mapOf("all" to it)) } else null
+      }
+      Unit
+    }
+    Function("chooseSpeaker") { id: String? ->
+      main.post { speaker = id?.let { speakers?.find(it) }; tuners.keys.forEach { it.player.setPreferredAudioDevice(speaker) } }
+      Unit
+    }
+    Function("moreSpeakers") {
+      runCatching { appContext.currentActivity?.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
       Unit
     }
     /** Watches how this player sounds, for `levels`. */
@@ -154,7 +203,7 @@ class MediaModule : Module() {
       }
     }
     Function("setImmersive") { on: Boolean -> main.post { immerse(on) }; Unit }
-    Function("untune") { player: VideoPlayer -> main.post { tuners.remove(player)?.close() }; Unit }
+    Function("untune") { player: VideoPlayer -> main.post { if ((session?.player as? LocalPlayer)?.exo === player.player) handOver(); tuners.remove(player)?.close() }; Unit }
     Function("show") { what: ShownRecord? -> main.post { show(what?.let { Shown(it.title, it.artist, it.artwork, it.uri, it.next, it.previous, it.step, it.stepBack) }) }; Unit }
     Function("setPicture") { on: Boolean -> main.post { picture = on; applyPicture() }; Unit }
     AsyncFunction("waitForTurn") { wide: Boolean, promise: Promise -> main.post { waitForTurn(wide, promise) }; Unit }
@@ -169,6 +218,7 @@ class MediaModule : Module() {
       }.getOrNull()
     }
     AsyncFunction("tags") { uri: String, promise: Promise -> pictures.execute { promise.resolve(runCatching { tags(Uri.parse(uri)) }.getOrDefault(emptyMap())) } }
+    AsyncFunction("details") { uri: String, promise: Promise -> pictures.execute { promise.resolve(runCatching { details(context, Uri.parse(uri)) }.getOrDefault(emptyMap())) } }
     Function("dropThumb") { uri: String -> thumbs.drop(uri) }
     AsyncFunction("frame") { uri: String, headers: Map<String, String>, time: Double, size: Int, promise: Promise ->
       frames.execute { promise.resolve(runCatching { frame(uri, headers, time, size) }.getOrNull()) }
@@ -213,6 +263,20 @@ class MediaModule : Module() {
   private fun caster() = caster ?: Caster(context.applicationContext, { name, data -> sendEvent(name, data) }, ::castChanged).also { caster = it }
 
   // ---- playing on out of sight ----
+
+  /**
+   * Another player goes on for the present one. The notification stays with the old one until the new one plays: in
+   * between, Android would take the app for finished, and one that is away may not start again.
+   */
+  private fun follow(video: VideoPlayer) {
+    val next = LocalPlayer(video.player, command).also { it.shown = shown; it.metadata = local?.metadata ?: it.metadata }
+    local = next
+    video.player.setWakeMode(C.WAKE_MODE_NETWORK)
+    video.player.addListener(object : Player.Listener {
+      override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) { video.player.removeListener(this); if (local === next) handOver() } }
+    })
+  }
+  private fun handOver() { val next = local ?: return; if (caster?.on != true && session != null && session?.player !== next) { session?.player = next; update() } }
 
   private fun attach(video: VideoPlayer, stay: Boolean) {
     if (local?.exo !== video.player) {

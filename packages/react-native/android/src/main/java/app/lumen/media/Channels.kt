@@ -13,7 +13,9 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
 import java.lang.reflect.Field
 import java.nio.ByteBuffer
+import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.tanh
 
 private const val HALF = 0.7071f
 
@@ -25,6 +27,11 @@ private const val HALF = 0.7071f
 @OptIn(UnstableApi::class)
 class Channels : BaseAudioProcessor() {
   @Volatile var mode = "stereo"
+  /** What makes this song as loud as others. It is glided to. */
+  @Volatile var level = 1f
+  private val shape = Shape()
+  /** Goes from one loudness to another in this time, counted in sound and not by a clock. */
+  fun fade(from: Float, to: Float, seconds: Double) { shape.wanted = Fade(from, to, seconds) }
   /** Told about the sound while someone watches it. */
   @Volatile var meter: Meter? = null
 
@@ -41,9 +48,56 @@ class Channels : BaseAudioProcessor() {
     val now = mode
     if (now == "stereo" && count > 1) out.put(input) else mix(input, out, count, now)
     out.flip()
+    shape.apply(out, max(2, count), inputAudioFormat.sampleRate, level)
   }
 
   override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) { meter?.clear() }
+}
+
+internal class Fade(val from: Float, val to: Float, val seconds: Double)
+/** Makes sound louder or quieter, a little with every frame so that nothing clicks. */
+internal class Shape {
+  @Volatile var wanted: Fade? = null
+  private var fade = 1f
+  private var to = 1f
+  private var step = 0f
+  private var level = 1f
+  private var begun = false
+  private var piece = ShortArray(0)
+
+  fun apply(sound: ByteBuffer, count: Int, rate: Int, goal: Float) {
+    wanted?.let { fade = it.from; to = it.to; step = ((it.to - it.from) / (it.seconds * rate).coerceAtLeast(1.0)).toFloat(); wanted = null }
+    if (!begun) { begun = true; level = goal }
+    if (fade == 1f && to == 1f && level == 1f && goal == 1f) return
+    // In one go out of the buffer and back, as asking it for every number costs far more than the sums do.
+    val view = sound.duplicate().order(sound.order()).asShortBuffer()
+    val size = view.remaining()
+    if (piece.size < size) piece = ShortArray(size)
+    val x = piece
+    view.get(x, 0, size)
+    if (fade == to && level == goal) {
+      val gain = fade * level
+      if (level <= 1f) for (i in 0 until size) x[i] = (x[i] * gain).toInt().toShort()
+      else for (i in 0 until size) x[i] = short(soft(x[i] * gain, true))
+    } else {
+      val glide = 1f / (rate * 0.4f)
+      var at = 0
+      while (at + count <= size) {
+        if (fade != to) { fade += step; if (step == 0f || (step > 0) == (fade >= to)) fade = to }
+        if (level != goal) level = if (level < goal) minOf(goal, level + glide) else maxOf(goal, level - glide)
+        val gain = fade * level
+        for (i in at until at + count) x[i] = short(soft(x[i] * gain, level > 1f))
+        at += count
+      }
+    }
+    view.position(0)
+    view.put(x, 0, size)
+  }
+  /** Bends the loudest peaks of a song that was made louder, where they would be cut off. */
+  private fun soft(v: Float, bend: Boolean): Float {
+    val size = abs(v)
+    return if (!bend || size <= 26000f) v else (26000f + 6700f * tanh((size - 26000f) / 6700f)) * (if (v < 0) -1 else 1)
+  }
 }
 
 internal fun mix(input: ByteBuffer, out: ByteBuffer, count: Int, mode: String) {

@@ -643,6 +643,24 @@ class LumenController extends ChangeNotifier {
   LumenCover? _coverChoice;
 
   /// How the cover of a song looks. The viewer's own choice wins over [LumenAudio.cover].
+  /// What is known about the open file, for people who want to know more: a name for the label, and the text.
+  List<(String, String)> get details {
+    final x = item;
+    if (x == null) return const [];
+    // Addresses can hold keys after the question mark, which are nobody's business.
+    final place = x.src.split(RegExp('[?#]')).first,
+        end = RegExp(r'\.(\w{2,4})$').firstMatch(place)?.group(1),
+        size = video?.value.size ?? Size.zero;
+    return [
+      if (x.title != null) ('title', x.title!),
+      if (x.subtitle != null) ('artist', x.subtitle!),
+      if (duration > Duration.zero) ('length', formatTime(duration)),
+      if (end != null) ('format', end.toUpperCase()),
+      if (size.width > 0 && size.height > 0) ('picture', '${size.width.round()} × ${size.height.round()}'),
+      ('location', place),
+    ];
+  }
+
   LumenCover get cover => _coverChoice ?? _config.audio.cover;
   set cover(LumenCover value) {
     _coverChoice = value;

@@ -4,7 +4,8 @@ import * as Brightness from 'expo-brightness';
 import { Platform } from 'react-native';
 import type { AudioTrack, SubtitleTrack, VideoTrack } from 'expo-video';
 import { DeviceCast, media, setTone } from './media';
-import type { AudioCompanion, EngineSink, EngineState, ErrorCode, ExternalAudioTrack, MediaEngine, MediaItem, MediaTrack, PlayerConfig, Quality, SourceType, Tone } from '@lumen-player/core';
+import { isSong } from '@lumen-player/core';
+import type { AudioCompanion, EngineSink, EngineState, ErrorCode, ExternalAudioTrack, MediaEngine, MediaItem, MediaTrack, PlayerConfig, Quality, SourceType, SpeakerChooser, Tone } from '@lumen-player/core';
 
 /** The phone's media volume. Android only: iOS does not let apps change it. */
 const phoneVolume = Platform.OS === 'android' ? requireOptionalNativeModule<{ getVolume(): number; setVolume(v: number): void }>('LumenVolume') : null;
@@ -17,7 +18,7 @@ export class ExpoVideoEngine implements MediaEngine {
   readonly name = 'expo-video';
   readonly features = { pip: canPip(), volume: true, brightness: Platform.OS !== 'web' };
   readonly deviceVolume = phoneVolume ? { get: () => phoneVolume.getVolume(), set: (v: number) => phoneVolume.setVolume(v) } : undefined;
-  readonly native: NativePlayer;
+  native: NativePlayer;
   /** Set by the component that is showing the picture. */
   view: VideoView | null = null;
 
@@ -42,7 +43,7 @@ export class ExpoVideoEngine implements MediaEngine {
   readonly tunes = !!media;
   /** How loud the low, middle and high notes are now. Only while `watch` is on. */
   readonly levels = media ? () => media!.levels() : undefined;
-  watch(on: boolean) { media?.watch(this.native, on); }
+  watch(on: boolean) { this.watching = on; media?.watch(this.native, on); }
   readonly setTone = media ? async (kind: Tone, asking: () => void) => {
     const item = this.item?.item;
     if (!item || !/^(content|file):/.test(item.src)) throw new Error('Only a file on the phone');
@@ -60,7 +61,7 @@ export class ExpoVideoEngine implements MediaEngine {
 
   attach(real: EngineSink, config: PlayerConfig) {
     // While another screen plays, only what that screen says counts.
-    const sink = this.sink = {
+    this.sink = {
       ...real,
       update: (patch: Partial<EngineState>) => { if (patch.currentTime !== undefined) this.time = patch.currentTime; if (!this.cast?.on) real.update(patch); },
       ended: () => { if (!this.cast?.on) real.ended(); },
@@ -72,11 +73,17 @@ export class ExpoVideoEngine implements MediaEngine {
     this.setIdle(false);
     p.keepScreenOnWhilePlaying = true;
     p.preservesPitch = true;
+    this.listen();
+  }
+
+  private listen() {
+    const { native: p, sink } = this;
     this.subs = [
       p.addListener('statusChange', ({ status, error }) => {
         if (status === 'error') return sink.error({ code: codeOf(error?.message), detail: error?.message });
         if (!this.loaded) return;
-        if (status === 'loading') sink.update({ waiting: true });
+        // One that is over by now is not worth drawing. Where a file keeps stopping for a moment, that adds up.
+        if (status === 'loading' && p.status === 'loading') sink.update({ waiting: true });
         if (status === 'readyToPlay') {
           if (this.startTime > 0) { p.currentTime = this.startTime; this.startTime = 0; }
           sink.update({ ready: true, waiting: false, duration: finite(p.duration), isLive: p.isLive });
@@ -94,6 +101,9 @@ export class ExpoVideoEngine implements MediaEngine {
         setTimeout(() => { if (token === this.token && this.loaded && p.status === 'readyToPlay' && !p.playing) sink.update({ paused: true }); }, 250);
       }),
       p.addListener('timeUpdate', ({ currentTime, bufferedPosition }) => {
+        // Not a timer: those wait while the app is in the background.
+        const late = this.leaving ? Date.now() - this.leftAt : 0;
+        if (late > 60_000 || (late > 0 && !this.leaving!.playing)) this.drop();
         if (this.loaded && !this.startTime)
           sink.update({ currentTime, bufferedEnd: Math.max(0, bufferedPosition), duration: finite(p.duration) });
       }),
@@ -125,6 +135,50 @@ export class ExpoVideoEngine implements MediaEngine {
     ];
   }
 
+  /** The player of the song before, while it fades out. */
+  private leaving: NativePlayer | null = null;
+  private leftAt = 0;
+  private going = false;
+  private watching = false;
+  readonly crossfade = media ? (seconds: number) => {
+    if (!this.music || !this.loaded || this.cast?.on) return false;
+    const old = this.native, next = createVideoPlayer(null);
+    if (!media!.crossfade(old, next, seconds)) { next.release(); return false; }
+    this.subs.forEach((s) => s.remove());
+    this.drop();
+    this.leaving = old;
+    this.leftAt = Date.now() + seconds * 1000 + 500;
+    this.going = true;
+    this.native = next;
+    next.keepScreenOnWhilePlaying = next.preservesPitch = true;
+    next.volume = old.volume;
+    next.muted = old.muted;
+    next.playbackRate = this.rate;
+    next.timeUpdateEventInterval = old.timeUpdateEventInterval;
+    this.loaded = false;
+    this.configure(this.config);
+    if (this.watching) media!.watch(next, true);
+    this.listen();
+    return true;
+  } : undefined;
+  private drop() {
+    const old = this.leaving;
+    if (!old) return;
+    this.leaving = null;
+    media?.untune(old);
+    old.release();
+  }
+
+  readonly speakers?: SpeakerChooser = media ? {
+    watch: (run) => {
+      const sub = media!.addListener('speakers', ({ all }) => run(all));
+      media!.watchSpeakers(true);
+      return () => { sub.remove(); media!.watchSpeakers(false); };
+    },
+    choose: (id) => media!.chooseSpeaker(id),
+    more: () => media!.moreSpeakers(),
+  } : undefined;
+
   configure(config: PlayerConfig) {
     this.incognito = config.incognito;
     this.config = config;
@@ -139,6 +193,7 @@ export class ExpoVideoEngine implements MediaEngine {
     if (media) media.attach(this.native, stay);
     else { this.native.staysActiveInBackground = stay; this.native.showNowPlayingNotification = stay; }
     for (const p of [this.native, ...this.others]) this.tune(p);
+    this.even();
   }
   private tune(p: NativePlayer) {
     const { skipSilence, others, ...sound } = this.config.audio;
@@ -151,10 +206,13 @@ export class ExpoVideoEngine implements MediaEngine {
     this.tuned.set(p, text);
     media?.tune(p, next);
   }
+  private even() { media?.normalise(this.native, this.config.audio.normalise && this.local && this.item && (this.music || !this.picture) ? this.item.item.src : ''); }
   private setMusic(music: boolean) { if (music !== this.music) { this.music = music; this.applySound(); } }
 
   async load(item: MediaItem & { type: SourceType }, startTime: number) {
     const token = ++this.token;
+    if (!this.going) this.drop();
+    this.going = false;
     this.loaded = false;
     this.heights = [];
     this.quality = null;
@@ -166,7 +224,8 @@ export class ExpoVideoEngine implements MediaEngine {
     this.local = Platform.OS !== 'web' && item.type === 'file' && !/^https?:/i.test(item.src);
     this.applyLimit();
     // Known from the name already, or else once the file is open.
-    this.setMusic(!!item.sound || item.type === 'file' && /\.(mp3|m4a|aac|flac|og[ga]|opus|wav)([?#]|$)/i.test(item.src));
+    this.setMusic(item.type === 'file' ? isSong(item) : !!item.sound);
+    this.even();
     const { drm } = item;
     // Set before the await: a small file can report that it is ready before replaceAsync resolves.
     this.loaded = true;
@@ -205,6 +264,7 @@ export class ExpoVideoEngine implements MediaEngine {
   endPreview() { media?.endFrames(); }
 
   unload() {
+    this.drop();
     this.setMusic(false);
     this.token++;
     this.loaded = false;
@@ -218,6 +278,7 @@ export class ExpoVideoEngine implements MediaEngine {
   private moved(on: boolean) {
     const { item } = this;
     if (!item) { if (on) this.native.pause(); return; }
+    this.drop();
     if (on) {
       const playing = this.native.playing || this.wanted;
       this.native.pause();
@@ -232,7 +293,7 @@ export class ExpoVideoEngine implements MediaEngine {
   }
 
   play() { this.wanted = true; if (this.cast?.on) this.cast.play(); else this.native.play(); }
-  pause() { this.wanted = false; if (this.cast?.on) this.cast.pause(); else this.native.pause(); }
+  pause() { this.wanted = false; this.drop(); if (this.cast?.on) this.cast.pause(); else this.native.pause(); }
   seek(time: number) {
     this.time = time;
     if (this.cast?.on) return this.cast.seek(time);
@@ -252,6 +313,8 @@ export class ExpoVideoEngine implements MediaEngine {
 
   /** Without a picture the film is only decoded as sound. */
   readonly setPicture = media ? (on: boolean) => { this.picture = on; media!.setPicture(on); this.applySound(); } : undefined;
+
+  readonly details = media ? (item: MediaItem) => (/^(content|file):/.test(item.src) ? media!.details(item.src) : Promise.resolve({})) : undefined;
 
   setAudioTrack(id: string) { this.native.audioTrack = this.native.availableAudioTracks[Number(id)] ?? null; }
   /** A second native player. It is only sound, so it costs little next to the video. */
@@ -308,6 +371,7 @@ export class ExpoVideoEngine implements MediaEngine {
     this.loaded = false;
     this.subs.forEach((s) => s.remove());
     this.cast?.destroy();
+    this.drop();
     media?.detach();
     this.native.release();
   }

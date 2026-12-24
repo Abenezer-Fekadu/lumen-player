@@ -30,7 +30,7 @@ try {
   await page.getByLabel('Details of Birthday.mov').click();
   await page.waitForTimeout(400);
   await shot('file-menu');
-  await page.getByText('Information').click();
+  await page.getByText('Details', { exact: true }).click();
   await page.getByText('3840 × 2160, 4K').waitFor();
   await page.getByText('DCIM/Camera/Birthday.mov').waitFor();
   await page.waitForTimeout(400);
@@ -509,6 +509,8 @@ try {
   await page.getByText('Clear watch history?').waitFor();
   await page.getByRole('button', { name: 'Clear', exact: true }).last().click();
   await page.getByText('Videos you watch show up here').waitFor();
+  // Lyrics are not looked for by themselves in incognito mode.
+  await page.getByRole('switch', { name: 'Incognito mode' }).click();
   // Music: a screen of its own, and lyrics that follow the song.
   const songs = [{ id: 1, trackName: 'Hello', artistName: 'Nobody', duration: 400, plainLyrics: 'Other words' },
     { id: 2, trackName: 'Hello', artistName: 'Someone', duration: 30, syncedLyrics: Array.from({ length: 28 }, (_, i) => `[00:${String(i + 1).padStart(2, '0')}.00]Line ${i + 1}.`).join('\n') }];
@@ -550,7 +552,13 @@ try {
   const low = await page.getByRole('button', { name: 'Lyrics', exact: true }).boundingBox(), high = await page.getByText('Hello', { exact: true }).boundingBox();
   if (low.y + low.height > 390 || high.y < 0) throw new Error('the music screen does not fit on its side');
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('button', { name: 'Lyrics', exact: true }).click();
+  // The words stand in a card under the player, and grow to the whole screen.
+  const grow = page.getByLabel('Lyrics on the whole screen');
+  await grow.scrollIntoViewIfNeeded();
+  await page.getByLabel('Timing +').scrollIntoViewIfNeeded();
+  await page.waitForTimeout(400);
+  await shot('lyrics-card');
+  await grow.click();
   await page.getByRole('button', { name: 'Line 9.', exact: true }).click();
   // The line being sung is the bright one, and stays in sight.
   const sung = () => page.getByText(/^Line \d+\.$/).evaluateAll((all) => { const e = all.find((x) => getComputedStyle(x).opacity === '1'); const y = e?.getBoundingClientRect().y; return e && { n: parseInt(e.innerText.slice(5)), seen: y > 60 && y < 560 }; });
@@ -560,6 +568,22 @@ try {
   const line = await sung();
   if (!line?.seen || line.n < 14 || line.n > 16) throw new Error(`the wrong line: ${JSON.stringify(line)}`);
   if (sought.length !== 1 || !/track_name=Hello&artist_name=Someone/.test(sought[0])) throw new Error(`lyrics asked for: ${sought}`);
+  // Moved by two seconds, which stays when they are small again.
+  for (let i = 0; i < 4; i++) await page.getByLabel('Timing +').click();
+  await page.getByText('2 s later').waitFor();
+  await page.waitForTimeout(400);
+  const [seconds, moved] = [await page.evaluate(() => document.querySelector('video,audio').currentTime), await sung()];
+  if (Math.abs(seconds - 2 - moved.n) > 1.4) throw new Error(`the words are not moved: ${seconds} ${moved.n}`);
+  await shot('lyrics-later');
+  await page.getByLabel('Make the lyrics small').click();
+  await page.getByText('2 s later').waitFor();
+  await page.getByLabel('More', { exact: true }).click();
+  await page.getByRole('button', { name: 'Details', exact: true }).click();
+  await page.getByText('Someone', { exact: true }).last().waitFor();
+  await page.waitForTimeout(400);
+  await shot('song-details');
+  await page.getByLabel('Close').last().click();
+  await page.getByRole('button', { name: 'Lyrics', exact: true }).click();
   await page.getByText('Find other lyrics').click();
   await page.getByText('Nobody').click();
   await page.getByText('Other words').waitFor();

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   coverEdge, menuParent, waveHeight, Player, SubtitleError, fitBox, fits, getSetting, historyLabel, defaultConfig, episodesOf, findSettings, settingParts, getTheme, luminance, menuRows, menuTitle, offersEpisodes, openSubtitles, playerColours, publicSubtitles, themes, parseTitle, settingGroups, stepOf, subtitleBackground, upgradeOptions, withSetting,
-  type AudioCompanion, type EngineSink, type MediaEngine, type MediaItem, type PlayerOptions, type StorageAdapter, type SubtitleProvider,
+  type AudioCompanion, type EngineSink, type MediaEngine, type MediaItem, type PlayerOptions, type StorageAdapter, type SubtitleProvider, lyricsLater, withLater, parseLyrics,
 } from '../src';
 
 const memory = (data: Record<string, string> = {}): StorageAdapter & { data: Record<string, string> } => ({
@@ -584,5 +584,35 @@ describe('music', () => {
     // The highest line moves on around the edge, in silence too.
     const top = (t: number) => { const all = Array.from({ length: 72 }, (_, i) => waveHeight([0, 0, 0, 0, 0, 0], i / 72 / 4, t)); return all.indexOf(Math.max(...all)); };
     expect(top(0.5) - top(0.2)).toBeGreaterThan(8);
+  });
+  it('moves the words of a song and tells about its file', async () => {
+    const lrc = '[00:01.00]One', later = withLater(lrc, 1.5);
+    expect([lyricsLater(lrc), lyricsLater(later), lyricsLater(withLater(later, -2)), withLater(later, 0)]).toEqual([0, 1.5, -2, lrc]);
+    expect(parseLyrics(later)).toEqual(parseLyrics(lrc));
+    const details = vi.fn(async () => ({ size: 5_250_000, audioCodec: 'audio/mpeg', sampleRate: 44100, channels: 2, bitrate: 320_000, path: '/Music/a.mp3' }));
+    const t = setup({}, { details });
+    await t.start([{ src: 'https://x.y/a.mp3?key=secret', title: 'Tizita' }]);
+    menuRows(t.player, 'details');
+    await settle();
+    const facts = Object.fromEntries(menuRows(t.player, 'details').flatMap((r) => (r.kind === 'fact' ? [[r.id, r.value]] : [])));
+    expect(facts).toMatchObject({ title: 'Tizita', format: 'MP3', size: '5.3 MB', audio: 'MP3 · 44.1 kHz · Stereo', bitrate: '320 kbps', location: '/Music/a.mp3' });
+    expect(details).toHaveBeenCalledTimes(1);
+  });
+  it('goes over into the next song before the end, and lets the viewer choose a speaker', async () => {
+    const crossfade = vi.fn(() => true), choose = vi.fn(); let tell: (all: never[]) => void = () => {};
+    const t = setup({ audio: { crossfade: 6 } }, { music: true, crossfade, speakers: { watch: (run: typeof tell) => { tell = run; return () => {}; }, choose } });
+    await t.start(songs);
+    t.sink.update({ ready: true, paused: false, duration: 100, currentTime: 50 });
+    t.sink.update({ currentTime: 93 });
+    expect([crossfade.mock.calls.length, t.state().index]).toEqual([0, 0]);
+    t.sink.update({ currentTime: 95 });
+    await settle();
+    expect([crossfade.mock.calls, t.state().index]).toEqual([[[5]], 1]);
+    tell([{ id: '7', name: 'JBL Flip', kind: 'bluetooth' }] as never);
+    const row = menuRows(t.player, 'speakers').find((r) => r.id === '7');
+    if (row?.kind === 'choice') row.select();
+    expect([t.state().speakerId, choose.mock.calls.at(-1)]).toEqual(['7', ['7']]);
+    tell([]);
+    expect([t.state().speakerId, choose.mock.calls.at(-1)]).toEqual([null, [null]]);
   });
 });

@@ -2,6 +2,19 @@
 
 The part for a version becomes the text of its release, which the app shows before it updates. The app carries all of it too: run `node tools/notes.mjs` after a change.
 
+## 0.7.0
+
+- Lyrics stand in a card under the player: scroll down to follow them. One button makes them fill the screen, another makes them small again. The card only shows when there are lyrics.
+- Lyrics out of time? Move them earlier or later with − and +, half a second at a time. Hold a button to go on. It is kept for that song.
+- Better at finding the right lyrics, above all for Amharic songs: titles in ፊደል are understood, and so are different spellings such as Tizita and Tezeta. Lyrics are only shown by themselves when title, artist and length fit. Otherwise you choose.
+- Lyrics are looked for when a song starts. Settings, Audio can turn that off, and in incognito mode it only happens when you open them.
+- Crossfade: one song goes over into the next, for 2 to 12 seconds. Settings, Audio.
+- All songs play about equally loud, so that you need not reach for the volume. This is on from the start.
+- Play sound on: choose between this phone, headphones, Bluetooth speakers, USB and TV, each with its own icon. In the menu of the player.
+- Details, in the menus of the player and of every file: format, size, sound and picture quality, album, year, where the file is and more.
+- Updates show how much has been downloaded, such as 12.4 of 28.3 MB.
+- A new icon for lyrics.
+
 ## 0.6.1
 
 - The cover of a song is now a record from the start, and it turns faster, so that you can see it. It keeps turning in battery saver.

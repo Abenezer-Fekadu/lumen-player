@@ -168,6 +168,7 @@ button.item:hover, button.head:hover { background:rgba(255,255,255,.08) }
 .pic { position:relative; width:84px; height:48px; flex:none; display:grid; place-items:center; border-radius:calc(var(--lp-radius)*.7); overflow:hidden; background:rgba(255,255,255,.09) }
 .pic svg { opacity:.5 } .pic img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover }
 .note { margin:0; padding:8px 10px; font-size:.92em; opacity:.72; text-wrap:pretty }
+.item.fact { cursor:default; user-select:text; align-items:flex-start; background:none } .fact .val { width:5.6em; flex:none; margin:0; text-align:start } .fact .grow { overflow-wrap:anywhere; white-space:normal }
 .ask { display:flex; gap:6px; padding:4px 6px 8px } .ask input { all:unset; flex:1; min-width:0; box-sizing:border-box; padding:9px 12px; border-radius:calc(var(--lp-radius)*.7); background:rgba(255,255,255,.1); user-select:text; -webkit-user-select:text; cursor:text }
 .ask input:focus { box-shadow:0 0 0 2px var(--lp-accent) } .ask button { padding:0 14px; border-radius:calc(var(--lp-radius)*.7); background:var(--lp-accent); color:var(--lp-on-accent); font-weight:650 }
 .busy2 { display:block; width:14px; height:14px; border-radius:50%; border:2px solid rgba(255,255,255,.3); border-top-color:var(--lp-accent); animation:spin .8s linear infinite }

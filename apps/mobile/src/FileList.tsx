@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { RefreshControl, Text, View } from 'react-native';
-import { formatTime, historyLabel, type HistoryEntry, type Tone } from '@lumen-player/react-native';
+import { factsOf, factTexts, formatTime, historyLabel, type HistoryEntry, type MediaFacts, type Tone } from '@lumen-player/react-native';
+import { addressOf } from './device';
 import { isAudio, sizeText, type Details, type Entry, type Near, type Place } from './model';
 import { useShown, type Tools } from './tools';
 import { infoOf, qualityOf, useInfo, useView, type Field } from './view';
@@ -97,16 +98,18 @@ export interface Actions {
 }
 
 function About({ entry, seen, play, addTo, extra, more: act, onClose }: { addTo?: (entry: Entry) => void; extra?: ReactNode; entry: Entry; seen?: HistoryEntry; play: (how: { fromStart?: boolean; audioOnly?: boolean }) => void; more: Actions; onClose: () => void }) {
-  const [more, setMore] = useState<Details | null>(null), [failed, setFailed] = useState(false), [facts, setFacts] = useState(false), [tones, setTones] = useState(false);
+  const [more, setMore] = useState<Details | null>(null), [failed, setFailed] = useState(false), [facts, setFacts] = useState(false), [tones, setTones] = useState(false), [told, setTold] = useState<MediaFacts | null>(null);
+  useEffect(() => { if (!facts || isLink(entry)) return; let on = true; addressOf(entry).then(factsOf).then((f) => { if (on) setTold(f); }, () => {}); return () => { on = false; }; }, [facts, entry]);
+  const texts = factTexts(told ?? {}), inside = ([['Title', texts.title], ['Artist', texts.artist], ['Album', texts.album], ['Genre', texts.genre], ['Year', texts.year], ['Video', texts.video], ['Audio', texts.audio], ['Data rate', texts.bitrate]] as const).flatMap(([k, v]): [string, string][] => (v ? [[k, v]] : []));
   useEffect(() => { if (isLink(entry)) return; let on = true; infoOf(entry).then((d) => { if (on) setMore(d); }, () => { if (on) setFailed(true); }); return () => { on = false; }; }, [entry]);
   const list: [string, string | undefined | 0][] = [
     ['Length', entry.duration && formatTime(entry.duration)], ['Picture', entry.width && entry.height ? `${entry.width} × ${entry.height}, ${qualityOf(entry)}` : ''],
     ['Format', isLink(entry) ? '' : /\.(\w{2,4})$/.exec(entry.name)?.[1].toUpperCase()],
     ['Size', more?.size && sizeText(more.size)], ['Changed', (more?.modified || entry.modified) ? new Date((more?.modified || entry.modified)!).toLocaleString() : ''],
-    ['Watched', seen && historyLabel(seen)], ['Location', isLink(entry) ? entry.ref : more?.path],
+    ...inside.map(([k, v]): [string, string] => [k, v]), ['Watched', seen && historyLabel(seen)], ['Location', isLink(entry) ? entry.ref : more?.path],
   ];
   if (facts) return (
-    <Sheet title="Information" onClose={onClose} onBack={() => setFacts(false)}>
+    <Sheet title="Details" onClose={onClose} onBack={() => setFacts(false)}>
       <Text selectable style={{ color: c.ink, fontSize: 16, fontWeight: '600', lineHeight: 22, paddingHorizontal: 14, paddingBottom: 10 }}>{entry.name}</Text>
       <View style={{ backgroundColor: c.raised, borderRadius: 18, paddingHorizontal: 16, paddingVertical: 8 }}>
         {list.map(([k, v]) => !!v && (
@@ -134,7 +137,7 @@ function About({ entry, seen, play, addTo, extra, more: act, onClose }: { addTo?
       {audio && !isLink(entry) && act.tone && <Option icon="bell" label="Set as ringtone" onPress={() => setTones(true)} />}
       {!audio && <Option icon="check" label={seen?.finished ? 'Mark as not watched' : 'Mark as watched'} onPress={then(() => act.watched(entry, !seen?.finished))} />}
       {extra}
-      <Option icon="info" label="Information" onPress={() => setFacts(true)} />
+      <Option icon="info" label="Details" onPress={() => setFacts(true)} />
       {!isLink(entry) && <Option icon="trash" danger label="Delete" onPress={then(() => act.remove(entry))} />}
     </Sheet>
   );

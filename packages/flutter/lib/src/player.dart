@@ -1197,7 +1197,7 @@ class _MenuState extends State<_Menu> {
   String get _parent => switch (page) {
     'subtitleSearch' => 'subtitles',
     'subtitleLanguage' => 'subtitleSearch',
-    'upNext' || 'settings' || 'sleep' => widget.opener == 'song' ? 'song' : 'settings',
+    'upNext' || 'settings' || 'sleep' || 'details' => widget.opener == 'song' ? 'song' : 'settings',
     _ => 'settings',
   };
 
@@ -1379,6 +1379,18 @@ class _MenuState extends State<_Menu> {
           if (!c.marks.isEmpty) action(cfg.label('clearMarks'), c.clearMarks),
           note(cfg.label('markersHint')),
         ],
+        'details' => [
+          for (final (name, value) in c.details)
+            ListTile(
+              dense: true,
+              titleAlignment: ListTileTitleAlignment.top,
+              leading: SizedBox(
+                width: 76,
+                child: Text(cfg.label('details.$name'), style: TextStyle(color: dim, fontSize: 14)),
+              ),
+              title: SelectableText(value),
+            ),
+        ],
         'song' => [
           for (final x in c.songActions)
             action(x.label, () {
@@ -1387,6 +1399,7 @@ class _MenuState extends State<_Menu> {
             }),
           if (c.playlist.length > 1) link('upNext', '${c.index + 1} / ${c.playlist.length}'),
           ?sleep,
+          link('details', ''),
           link('settings', ''),
         ],
         'episodes' || 'upNext' => [
@@ -1503,6 +1516,7 @@ class _MenuState extends State<_Menu> {
           ?sleep,
           toggle(cfg.label('ambient'), c.ambient, c.setAmbient),
           toggle(cfg.label('batterySaver'), c.powerSave, c.setBatterySaver),
+          if (widget.opener != 'song' && c.item != null) link('details', ''),
         ],
       };
       return ListTileTheme(

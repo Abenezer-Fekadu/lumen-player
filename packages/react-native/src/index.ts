@@ -3,8 +3,11 @@ import * as Battery from 'expo-battery';
 import { useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { ExpoVideoEngine } from './engine';
+import type { MediaFacts } from '@lumen-player/core';
 import { media } from './media';
 export { setTone } from './media';
+/** What a file on the phone says about itself; `factTexts` puts it into words. Nothing where that is not possible. */
+export const factsOf = async (uri: string): Promise<MediaFacts> => (await media?.details(uri).catch(() => null)) ?? {};
 
 export * from '@lumen-player/core';
 export { Still } from './Still';

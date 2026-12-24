@@ -1,4 +1,5 @@
-import type { ErrorCode, FileAdapter, Fit, LyricsProvider, PlayerState, StorageAdapter, SubtitleErrorCode, SubtitleProvider, Tone } from './types';
+import type { ErrorCode, FileAdapter, Fit, LyricsProvider, PlayerState, StorageAdapter, SubtitleErrorCode, SubtitleProvider, Tone, Speaker } from './types';
+import type { FactName } from './facts';
 import type { PlayerPlugin } from './player';
 
 export interface Theme {
@@ -74,7 +75,7 @@ export interface Labels {
   /** Names that fit under an icon. */
   short: Record<ButtonName, string>;
   brightness: string; audioDelay: string; originalAudio: string; addAudio: string; addSubtitles: string;
-  saveSubtitles: string; findSubtitles: string; search: string; title: string; language: string; searching: string; noSubtitles: string; searchIn: string; showPicture: string; sound: string; lyrics: string; findLyrics: string; noLyrics: string; changeLyrics: string; synced: string; repeat: string; cover: string; more: string;
+  saveSubtitles: string; findSubtitles: string; search: string; title: string; language: string; searching: string; noSubtitles: string; searchIn: string; showPicture: string; sound: string; lyrics: string; findLyrics: string; noLyrics: string; unsureLyrics: string; changeLyrics: string; synced: string; growLyrics: string; shrinkLyrics: string; lyricsTime: string; lyricsLater: string; lyricsEarlier: string; speakers: string; speakerAuto: string; speakerMore: string; speakerKinds: Record<Speaker['kind'], string>; details: string; facts: Record<FactName, string>; repeat: string; cover: string; more: string;
   subtitlesAdded: string; subtitlesSaved: string; notSaved: string; fileUnreadable: string; audioFailed: string; save: string; saveKey: string;
   markers: string; autoSkip: string; introStart: string; introEnd: string; outroStart: string; clearMarkers: string; skipped: string; markersHint: string;
   sleep: string; minutes: string; endOfVideo: string; sleeping: string; reconnecting: string;
@@ -161,6 +162,12 @@ export interface PlayerConfig {
     cover: 'square' | 'disc' | 'flower';
     /** Bars around the cover that move with the sound. */
     waves: boolean;
+    /** Seconds in which one song goes over into the next. 0 is off. */
+    crossfade: number;
+    /** Every song on the device plays about as loud as the others. */
+    normalise: boolean;
+    /** Looks for the words of a song when it starts, to show them under the player. Otherwise when the viewer opens them. */
+    lyrics: boolean;
     /** Whether the cover turns and the lines move: 'auto' follows what the viewer asked their device for. */
     motion: 'auto' | 'always' | 'never';
     /** Open videos as sound only. The picture is a tap away. */
@@ -223,7 +230,10 @@ export const defaultLabels: Labels = {
   brightness: 'Brightness', audioDelay: 'Delay', originalAudio: 'Original audio', addAudio: 'Add audio file', addSubtitles: 'Add subtitle file',
   saveSubtitles: 'Save subtitle file', findSubtitles: 'Find subtitles online', search: 'Search', title: 'Title', language: 'Language',
   searching: 'Searching…', noSubtitles: 'No subtitles found. Try a shorter title or another language.',
-  searchIn: 'Search in {n}', showPicture: 'Show the picture', sound: 'Sound', lyrics: 'Lyrics', findLyrics: 'Song and artist', noLyrics: 'No lyrics found. Try the name of the song and the artist.', changeLyrics: 'Find other lyrics', synced: 'In time', repeat: 'Repeat', cover: 'Change the look of the cover', more: 'More',
+  searchIn: 'Search in {n}', showPicture: 'Show the picture', sound: 'Sound', lyrics: 'Lyrics', findLyrics: 'Song and artist', noLyrics: 'No lyrics found. Try the name of the song and the artist.', unsureLyrics: 'None of these fits for certain. Choose the right one, or search in other words.', changeLyrics: 'Find other lyrics', synced: 'In time', growLyrics: 'Lyrics on the whole screen', shrinkLyrics: 'Make the lyrics small', lyricsTime: 'Timing', lyricsLater: '{n} s later', lyricsEarlier: '{n} s earlier', details: 'Details',
+  speakers: 'Play sound on', speakerAuto: 'Automatic', speakerMore: 'Connect another one', speakerKinds: { phone: 'This device', headphones: 'Headphones', bluetooth: 'Bluetooth', speaker: 'Speaker', tv: 'TV', usb: 'USB sound', car: 'Car' },
+  facts: { title: 'Title', artist: 'Artist', album: 'Album', genre: 'Genre', year: 'Year', length: 'Length', format: 'Format', size: 'Size', picture: 'Picture', video: 'Video', audio: 'Audio', bitrate: 'Data rate', changed: 'Changed', location: 'Location' },
+  repeat: 'Repeat', cover: 'Change the look of the cover', more: 'More',
   subtitlesAdded: 'Subtitles added', subtitlesSaved: 'Subtitle file saved', notSaved: 'The file could not be saved',
   fileUnreadable: 'That file could not be read', audioFailed: 'That audio file could not be played', save: 'Save', saveKey: 'Save key',
   markers: 'Intro and outro', autoSkip: 'Skip automatically', introStart: 'Intro starts here', introEnd: 'Intro ends here',
@@ -282,7 +292,7 @@ export const defaultConfig: PlayerConfig = {
   },
   subtitles: { color: '#ffffff', background: '#000000', backgroundOpacity: 0.6, scale: 1, font: 'standard', bold: false, edge: 'none', edgeColor: '#000000', position: 0.05 },
   labels: defaultLabels,
-  audio: { cover: 'disc', waves: true, motion: 'auto', only: false, background: true, skipSilence: false, equaliser: 'off', channels: 'stereo', boost: 0, level: false, unplug: true, others: 'pause' },
+  audio: { cover: 'disc', waves: true, motion: 'auto', lyrics: true, crossfade: 0, normalise: true, only: false, background: true, skipSilence: false, equaliser: 'off', channels: 'stereo', boost: 0, level: false, unplug: true, others: 'pause' },
   power: { saver: 'auto', maxHeight: null, saverMaxHeight: 720, capToPlayerSize: true, bufferSeconds: 30 },
   storage: null,
   files: null,

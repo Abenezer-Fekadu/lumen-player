@@ -85,7 +85,7 @@ app.on('window-all-closed', () => app.quit());
 void app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
   protocol.handle('app', serve);
-  const allowed = new Set(['fullscreen', 'fileSystem', 'clipboard-sanitized-write', 'screen-wake-lock']);
+  const allowed = new Set(['fullscreen', 'fileSystem', 'clipboard-sanitized-write', 'screen-wake-lock', 'speaker-selection']);
   session.defaultSession.setPermissionRequestHandler((_w, name, answer) => answer(allowed.has(name)));
   waiting = await describe(process.argv.slice(app.isPackaged ? 1 : 2), process.cwd());
   open();

@@ -1,3 +1,4 @@
+import { alike, inLatin, known, plain, sounds } from './names';
 import { type LyricsProvider, type LyricsResult, type Song, SubtitleError } from './types';
 
 export interface LyricLine { /** Seconds, or null when the words are not timed. */ time: number | null; text: string }
@@ -7,7 +8,7 @@ export interface Lyrics { synced: boolean; lines: LyricLine[] }
 export function parseLyrics(text: string): Lyrics {
   const timed: { time: number; text: string }[] = [], plain: string[] = [];
   let shift = 0;
-  for (const raw of text.replace(/^\ufeff/, '').split(/\r\n?|\n/)) {
+  for (const raw of text.replace(moved, '').replace(/^\ufeff/, '').split(/\r\n?|\n/)) {
     const line = raw.trim(), about = /^\[([a-z#]+):(.*)\]$/i.exec(line);
     if (about) { if (about[1].toLowerCase() === 'offset') shift = Number(about[2]) / 1000 || 0; continue; }
     const stamps = /^(?:\[\d+:\d{1,2}(?:[.:]\d{1,3})?\]\s*)+/.exec(line);
@@ -31,6 +32,11 @@ export function lineAt({ synced, lines }: Lyrics, time: number): number {
   return low - 1;
 }
 
+const moved = /^\[lumen-later:(-?[\d.]+)\]\n/;
+/** How many seconds later than written the viewer wants these words. It is kept in a line of its own before them. */
+export const lyricsLater = (text: string): number => Number(moved.exec(text)?.[1] ?? 0) || 0;
+export const withLater = (text: string, seconds: number): string => { const bare = text.replace(moved, ''), s = Math.round(seconds * 10) / 10; return s ? `[lumen-later:${s}]\n${bare}` : bare; };
+
 const extras = /[([][^)\]]*\b(?:official|lyrics?|video|audio|visuali[sz]er|hd|hq|4k|mv|m\/v|remaster(?:ed)?|explicit|kbps|prod)\b[^)\]]*[)\]]/gi;
 /** The song in a file name such as "03. Artist - Title (Official Video)". What the file says about itself goes first. */
 export function songOf(name: string, tags: Partial<Song> = {}): Song {
@@ -45,9 +51,15 @@ export function songOf(name: string, tags: Partial<Song> = {}): Song {
   };
 }
 
-const plain = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 /** How much of `a` is also in `b`, from 0 to 1. */
 const shared = (a: string, b: string) => { const have = new Set(plain(b).split(' ')), all = plain(a).split(' ').filter(Boolean); return all.length ? all.filter((w) => have.has(w)).length / all.length : 0; };
+/** Everything a title may be: without its singer, and each of its languages alone. */
+function titles(name: string, artist: string): string[] {
+  const bare = name.replace(extras, ' ').replace(/\b(?:feat|ft)\b\.?.*$/i, ' ').replace(/^\d{1,3}\s*[-.)]\s*/, '');
+  const parts = [bare, ...bare.split(/[()[\]|/]|\s[-–—]\s/)].map((x) => x.replace(/^[\s\-–—]+|[\s\-–—]+$/g, '')).filter(Boolean);
+  const own = parts.filter((x) => !alike(x, artist));
+  return own.length ? own : parts;
+}
 
 interface Track { id: number; trackName: string; artistName: string; albumName?: string; duration?: number; instrumental?: boolean; plainLyrics?: string | null; syncedLyrics?: string | null }
 
@@ -69,18 +81,34 @@ export function lrclib({ baseUrl = 'https://lrclib.net', headers, patience = 12_
   return {
     name: 'LRCLIB',
     async search(song) {
-      let found = song.artist ? await ask(q({ track_name: song.title, artist_name: song.artist })) : [];
-      if (!found.length) found = await ask(q({ q: [song.artist, song.title].filter(Boolean).join(' ') }));
-      if (!found.length && song.artist) found = await ask(q({ track_name: song.title }));
+      const title = inLatin(song.title), artist = song.artist && known(song.artist), wanted = titles(song.title, song.artist ?? '');
+      const fits = (t: Track) => { const all = titles(t.trackName, t.artistName); return wanted.some((x) => all.some((y) => alike(x, y))); };
+      const by = (t: Track) => !!artist && (alike(artist, t.artistName.replace(/ - topic$/i, '')) || shared(artist, `${t.artistName} ${t.trackName}`) === 1);
+      const tried = new Set<string>(), found = new Map<number, Track>();
+      const add = async (query: string) => { if (!tried.has(query)) { tried.add(query); for (const t of await ask(query)) if (t.syncedLyrics || t.plainLyrics) found.set(t.id, t); } };
+      const good = () => [...found.values()].some((t) => fits(t) && (!artist || by(t)));
+      if (artist) await add(q({ track_name: title, artist_name: artist }));
+      if (!good()) await add(q({ q: [artist, title].filter(Boolean).join(' ') }));
+      // Other spellings of the title are only found among all songs of the singer.
+      if (!good() && artist) await add(q({ artist_name: artist, q: artist }));
+      if (!found.size && artist) await add(q({ track_name: title }));
+      const words = title.split(/\s+/);
+      if (!found.size && !artist && words.length > 2) await add(q({ q: words.slice(0, 2).join(' ') }));
+
+      const off = (t: Track) => (song.duration && t.duration ? Math.abs(song.duration - t.duration) : null);
+      const same = (t: Track) => wanted.some((x) => titles(t.trackName, t.artistName).some((y) => plain(x) === plain(y)));
+      const all = [...found.values()], alone = new Set(all.filter((t) => same(t) && (off(t) ?? 99) <= 2).map((t) => sounds(t.artistName))).size === 1;
+      /** Good enough to show without asking. Wrong words are worse than none. */
+      const sure = (t: Track) => { const d = off(t); return artist ? fits(t) && by(t) && (d === null ? same(t) : d <= 12) : same(t) && d !== null && d <= 2 && alone; };
       const score = (t: Track) => {
-        const off = song.duration && t.duration ? Math.abs(song.duration - t.duration) : null;
-        return (plain(t.trackName) === plain(song.title) ? 3 : 2 * shared(song.title, t.trackName)) + (song.artist ? 3 * shared(song.artist, t.artistName) : 0)
+        const d = off(t);
+        return (sure(t) ? 20 : 0) + (same(t) ? 3 : fits(t) ? 2.5 : 2 * shared(title, t.trackName)) + (by(t) ? 3 : artist ? 3 * shared(artist, t.artistName) : 0)
           // Timed words only fit a recording of the same length.
-          + (off === null ? 0 : off < 3 ? 3 : off < 8 ? 1 : off > 30 ? -2 : 0) + (t.syncedLyrics ? 1.5 : 0);
+          + (d === null ? 0 : d < 3 ? 3 : d < 8 ? 1 : d > 30 ? -2 : 0) + (t.syncedLyrics ? 1.5 : 0);
       };
-      return found.filter((t) => (t.syncedLyrics || t.plainLyrics) && shared(song.title, `${t.trackName} ${t.artistName}`) >= 0.5)
+      return all.filter((t) => fits(t) || by(t) || shared(title, `${t.trackName} ${t.artistName}`) >= 0.5 || (!artist && words.length > 2 && shared(words.slice(0, 2).join(' '), t.artistName) === 1))
         .map((t, i) => ({ t, i, s: score(t) })).sort((a, b) => b.s - a.s || a.i - b.i).slice(0, 20)
-        .map(({ t }): LyricsResult => ({ id: String(t.id), title: t.trackName, artist: t.artistName, album: t.albumName, duration: t.duration, synced: !!t.syncedLyrics, text: (t.syncedLyrics || t.plainLyrics)! }));
+        .map(({ t }): LyricsResult => ({ id: String(t.id), title: t.trackName, artist: t.artistName, album: t.albumName, duration: t.duration, synced: !!t.syncedLyrics, sure: sure(t), text: (t.syncedLyrics || t.plainLyrics)! }));
     },
   };
 }

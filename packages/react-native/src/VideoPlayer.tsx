@@ -843,6 +843,9 @@ function Menu({ player, page, opener, pad, onPage }: { player: Player; page: Men
           ))}</View>
         </View>
       );
+      case 'fact': return (
+        <View key={r.id} style={[styles.item, { alignItems: 'flex-start', minHeight: 0, paddingVertical: 11 }]}><Text style={[text, { width: 84, flexShrink: 0, opacity: 0.62, fontSize: 14 }]}>{r.label}</Text><Text selectable style={[text, styles.grow, { minWidth: 0, fontSize: 14.5, ...(Platform.OS === 'web' && { overflowWrap: 'anywhere' } as object) }]}>{r.value}</Text></View>
+      );
       case 'note': return <Text key={r.id} style={[text, styles.note]}>{r.text}</Text>;
       case 'input': return <Ask key={r.id} player={player} row={r} />;
       case 'stepper': return (

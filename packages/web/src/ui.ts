@@ -351,6 +351,8 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
           case 'colours':
             return h('div', { class: 'item colours', role: 'radiogroup', 'aria-label': r.label }, h('span', { class: 'grow' }, r.label), h('span', { class: 'dots' }, ...r.colours.map((x) =>
               h('button', { class: 'colour', type: 'button', role: 'radio', 'aria-checked': String(x.selected), 'aria-label': `${r.label}: ${x.name}`, title: x.name, 'data-id': `${id}:${x.value}`, style: `--c:${x.value}`, onclick: () => r.pick(x.value) }))));
+          case 'fact':
+            return h('div', { class: 'item fact' }, h('span', { class: 'val' }, r.label), h('span', { class: 'grow' }, r.value));
           case 'note':
             return h('p', { class: 'note', role: 'status' }, r.text);
           case 'input': {

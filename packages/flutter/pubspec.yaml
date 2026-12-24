@@ -1,6 +1,6 @@
 name: lumen_player
 description: Lumen video player for Flutter, on AVPlayer and Media3 ExoPlayer. Shares its configuration with the web and React Native players.
-version: 0.2.1
+version: 0.3.0
 publish_to: none
 
 environment:

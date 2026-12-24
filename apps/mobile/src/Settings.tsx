@@ -224,7 +224,7 @@ export function Settings({ player, phone, onTheme, onChange, onReset, updates, o
           </Card>
         )}
         {page?.title === 'Audio' && <Text style={s.note}>With sound only the picture is not decoded, which saves battery. The button with a film frame at the top of the player brings it back. Silent parts are only left out while there is no picture.</Text>}
-        {page?.title === 'Audio' && <Text style={s.note}>Lyrics come from LRCLIB, a free public service. The name of the song and its artist are sent there when you open the lyrics, which are then kept on this device.</Text>}
+        {page?.title === 'Audio' && <Text style={s.note}>Lyrics come from LRCLIB, a free public service. The name of the song and its artist are sent there when a song starts, and the lyrics are then kept on this device. Turn off "Look for lyrics when a song starts" to send them only when you open the lyrics yourself. In incognito mode that is always so.</Text>}
         {page?.title === 'Subtitles' && <Text style={s.note}>Subtitles are searched on OpenSubtitles through its public service. No account or key is needed. The title of the video is sent there when you search.</Text>}
         {page?.title === 'Privacy' && (
           <>

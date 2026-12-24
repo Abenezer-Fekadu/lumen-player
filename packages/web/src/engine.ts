@@ -1,5 +1,5 @@
 import type {
-  AudioCompanion, CastAdapter, EngineSink, ErrorCode, ExternalAudioTrack, MediaEngine, MediaItem, MediaTrack, PlayerConfig, Quality, SourceType,
+  AudioCompanion, CastAdapter, EngineSink, ErrorCode, ExternalAudioTrack, MediaEngine, MediaItem, MediaTrack, PlayerConfig, Quality, SourceType, SpeakerChooser,
 } from '@lumen-player/core';
 import { download } from './download';
 import type Hls from 'hls.js';
@@ -38,6 +38,9 @@ export class HtmlEngine implements MediaEngine {
     volume: typeof navigator !== 'undefined' && !(/iP(hone|ad|od)/.test(navigator.userAgent) || (isApple() && navigator.maxTouchPoints > 1)),
     brightness: true, // drawn by the interface, as pages cannot change the screen
   };
+  /** Sound files that play along. */
+  private others = new Set<HTMLMediaElement>();
+  private send(x: HTMLMediaElement) { x.setSinkId?.(this.speaker).catch(() => {}); }
   private sink!: EngineSink;
   private config!: PlayerConfig;
   private stream: Stream | null = null;
@@ -53,7 +56,24 @@ export class HtmlEngine implements MediaEngine {
   /** The browser's own chooser. AirPlay has a button of its own. */
   readonly cast?: CastAdapter;
 
+  /** Only where the browser tells their names, such as in the desktop app. */
+  readonly speakers?: SpeakerChooser;
+  private speaker = '';
+
   constructor(readonly video: HTMLVideoElement) {
+    const devices = typeof navigator === 'undefined' ? undefined : navigator.mediaDevices;
+    if ('setSinkId' in video && devices?.enumerateDevices) this.speakers = {
+      watch: (run) => {
+        const look = () => void devices.enumerateDevices().then((all) => {
+          const named = all.filter((x) => x.kind === 'audiooutput' && x.label && x.deviceId !== 'default' && x.deviceId !== 'communications');
+          run(named.map((x) => ({ id: x.deviceId, name: x.label, kind: /hdmi|displayport/i.test(x.label) ? 'tv' : /bluetooth/i.test(x.label) ? 'bluetooth' : /usb/i.test(x.label) ? 'usb' : 'speaker' })));
+        }, () => {});
+        look();
+        devices.addEventListener('devicechange', look);
+        return () => devices.removeEventListener('devicechange', look);
+      },
+      choose: (id) => { this.speaker = id ?? ''; for (const x of [video, ...this.others]) this.send(x); },
+    };
     if ('remote' in video && !('webkitShowPlaybackTargetPicker' in video)) {
       const prompt = () => video.remote.prompt().catch(() => {}); // closed without choosing
       this.cast = { prompt, disconnect: () => void prompt() };
@@ -170,6 +190,8 @@ export class HtmlEngine implements MediaEngine {
   openAudio(track: ExternalAudioTrack, onError: () => void): AudioCompanion {
     const a = new Audio(track.src);
     a.preload = 'auto';
+    this.others.add(a);
+    if (this.speaker) this.send(a);
     a.addEventListener('error', () => { if (a.getAttribute('src')) onError(); });
     let wanted = false;
     return {
@@ -179,7 +201,7 @@ export class HtmlEngine implements MediaEngine {
       seek: (t) => { a.currentTime = t; },
       setRate: (r) => { a.defaultPlaybackRate = a.playbackRate = r; },
       setVolume: (volume, muted) => { a.volume = volume; a.muted = muted; },
-      destroy: () => { a.pause(); a.removeAttribute('src'); a.load(); },
+      destroy: () => { this.others.delete(a); a.pause(); a.removeAttribute('src'); a.load(); },
     };
   }
   setTextTrack(id: string | null) {

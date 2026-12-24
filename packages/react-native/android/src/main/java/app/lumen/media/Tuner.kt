@@ -46,7 +46,11 @@ class Tuner(private val exo: ExoPlayer) : Player.Listener {
   val channels = Channels()
 
   // Before the first sound, as the chain is only read when a sound begins.
-  init { exo.addListener(this); insert(exo, channels) }
+  /** Whether `channels` has a say. */
+  val works: Boolean
+  /** The song that `channels.level` is for. */
+  var song = ""
+  init { exo.addListener(this); works = insert(exo, channels) }
 
   fun apply(next: Sound) {
     if (exo.skipSilenceEnabled != next.skipSilence) exo.skipSilenceEnabled = next.skipSilence

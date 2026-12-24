@@ -1,3 +1,4 @@
+import { isSong } from './speakers';
 import { defaultConfig, mergeConfig, type Labels, type PlayerConfig, type PlayerOptions } from './config';
 import { readBookmarks, writeBookmarks } from './bookmarks';
 import { historyKey, readHistory, writeHistory } from './history';
@@ -48,7 +49,7 @@ const emptyEngineState: EngineState = {
 };
 const perItemState = {
   ...emptyEngineState, wantsPlay: false, started: false, ended: false, error: null, qualityId: null,
-  textTracks: [], textTrackId: null, textOffset: 0, cues: [], markers: [], marker: null, bookmarks: [], renaming: null, audioOffset: 0, subtitleSearch: emptySearch, reconnecting: false,
+  textTracks: [], textTrackId: null, textOffset: 0, cues: [], markers: [], marker: null, bookmarks: [], renaming: null, facts: null, audioOffset: 0, subtitleSearch: emptySearch, reconnecting: false,
 } satisfies Partial<PlayerState>;
 
 interface Prefs { volume?: number; muted?: boolean; rate?: number; text?: string; audio?: string; textScale?: number; searchLanguage?: string }
@@ -99,7 +100,7 @@ export class Player {
       ...perItemState, status: 'idle', item: null, playlist: [], index: -1, shuffled: false, reading: false,
       volume: c.volume, muted: c.muted, rate: c.rate, fit: c.fit, textScale: c.subtitles.scale,
       fullscreen: false, controlsVisible: true, locked: false, deviceLowPower: false,
-      powerSave: c.power.saver === 'on', customControls: [], brightness: 1, sleep: null, sleepAt: null, audioOnly: false,
+      powerSave: c.power.saver === 'on', customControls: [], speakers: [], speakerId: null, brightness: 1, sleep: null, sleepAt: null, audioOnly: false,
       cast: { available: false, status: 'off', device: null, devices: [] },
     };
     const sink: EngineSink = {
@@ -114,6 +115,12 @@ export class Player {
       },
     };
     engine.attach(sink, c);
+    this.unwatchSpeakers = engine.speakers?.watch((speakers) => {
+      // One that was taken away gives the choice back to the device.
+      const lost = this.state.speakerId !== null && !speakers.some((x) => x.id === this.state.speakerId);
+      if (lost) engine.speakers!.choose(null);
+      this.set({ speakers, ...(lost && { speakerId: null }) });
+    });
     this.applyVolume();
     this.syncLevels();
     engine.setRate(c.rate);
@@ -275,6 +282,23 @@ export class Player {
     this.reconnectTimer = undefined;
     const { playlist, index, currentTime, wantsPlay } = this.state;
     void this.open(playlist, { index, autoplay: wantsPlay, startTime: currentTime }, true);
+  }
+
+  private unwatchSpeakers?: () => void;
+  /** Where the sound comes out: one of `speakers`, or null for whatever the device prefers. */
+  chooseSpeaker(id: string | null) {
+    if (id !== null && !this.state.speakers.some((x) => x.id === id)) return;
+    this.engine.speakers?.choose(id);
+    this.set({ speakerId: id });
+  }
+
+  private asked: MediaItem | null = null;
+  /** Looks into the open file for the page with its details. Once for each file. */
+  readFacts() {
+    const { item } = this.state;
+    if (!item || item === this.asked || !this.engine.details) return;
+    this.asked = item;
+    this.engine.details(item).then((facts) => { if (this.state.item === item) this.set({ facts }); }, () => {});
   }
 
   /** Shows the words of the song, where the player has a place for them. */
@@ -791,6 +815,7 @@ export class Player {
     if (patch.currentTime !== undefined) {
       this.checkSleep();
       this.refresh(patch.currentTime);
+      this.maybeCrossfade();
       if (this.reconnects && patch.currentTime > this.steadyFrom + 10) this.reconnects = 0;
       if (Math.abs(patch.currentTime - this.lastSaved) >= SAVE_EVERY && !this.state.paused) this.savePosition(true);
     }
@@ -810,6 +835,19 @@ export class Player {
     if (!pick) return;
     this.audioDecided = true;
     if (pick.id !== audioTrackId) this.applyAudioTrack(pick.id);
+  }
+
+  /** Goes over to the next song a little before this one ends, where the engine can play both. */
+  private maybeCrossfade() {
+    const { crossfade } = this._config.audio, { item, playlist, index, currentTime, duration, paused, status, isLive, sleep, rate } = this.state, next = playlist[index + 1];
+    if (!crossfade || !this.engine.crossfade || !item || !next || paused || isLive || status !== 'ready' || sleep === 'end' || this._config.loop || !this._config.autoNext) return;
+    const left = (duration - currentTime) / rate;
+    // A short sound would be fading all the time.
+    if (left > crossfade || left < 0.5 || duration < crossfade * 3 || !(this.engine.music || isSong(item)) || !isSong(next)) return;
+    if (!this.engine.crossfade(left)) return;
+    // It counts as heard to the end.
+    this.set({ currentTime: duration });
+    this.onEnded();
   }
 
   private onEnded() {
@@ -1045,6 +1083,7 @@ export class Player {
   }
 
   destroy() {
+    this.unwatchSpeakers?.();
     if (this.destroyed) return;
     this.savePosition();
     this.loadToken++;

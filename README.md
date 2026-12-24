@@ -114,7 +114,7 @@ All are optional and can be changed while playing with `player.configure({ … }
 | `autoSkip` | Skip intros, recaps and outros without asking |
 | `ambient` | Soft light in the colours of the video in the empty bars. Off while saving battery. On phones the colours come from a still of a local file every 10 seconds, or from the poster or accent colour for streams and in Flutter |
 | `reconnect` | How often to try again when the connection drops |
-| `audio` | Music and sound only: `cover` (`square`, `disc` or `flower`), `waves` (sound waves around it), `motion` (`auto` follows the device, `always`, `never`), `only`, `background`, and on Android `channels` (`stereo`, `mono`, `left` or `right` for one ear only, `swap`, `leftBoth` or `rightBoth` for one side in both ears), `equaliser`, `boost`, `level`, `skipSilence`, `unplug`, `others` |
+| `audio` | Music and sound only: `cover` (`square`, `disc` or `flower`), `waves` (sound waves around it), `motion` (`auto` follows the device, `always`, `never`), `lyrics` (look for them when a song starts), `only`, `background`, and on Android `crossfade` (seconds from one song into the next, 0 is off), `normalise` (all songs on the device about equally loud), `channels` (`stereo`, `mono`, `left` or `right` for one ear only, `swap`, `leftBoth` or `rightBoth` for one side in both ears), `equaliser`, `boost`, `level`, `skipSilence`, `unplug`, `others` |
 | `subtitleProvider`, `files` | Online subtitle search, and picking or saving files. See below |
 | `seekStep`, `seekBackStep`, `rates`, `hideDelay`, `keyboard` | Behaviour |
 | `fit` | `'contain'`, `'cover'`, `'fill'`, `'16:9'`, `'4:3'`, `'21:9'` or `'original'`. The button goes through them, and `player.cycleFit()` does the same |
@@ -138,7 +138,7 @@ All are optional and can be changed while playing with `player.configure({ … }
 - **Bookmarks**: viewers save moments of a video, name them, and find them on the timeline. `player.addBookmark(time?, name?)`, `removeBookmark(time)` and `nameBookmark(time, name)` do the same, `getState().bookmarks` has those of the present video and `await player.allBookmarks()` those of all. Turn it off with `controls.bookmarks`.
 - **Skip intro and outro**: buttons come from `markers`, from chapter names, or from what viewers mark themselves under Settings > Intro and outro.
 - **Online subtitles**: `subtitleProvider: publicSubtitles()` finds subtitles from [OpenSubtitles](https://www.opensubtitles.com) by the title of the video, without an account or key. It uses two public services of Stremio, which sees the titles that are searched; pass your own `catalogue` and `subtitles` addresses for other add-ons of the same protocol. `openSubtitles({ apiKey })` uses the official API instead, which needs a key. Downloaded subtitles are kept for the video and can be saved as a file. Any other service works if it implements `SubtitleProvider`.
-- **Lyrics** (React Native): `lyricsProvider: lrclib()` finds the words of a song on [LRCLIB](https://lrclib.net), without an account or key, once the viewer opens them. Timed lyrics follow the song. The name of the song and the artist are sent there. Any object with `search(song)` can take its place, and `parseLyrics` reads LRC files.
+- **Lyrics** (React Native): `lyricsProvider: lrclib()` finds the words of a song on [LRCLIB](https://lrclib.net), without an account or key, when a song starts (`audio.lyrics: false`: once the viewer opens them). Lyrics that may belong to another song are only offered, not shown. Names in Ethiopic writing are understood. Timed lyrics follow the song. The name of the song and the artist are sent there. Any object with `search(song)` can take its place, and `parseLyrics` reads LRC files.
 - **Settings screens**: `settingGroups` describes every option a viewer may change, in sections, so an app can draw its own settings with `getSetting` and `withSetting`.
 
 ## Notification, casting and previews
@@ -186,7 +186,8 @@ H.264, HEVC and AV1 differ by device: a format without hardware support uses muc
 - **Casting** has been tested against a simulated TV only, not against a real Chromecast or television.
 - **Ringtones** can be set on Android only, from files on the phone. An app using the React Native package needs the permission `android.permission.WRITE_SETTINGS`, which the viewer allows on a page of the system.
 - **Sound waves** follow the real sound on Android. On the web, in Flutter and on iOS they move calmly instead.
-- **Flutter** has no choice of audio channels or ringtones (`songActions` adds your own entries to the menu of a song), no casting, notification controls, in-stream HLS subtitles, DRM, picture in picture or plugins; saver mode fixes one quality instead of adapting below a limit.
+- **Crossfade and equal loudness** work on Android with React Native only. The choice of speakers works there, and in browsers that tell the names of speakers, as the Linux app does.
+- **Flutter** has no lyrics, choice of speakers, audio channels or ringtones (`songActions` adds your own entries to the menu of a song), no casting, notification controls, in-stream HLS subtitles, DRM, picture in picture or plugins; saver mode fixes one quality instead of adapting below a limit.
 - **DRM** settings are passed to the engines but have not been tested against a licence server.
 
 ## Releases and updates

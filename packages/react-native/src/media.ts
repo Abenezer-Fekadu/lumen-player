@@ -1,7 +1,7 @@
 import { requireOptionalNativeModule } from 'expo';
 import { AppState, Platform } from 'react-native';
 import type { VideoPlayer as NativePlayer } from 'expo-video';
-import type { CastAdapter, CastDevice, CastState, EngineSink, MediaItem, SourceType, Tone } from '@lumen-player/core';
+import type { CastAdapter, CastDevice, CastState, EngineSink, MediaFacts, MediaItem, SourceType, Speaker, Tone } from '@lumen-player/core';
 
 interface Shown { title: string; artist: string; artwork: string; uri: string; next: boolean; previous: boolean; step: number; stepBack: number }
 interface Sound { skipSilence: boolean; equaliser: string; boost: number; level: boolean; unplug: boolean; channels: string }
@@ -13,6 +13,7 @@ interface Events {
   devices: { devices: CastDevice[] };
   cast: { status: CastState['status']; device: string | null; failed: boolean };
   remote: Remote;
+  speakers: { all: Speaker[] };
 }
 /** The Android side: playing on while the app is away, and sending videos to TVs. */
 export interface MediaModule {
@@ -22,6 +23,14 @@ export interface MediaModule {
   setPicture(on: boolean): void;
   /** How a player sounds. */
   tune(player: NativePlayer, sound: Sound): void;
+  /** The first goes quiet while the second, still empty, comes up with its first sound. False when that cannot be done. */
+  crossfade(from: NativePlayer, to: NativePlayer, seconds: number): boolean;
+  /** Makes a song on the phone as loud as the others. '' leaves it as it is. */
+  normalise(player: NativePlayer, uri: string): void;
+  /** While on, `speakers` tells what is connected. */
+  watchSpeakers(on: boolean): void;
+  chooseSpeaker(id: string | null): void;
+  moreSpeakers(): void;
   /** Hides the system's own buttons while a video fills the screen. */
   setImmersive(on: boolean): void;
   /** Call this before a player other than the attached one is released. */
@@ -40,6 +49,8 @@ export interface MediaModule {
   takeShared(): { files: string[]; text: string | null } | null;
   /** What a music file says about itself. `cover` is the address of a small file, or ''. */
   tags(uri: string): Promise<{ title: string; artist: string; album: string; genre?: string; cover: string }>;
+  /** What a file on the phone says about itself, for people who want to know more. */
+  details(uri: string): Promise<MediaFacts>;
   /** Looks at the sound of a player for `levels`. */
   watch(player: NativePlayer, on: boolean): void;
   /** How loud it is now, from low notes to high ones, each from 0 to 1. */

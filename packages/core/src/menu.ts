@@ -1,6 +1,8 @@
+import { factTexts, type FactName } from './facts';
+import { speakerIcon } from './speakers';
 import type { ButtonName, ButtonPlace } from './config';
 import type { Player } from './player';
-import type { MediaItem, PlayerState } from './types';
+import type { MediaItem, PlayerState, Speaker } from './types';
 import { episodesOf } from './episodes';
 import { languageName, subtitleLanguages } from './languages';
 import { fitBadge, fitIcon, fits } from './fit';
@@ -9,7 +11,7 @@ import { getSetting, matters, offered, settingGroups, settingParts, withSetting,
 import { fill, formatTime } from './util';
 
 /** Menus are described here once; each interface only decides how rows look. */
-export type MenuPage = 'root' | 'quality' | 'speed' | 'subtitles' | 'audio' | 'markers' | 'sleep' | 'fit' | 'cast' | 'rotation' | 'subtitleStyle' | 'episodes' | 'subtitleSearch' | 'subtitleLanguage' | 'customise' | 'buttons' | 'bookmarks' | 'song';
+export type MenuPage = 'root' | 'quality' | 'speed' | 'subtitles' | 'audio' | 'markers' | 'sleep' | 'fit' | 'cast' | 'rotation' | 'subtitleStyle' | 'episodes' | 'subtitleSearch' | 'subtitleLanguage' | 'customise' | 'buttons' | 'bookmarks' | 'song' | 'details' | 'speakers';
 /** A large button at the top of a menu. `on` makes it a switch. */
 export interface MenuTile { id: string; label: string; icon: IconName; on?: boolean; closes?: boolean; run(): void }
 export type MenuRow =
@@ -20,6 +22,8 @@ export type MenuRow =
   | { kind: 'choice'; id: string; label: string; detail?: string; selected: boolean; busy?: boolean; icon?: IconName; badge?: string; /** A small picture, empty when there is none. Rows without this field have no place for one. */ picture?: string; /** What stands there without one. */ blank?: IconName; /** The menu is done after this. */ closes?: boolean; select(): void; /** Where to go after choosing. */ page?: MenuPage; /** Small buttons at the end of the row. */ extras?: { icon: IconName; label: string; run(): void }[] }
   | { kind: 'action'; id: string; label: string; value?: string; icon?: IconName; closes?: boolean; run(): void }
   | { kind: 'note'; id: string; text: string }
+  /** Something to read, and to copy. */
+  | { kind: 'fact'; id: string; label: string; value: string }
   /** The name of the rows that follow. */
   | { kind: 'heading'; id: string; text: string }
   /** A line of subtitles as it looks now. */
@@ -32,12 +36,12 @@ export type MenuRow =
 export function menuTitle(player: Player, page: MenuPage): string {
   const l = player.labels;
   return { root: l.settings, quality: l.quality, speed: l.speed, subtitles: l.subtitles, audio: l.audio,
-    markers: l.markers, sleep: l.sleep, fit: l.fit, cast: l.cast, rotation: l.rotation, subtitleStyle: l.subtitleStyle, episodes: isSeries(player.getState().playlist) ? l.episodes : l.upNext, customise: l.customise, buttons: l.buttons, bookmarks: l.bookmarks, song: l.more, subtitleSearch: l.findSubtitles, subtitleLanguage: l.language }[page];
+    markers: l.markers, sleep: l.sleep, fit: l.fit, cast: l.cast, rotation: l.rotation, subtitleStyle: l.subtitleStyle, episodes: isSeries(player.getState().playlist) ? l.episodes : l.upNext, customise: l.customise, buttons: l.buttons, bookmarks: l.bookmarks, song: l.more, details: l.details, speakers: l.speakers, subtitleSearch: l.findSubtitles, subtitleLanguage: l.language }[page];
 }
 /** Where "back" goes from a page. A song has a menu of its own, which its pages go back to when it was opened first. */
 export const menuParent = (page: MenuPage, opener: MenuPage = 'root'): MenuPage => {
   const up: MenuPage = page === 'subtitleLanguage' ? 'subtitleSearch' : page === 'subtitleSearch' || page === 'subtitleStyle' ? 'subtitles' : 'root';
-  return opener === 'song' && up === 'root' && ['root', 'episodes', 'cast', 'audio', 'sleep'].includes(page) ? 'song' : up;
+  return opener === 'song' && up === 'root' && ['root', 'episodes', 'cast', 'audio', 'sleep', 'details', 'speakers'].includes(page) ? 'song' : up;
 };
 
 const series = new WeakMap<MediaItem[], boolean>();
@@ -84,7 +88,14 @@ const section = (id: string, text: string, rows: MenuRow[]): MenuRow[] => (rows.
 const handy = ['seekStep', 'seekBackStep', 'gestures.longPressRate', 'gestures.doubleTapSeek', 'layout.sliderShade', 'hideDelay'];
 
 /** For the ears, in the menu for audio. */
-const sounds = ['audio.channels', 'audio.equaliser', 'audio.boost', 'audio.level', 'audio.skipSilence'];
+const speakerName = (player: Player, x: Speaker) => x.name || player.labels.speakerKinds[x.kind];
+/** With the sign of what the sound comes out of. */
+function speakerLink(player: Player): MenuRow[] {
+  const { speakers, speakerId, cast } = player.getState(), now = speakers.find((x) => x.id === speakerId) ?? speakers.find((x) => x.on);
+  if (!speakers.length || cast.status === 'on') return [];
+  return [{ kind: 'link', id: 'speakers', icon: now ? speakerIcon(now) : 'speaker', page: 'speakers', label: player.labels.speakers, value: now ? speakerName(player, now) : '' }];
+}
+const sounds = ['audio.normalise', 'audio.crossfade', 'audio.channels', 'audio.equaliser', 'audio.boost', 'audio.level', 'audio.skipSilence'];
 
 const signed = (n: number) => `${n > 0 ? '+' : ''}${n.toFixed(2)} s`;
 
@@ -112,6 +123,7 @@ export function menuRows(player: Player, page: MenuPage): MenuRow[] {
       });
       if (c.skipMarkers && c.editMarkers && s.duration > 0 && !s.isLive) play.push({ kind: 'link', id: 'markers', icon: 'next', page: 'markers', label: l.markers, value: player.config.autoSkip ? l.auto : '' });
 
+      hear.push(...speakerLink(player));
       if (offersAudio(player)) hear.push({ kind: 'link', id: 'audio', icon: 'audio', page: 'audio', label: l.audio, value: s.audioTracks.find((t) => t.id === s.audioTrackId)?.label ?? '' });
       if (offersSubtitles(player)) hear.push({ kind: 'link', id: 'subtitles', icon: 'subtitles', page: 'subtitles', label: l.subtitles, value: s.textTracks.find((t) => t.id === s.textTrackId)?.label ?? l.off });
 
@@ -130,6 +142,7 @@ export function menuRows(player: Player, page: MenuPage): MenuRow[] {
         { kind: 'tiles', id: 'tiles', tiles },
         ...section('#play', l.watching, play), ...section('#hear', `${l.audio} · ${l.subtitles}`, hear), ...section('#see', l.picture, see),
         ...section('#player', l.player, [
+          ...(s.item ? [{ kind: 'link', id: 'details', icon: 'info', page: 'details', label: l.details, value: '' } as MenuRow] : []),
           { kind: 'link', id: 'buttons', icon: 'sliders', page: 'buttons', label: l.buttons, value: '' },
           { kind: 'link', id: 'customise', icon: 'settings', page: 'customise', label: l.customise, value: '' },
         ]),
@@ -161,13 +174,37 @@ export function menuRows(player: Player, page: MenuPage): MenuRow[] {
         ...section('#play', l.watching, [
           ...(offersEpisodes(player) ? [{ kind: 'link', id: 'episodes', icon: 'list', page: 'episodes', label: l.upNext, value: `${s.index + 1} / ${s.playlist.length}` } as MenuRow] : []),
           ...(offersCast(player) ? [{ kind: 'link', id: 'cast', icon: 'cast', page: 'cast', label: l.cast, value: s.cast.device ?? '' } as MenuRow] : []),
+          ...speakerLink(player),
           // With several songs it has a button beside the others.
           ...(s.playlist.length < 2 ? [{ kind: 'toggle', id: 'repeat', icon: 'repeat', label: l.repeat, on: player.config.loop, toggle: () => player.configure({ loop: !player.config.loop }) } as MenuRow] : []),
           ...(c.sleep ? [{ kind: 'link', id: 'sleep', icon: 'moon', page: 'sleep', label: l.sleep, value: s.sleep === null ? l.off : s.sleep === 'end' ? l.endOfVideo : fill(l.sleepLeft, player.sleepLeft ?? 0) } as MenuRow] : []),
           ...(offersAudio(player) ? [{ kind: 'link', id: 'audio', icon: 'sliders', page: 'audio', label: l.sound, value: '' } as MenuRow] : []),
+          { kind: 'link', id: 'details', icon: 'info', page: 'details', label: l.details, value: '' },
           { kind: 'link', id: 'root', icon: 'settings', page: 'root', label: l.settings, value: '' },
         ]),
       ];
+    }
+    case 'speakers': {
+      const { speakers } = player.engine, now = s.speakers.find((x) => x.on);
+      return [
+        { kind: 'choice', id: 'auto', icon: 'headphones', label: l.speakerAuto, detail: s.speakerId === null && now ? speakerName(player, now) : undefined, selected: s.speakerId === null, select: () => player.chooseSpeaker(null) },
+        ...s.speakers.map((x): MenuRow => ({ kind: 'choice', id: x.id, icon: speakerIcon(x), label: speakerName(player, x), selected: x.id === s.speakerId, select: () => player.chooseSpeaker(x.id) })),
+        ...(speakers?.more ? [{ kind: 'action', id: 'more', icon: 'bluetooth', label: l.speakerMore, run: () => speakers.more!() } as MenuRow] : []),
+      ];
+    }
+    case 'details': {
+      const { item, facts } = s;
+      if (!item) return [];
+      player.readFacts();
+      const told = factTexts(facts ?? {}), bare = item.src.split(/[?#]/)[0], all: Partial<Record<FactName, string>> = {
+        ...told, title: told.title ?? item.title, artist: told.artist ?? item.subtitle,
+        length: s.isLive ? l.live : s.duration > 0 ? formatTime(s.duration) : undefined,
+        format: /\.(\w{2,4})$/.exec(facts?.path ?? bare)?.[1].toUpperCase(),
+        picture: told.picture ?? (s.videoWidth > 0 ? `${s.videoWidth} × ${s.videoHeight}` : undefined),
+        // Addresses can hold keys after the question mark, which are nobody's business.
+        location: told.location ?? (/^https?:/.test(bare) ? bare : undefined),
+      };
+      return (Object.keys(l.facts) as FactName[]).flatMap((k): MenuRow[] => (all[k] ? [{ kind: 'fact', id: k, label: l.facts[k], value: all[k]! }] : []));
     }
     case 'episodes':
       return s.playlist.map((item, i): MenuRow => ({
@@ -327,7 +364,7 @@ export function markerAction(player: Player): { label: string; run(): void } | n
 /** What a menu depends on; interfaces redraw an open menu when it changes. */
 export const menuState = (s: PlayerState) => [
   s.qualities, s.qualityId, s.activeHeight, s.rate, s.audioTracks, s.audioTrackId, s.audioOffset, s.textTracks, s.textTrackId, s.textOffset, s.textScale,
-  s.powerSave, s.volume, s.muted, s.markers, s.brightness, s.sleep, s.subtitleSearch, s.duration > 0, s.playlist, s.index, s.fit, s.bookmarks, s.renaming, s.cast, s.audioOnly, s.sleepAt && Math.ceil((s.sleepAt - Date.now()) / 60_000),
+  s.powerSave, s.volume, s.muted, s.markers, s.brightness, s.sleep, s.subtitleSearch, s.duration > 0, s.playlist, s.index, s.fit, s.bookmarks, s.facts, s.speakers, s.speakerId, s.item, s.duration, s.videoHeight, s.renaming, s.cast, s.audioOnly, s.sleepAt && Math.ceil((s.sleepAt - Date.now()) / 60_000),
 ];
 
 /** One of the buttons whose place the viewer can choose. `page` opens a menu; the rest is up to the interface. */

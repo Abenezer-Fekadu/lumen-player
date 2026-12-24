@@ -168,6 +168,25 @@ export interface AudioCompanion {
 /** Sounds of the phone that a song can become. */
 export type Tone = 'ringtone' | 'notification' | 'alarm';
 
+/** What is known about a file. Everything may be missing. */
+export interface MediaFacts {
+  title?: string; artist?: string; album?: string; genre?: string; year?: string;
+  /** Bytes, and milliseconds since 1970. */ size?: number; modified?: number; path?: string;
+  width?: number; height?: number; frameRate?: number; videoCodec?: string;
+  audioCodec?: string; /** Hertz. */ sampleRate?: number; channels?: number; /** Bits per second, of the whole file. */ bitrate?: number;
+}
+
+/** Something that sound can come out of. */
+export interface Speaker { id: string; /** '' when it is only known by its kind. */ name: string; kind: 'phone' | 'headphones' | 'bluetooth' | 'speaker' | 'tv' | 'usb' | 'car'; /** The sound comes out of it now. */ on?: boolean }
+export interface SpeakerChooser {
+  /** Tells what is connected, now and whenever that changes. */
+  watch(run: (all: Speaker[]) => void): () => void;
+  /** `null` leaves it to the device. */
+  choose(id: string | null): void;
+  /** Opens the place where others can be connected. */
+  more?(): void;
+}
+
 export interface MediaEngine {
   readonly name: string;
   readonly features: EngineFeatures;
@@ -199,6 +218,11 @@ export interface MediaEngine {
   readonly music?: boolean;
   /** Makes the open song a sound of the phone. `asking` calls when the viewer has to allow that first. */
   setTone?(kind: Tone, asking: () => void): Promise<boolean>;
+  readonly speakers?: SpeakerChooser;
+  /** The song that is open goes on by itself and fades out, while the next `load` begins and fades in. False when that cannot be. */
+  crossfade?(seconds: number): boolean;
+  /** What the open file says about itself. */
+  details?(item: MediaItem): Promise<MediaFacts>;
   /** The `audio` options about how it sounds do something here. */
   readonly tunes?: boolean;
   getBrightness?(): Promise<number>;
@@ -255,7 +279,7 @@ export interface SubtitleQuery {
 /** Where "Find subtitles online" looks. `openSubtitles()` is built in; write your own for another service. */
 /** What is known about a piece of music. */
 export interface Song { title: string; artist?: string; album?: string; /** Seconds. */ duration?: number }
-export interface LyricsResult { id: string; title: string; artist: string; album?: string; duration?: number; /** The lines have times. */ synced: boolean; /** LRC or plain text. */ text: string }
+export interface LyricsResult { id: string; title: string; artist: string; album?: string; duration?: number; /** The lines have times. */ /** False when it may be another song, so that the viewer has to choose. */ sure?: boolean; synced: boolean; /** LRC or plain text. */ text: string }
 /** Finds the words of songs. The likeliest go first. Fails with a `SubtitleError`. */
 export interface LyricsProvider { name: string; search(song: Song): Promise<LyricsResult[]> }
 
@@ -307,7 +331,13 @@ export interface PlayerState extends EngineState {
   audioOnly: boolean;
   /** What comes next is in no order. */
   shuffled: boolean;
-  /** The words of the song stand in place of its cover. */
+  /** What the sound can come out of. Empty when that cannot be chosen. */
+  speakers: Speaker[];
+  /** The one the viewer chose, or null for whatever the device prefers. */
+  speakerId: string | null;
+  /** What the open file says about itself, once somebody asked with `readFacts()`. */
+  facts: MediaFacts | null;
+  /** The words of the song fill the screen. */
   reading: boolean;
   cast: CastState;
   /** Selected quality id, or `null` for automatic. */
