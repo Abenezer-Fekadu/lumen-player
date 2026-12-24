@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter, TileMode;
 
+import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
@@ -10,6 +11,8 @@ import 'config.dart';
 import 'controller.dart';
 import 'media.dart';
 import 'subtitle_search.dart';
+
+part 'music.dart';
 
 /// The video with its controls.
 ///
@@ -128,7 +131,7 @@ class _Surface extends StatelessWidget {
         final poster = c.item?.poster;
         final pad = edge ? MediaQuery.paddingOf(context) : EdgeInsets.zero;
         final page = c.status == LumenStatus.ready ? menu.value : null;
-        final leaveFull = widget.fullPage && full;
+        final leaveFull = widget.fullPage && full, music = c.isAudio && c.status != LumenStatus.error;
         return PopScope(
           canPop: page == null && !leaveFull,
           onPopInvokedWithResult: (popped, _) {
@@ -148,9 +151,9 @@ class _Surface extends StatelessWidget {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  if (c.ambient && c.fit == LumenFit.contain && video != null && !size.isEmpty) _Ambient(c),
+                  if (!music && c.ambient && c.fit == LumenFit.contain && video != null && !size.isEmpty) _Ambient(c),
                   if (video != null && !size.isEmpty) _Picture(c.fit, size, RepaintBoundary(key: c.pictureKey, child: VideoPlayer(video))),
-                  if (!c.started && poster != null)
+                  if (!music && !c.started && poster != null)
                     Image.network(
                       poster,
                       fit: c.fit == LumenFit.cover ? BoxFit.cover : BoxFit.contain,
@@ -163,11 +166,11 @@ class _Surface extends StatelessWidget {
                       children: [
                         _Cues(c),
                         if (widget.overlay != null) widget.overlay!,
-                        _Gestures(c, edge: edge, pad: pad),
-                        if (c.buffering) Center(child: CircularProgressIndicator(color: t.accent, strokeWidth: 4)),
+                        if (music) _Music(widget, pad: pad, onMenu: openMenu) else _Gestures(c, edge: edge, pad: pad),
+                        if (c.buffering && !music) Center(child: CircularProgressIndicator(color: t.accent, strokeWidth: 4)),
                         if (c.status == LumenStatus.error)
                           _Error(widget, pad)
-                        else if (c.status != LumenStatus.idle)
+                        else if (c.status != LumenStatus.idle && !music)
                           ValueListenableBuilder(
                             valueListenable: c.controlsVisible,
                             // Removed while hidden, so playing a film builds nothing.
@@ -1194,6 +1197,7 @@ class _MenuState extends State<_Menu> {
   String get _parent => switch (page) {
     'subtitleSearch' => 'subtitles',
     'subtitleLanguage' => 'subtitleSearch',
+    'upNext' || 'settings' || 'sleep' => widget.opener == 'song' ? 'song' : 'settings',
     _ => 'settings',
   };
 
@@ -1320,6 +1324,16 @@ class _MenuState extends State<_Menu> {
         ),
       );
 
+      final sleep = !on.sleep
+          ? null
+          : link(
+              'sleep',
+              c.sleepAtEnd
+                  ? cfg.label('sleepEnd')
+                  : c.sleep == null
+                  ? cfg.label('off')
+                  : cfg.label('minutes', c.sleep!.inMinutes),
+            );
       final rows = switch (page) {
         'quality' => [
           choice(cfg.label('auto'), c.quality == null, () => c.setQuality(null)),
@@ -1365,7 +1379,19 @@ class _MenuState extends State<_Menu> {
           if (!c.marks.isEmpty) action(cfg.label('clearMarks'), c.clearMarks),
           note(cfg.label('markersHint')),
         ],
-        'episodes' => [
+        'song' => [
+          for (final shape in LumenCover.values) choice(cfg.label('cover.${shape.name}'), c.cover == shape, () => c.cover = shape),
+          for (final x in c.songActions)
+            action(x.label, () {
+              widget.onClose();
+              if (c.item != null) x.onSelected(c.item!);
+            }),
+          if (c.playlist.length > 1) link('upNext', '${c.index + 1} / ${c.playlist.length}'),
+          if (c.playlist.length < 2) toggle(cfg.label('repeat'), c.loop, (on) => c.loop = on),
+          ?sleep,
+          link('settings', ''),
+        ],
+        'episodes' || 'upNext' => [
           for (final (i, item) in c.playlist.indexed)
             ListTile(
               key: ValueKey(i),
@@ -1378,7 +1404,7 @@ class _MenuState extends State<_Menu> {
                   height: 48,
                   color: const Color(0x17ffffff),
                   child: item.poster == null
-                      ? Icon(Icons.movie_rounded, color: dim)
+                      ? Icon(item.isAudio ? Icons.music_note_rounded : Icons.movie_rounded, color: dim)
                       : Image.network(
                           item.poster!,
                           fit: BoxFit.cover,
@@ -1476,15 +1502,7 @@ class _MenuState extends State<_Menu> {
             link('audio', c.audioFile?.label ?? c.audioTracks.where((a) => a.id == c.audioTrackId).map(audio).firstOrNull ?? ''),
           if (_offersSubtitles(c)) link('subtitles', c.textTrack?.label ?? cfg.label('off')),
           if (on.editMarkers && !c.isLive) link('markers', ''),
-          if (on.sleep)
-            link(
-              'sleep',
-              c.sleepAtEnd
-                  ? cfg.label('sleepEnd')
-                  : c.sleep == null
-                  ? cfg.label('off')
-                  : cfg.label('minutes', c.sleep!.inMinutes),
-            ),
+          ?sleep,
           toggle(cfg.label('ambient'), c.ambient, c.setAmbient),
           toggle(cfg.label('batterySaver'), c.powerSave, c.setBatterySaver),
         ],

@@ -2,6 +2,8 @@ export interface Near { name: string; uri: string }
 /** A file in a list. `ref` finds it again later, also after a restart. */
 export interface Entry {
   id: string; ref: string; name: string;
+  /** What a song says about itself. */
+  title?: string; artist?: string;
   /** Seconds, milliseconds since 1970, pixels. Folders added by hand do not tell these. */
   duration?: number; modified?: number; width?: number; height?: number; size?: number;
   /** Where it is, to show to people. */
@@ -32,6 +34,15 @@ export const sizeText = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` 
 
 /** What the Android side of `modules/library` tells about a video. */
 export interface Found { uri: string; name: string; duration: number; modified: number; width: number; height: number; size: number; path: string; folder: string }
+/** And about a song. */
+export interface FoundSong { uri: string; name: string; duration: number; modified: number; title: string; artist: string; size: number; path: string; folder: string }
+export const toSongs = (found: FoundSong[]): Entry[] => found.map((f) => {
+  const id = `media:${f.uri}`;
+  return { id, ref: id, name: f.name || f.title || 'Song', title: f.title || undefined, artist: f.artist || undefined, uri: f.uri, thumb: f.uri, duration: f.duration, modified: f.modified, size: f.size, path: f.path.replace(/^\/storage\/emulated\/\d+\//, '') };
+});
+/** From the first of December until the Christmas of the eastern churches, the seventh of January. */
+export const isFestive = (d: Date) => d.getMonth() === 11 || (d.getMonth() === 0 && d.getDate() <= 7);
+
 export interface Library { videos: Entry[]; albums: Place[]; inside: Map<string, Entry[]> }
 
 /** All videos, and the folders they are in: each folder once, however many videos it has. */

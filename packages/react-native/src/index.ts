@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { ExpoVideoEngine } from './engine';
 import { media } from './media';
+export { setTone } from './media';
 
 export * from '@lumen-player/core';
 export { Still } from './Still';
@@ -75,3 +76,4 @@ export function usePlayer(options?: PlayerOptions): Player {
   }, []);
   return player;
 }
+export { useStillness } from './Cover';

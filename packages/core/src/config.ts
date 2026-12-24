@@ -1,4 +1,4 @@
-import type { ErrorCode, FileAdapter, Fit, LyricsProvider, PlayerState, StorageAdapter, SubtitleErrorCode, SubtitleProvider } from './types';
+import type { ErrorCode, FileAdapter, Fit, LyricsProvider, PlayerState, StorageAdapter, SubtitleErrorCode, SubtitleProvider, Tone } from './types';
 import type { PlayerPlugin } from './player';
 
 export interface Theme {
@@ -79,6 +79,7 @@ export interface Labels {
   markers: string; autoSkip: string; introStart: string; introEnd: string; outroStart: string; clearMarkers: string; skipped: string; markersHint: string;
   sleep: string; minutes: string; endOfVideo: string; sleeping: string; reconnecting: string;
   snapshot: string; snapshotSaved: string; snapshotFailed: string;
+  covers: Record<'square' | 'disc' | 'flower', string>; waves: string; lookOfCover: string; shuffle: string; useAs: string; tones: Record<Tone, string>; toneSet: Record<Tone, string>; toneAsk: string; toneFailed: string;
   episodes: string; upNext: string; nowPlaying: string; ambient: string;
   sleepLeft: string; moreTime: string; audioOnly: string; subtitleStyle: string; choose: string; adjust: string; getSubtitles: string; getAudio: string; customise: string; subtitleSample: string; privateVideo: string;
   rotation: string; rotations: Record<PlayerConfig['rotation'], string>; rotate: string;
@@ -157,7 +158,9 @@ export interface PlayerConfig {
   /** Playing sound, with or without a picture (native only; the effects need Android). */
   audio: {
     /** How the cover of a song looks. */
-    cover: 'square' | 'disc';
+    cover: 'square' | 'disc' | 'flower';
+    /** Bars around the cover that move with the sound. */
+    waves: boolean;
     /** Open videos as sound only. The picture is a tap away. */
     only: boolean;
     /** Keep playing sound without a picture when the viewer leaves the app, whatever `background` says. */
@@ -166,7 +169,7 @@ export interface PlayerConfig {
     skipSilence: boolean;
     equaliser: 'off' | 'bass' | 'treble' | 'voice' | 'soft';
     /** What each ear hears: `mono` mixes both sides, `left` and `right` play one side in both ears, `swap` exchanges them. */
-    channels: 'stereo' | 'mono' | 'left' | 'right' | 'swap';
+    channels: 'stereo' | 'mono' | 'left' | 'right' | 'swap' | 'leftBoth' | 'rightBoth';
     /** Decibels louder than the file. */
     boost: number;
     /** Quiet parts louder and loud parts quieter. */
@@ -225,6 +228,9 @@ export const defaultLabels: Labels = {
   outroStart: 'Outro starts here', clearMarkers: 'Remove my marks', skipped: 'Skipped',
   markersHint: 'Move to the right moment, then mark it. Marks are kept for every video in the same folder or series.',
   sleep: 'Sleep timer', minutes: '{n} minutes', endOfVideo: 'End of this video', sleeping: 'Paused by the sleep timer', reconnecting: 'Connection lost. Reconnecting…',
+  covers: { square: 'Rounded', disc: 'Disc', flower: 'Flower' }, waves: 'Sound waves', lookOfCover: 'Cover', shuffle: 'Shuffle', useAs: 'Use this song as',
+  tones: { ringtone: 'Ringtone', notification: 'Notification sound', alarm: 'Alarm sound' }, toneSet: { ringtone: 'This is your ringtone now', notification: 'This is your notification sound now', alarm: 'This is your alarm sound now' },
+  toneAsk: 'Switch on “Allow modifying system settings”, then come back', toneFailed: 'The sound could not be changed',
   episodes: 'Episodes', upNext: 'Up next', nowPlaying: 'Now playing', ambient: 'Ambient light',
   snapshot: 'Save this picture', snapshotSaved: 'Picture saved', snapshotFailed: 'This picture could not be saved',
   sleepLeft: '{n} min left', moreTime: '10 minutes more', audioOnly: 'Sound only', subtitleStyle: 'Colours and style', choose: 'Choose', adjust: 'Adjust', getSubtitles: 'Add and save', getAudio: 'Add', customise: 'Customise the player', subtitleSample: 'This is how subtitles look', privateVideo: 'Private video',
@@ -274,7 +280,7 @@ export const defaultConfig: PlayerConfig = {
   },
   subtitles: { color: '#ffffff', background: '#000000', backgroundOpacity: 0.6, scale: 1, font: 'standard', bold: false, edge: 'none', edgeColor: '#000000', position: 0.05 },
   labels: defaultLabels,
-  audio: { cover: 'square', only: false, background: true, skipSilence: false, equaliser: 'off', channels: 'stereo', boost: 0, level: false, unplug: true, others: 'pause' },
+  audio: { cover: 'square', waves: true, only: false, background: true, skipSilence: false, equaliser: 'off', channels: 'stereo', boost: 0, level: false, unplug: true, others: 'pause' },
   power: { saver: 'auto', maxHeight: null, saverMaxHeight: 720, capToPlayerSize: true, bufferSeconds: 30 },
   storage: null,
   files: null,

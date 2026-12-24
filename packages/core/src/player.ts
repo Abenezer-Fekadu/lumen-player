@@ -10,6 +10,7 @@ import type {
   Bookmark, BookmarkEntry,
   AudioCompanion, CastState, CustomControl, EngineSink, EngineState, ExternalAudioTrack, ExternalTextTrack, Fit, HistoryEntry, MediaEngine, MediaItem,
   MediaTrack, PlayerError, PlayerEvents, PlayerState, SkipMarker, SubtitleSearchState,
+  Tone,
 } from './types';
 import { SubtitleError } from './types';
 import { clamp, detectType, fill, formatTime, hash, sameLanguage, shallowEqual } from './util';
@@ -95,7 +96,7 @@ export class Player {
   constructor(readonly engine: MediaEngine, options?: PlayerOptions) {
     const c = (this._config = mergeConfig(defaultConfig, options));
     this.state = {
-      ...perItemState, status: 'idle', item: null, playlist: [], index: -1,
+      ...perItemState, status: 'idle', item: null, playlist: [], index: -1, shuffled: false, reading: false,
       volume: c.volume, muted: c.muted, rate: c.rate, fit: c.fit, textScale: c.subtitles.scale,
       fullscreen: false, controlsVisible: true, locked: false, deviceLowPower: false,
       powerSave: c.power.saver === 'on', customControls: [], brightness: 1, sleep: null, sleepAt: null, audioOnly: false,
@@ -192,6 +193,7 @@ export class Player {
   // ---- loading -----------------------------------------------------------
 
   async load(input: string | MediaItem | MediaItem[], options: LoadOptions = {}): Promise<void> {
+    if (input !== this.state.playlist) this.forgetOrder();
     this.reconnects = 0;
     // Within a playlist it stays as the viewer has it now.
     if (options.audioOnly !== undefined || this.state.status === 'idle') this.setAudioOnly(options.audioOnly ?? (this._config.audio.only && !!this.engine.setPicture));
@@ -254,6 +256,7 @@ export class Player {
     this.restoreBrightness();
     this.setAudioOnly(false);
     this.set({ ...perItemState, status: 'idle', item: null, playlist: [], index: -1, controlsVisible: true });
+    this.forgetOrder();
     this.emit('itemchange', null);
   }
 
@@ -272,6 +275,27 @@ export class Player {
     this.reconnectTimer = undefined;
     const { playlist, index, currentTime, wantsPlay } = this.state;
     void this.open(playlist, { index, autoplay: wantsPlay, startTime: currentTime }, true);
+  }
+
+  /** Shows the words of the song, where the player has a place for them. */
+  setReading(reading: boolean) { this.set({ reading }); }
+
+  /** The list as it was, while it is shuffled. */
+  private ordered: MediaItem[] | null = null;
+  private forgetOrder() { this.ordered = null; if (this.state.shuffled) this.set({ shuffled: false }); }
+  /** Mixes what comes after the present item, or puts everything back in order. What plays goes on playing. */
+  setShuffle(on: boolean) {
+    const { playlist, index } = this.state, now = playlist[index];
+    if (!now || on === this.state.shuffled) return;
+    if (!on) {
+      const list = this.ordered ?? playlist;
+      this.ordered = null;
+      return this.set({ playlist: list, index: Math.max(0, list.indexOf(now)), shuffled: false });
+    }
+    const rest = playlist.filter((_, i) => i !== index);
+    for (let i = rest.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [rest[i], rest[j]] = [rest[j], rest[i]]; }
+    this.ordered = playlist;
+    this.set({ playlist: [now, ...rest], index: 0, shuffled: true });
   }
 
   goTo(index: number, autoplay = true) {
@@ -853,6 +877,14 @@ export class Player {
     if (!item || isLive || !(duration > 0)) return;
     if (!bookmarks.some((b) => b.time === at)) this.keepBookmarks([...bookmarks, { time: at, ...(name && { name }) }].sort((a, b) => a.time - b.time));
     this.notify(fill(this.labels.bookmarkAdded, formatTime(at, duration >= 3600)));
+  }
+  /** Only a song that is a file on the phone can become one of its sounds. */
+  get canUseAsTone() { return !!this.engine.setTone && !!this.engine.music; }
+  /** Makes the open song the ringtone, the sound of notifications or that of alarms. */
+  async useAs(kind: Tone) {
+    const { toneSet, toneAsk, toneFailed } = this.labels;
+    if (!this.canUseAsTone) return;
+    try { if (await this.engine.setTone!(kind, () => this.notify(toneAsk))) this.notify(toneSet[kind]); } catch { this.notify(toneFailed); }
   }
   removeBookmark(time: number) { this.keepBookmarks(this.state.bookmarks.filter((b) => b.time !== time)); }
   /** An empty name takes it away again. */

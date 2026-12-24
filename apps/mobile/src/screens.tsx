@@ -1,20 +1,21 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { ActivityIndicator, AppState, BackHandler, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { formatTime, historyLabel, type BookmarkEntry, type HistoryEntry, type MediaItem } from '@lumen-player/react-native';
 import { FolderChoice, readHidden, writeHidden } from './folders';
-import { access, library, open, openSettings, pickFolder, type Access } from './device';
+import { access, hasSongs, library, open, openSettings, pickFolder, songAccess, songs as readSongs, type Access } from './device';
 import { FileList, VideoRow, type Actions, type Play, type Seen } from './FileList';
 import { fromHistory, fromLink } from './files';
 import { shownOf, type Entry, type Library, type Listing, type Place } from './model';
 import type { Playlists } from './playlists';
 import { samples } from './samples';
 import { useLook } from './theme';
-import { useShown, useTools } from './tools';
+import { useShown, useTools, type Tools } from './tools';
 import { Ask, Bar, c, Chip, confirm, Empty, Fab, Glyph, Heading, IconButton, LongList, Option, Pills, Primary, Row, Sheet, Tile, Toggle, ui, useStable } from './ui';
 
 // ---- what is on the phone, shared by the two file screens ----
-export interface Phone { access: Access | null; videos: Entry[]; albums: Place[];
+export interface Phone { /** Music, which the viewer allows apart from videos. Null while that is not known. */ songs: Entry[]; songAccess: Access | null; loadSongs: (ask?: boolean) => Promise<void>;
+  access: Access | null; videos: Entry[]; albums: Place[];
   /** Every folder with videos, also those left out of the lists. */
   folders: Place[]; hidden: string[]; hide: (ids: string[]) => void; load: (ask?: boolean) => Promise<void>; problem: boolean }
 export function usePhone(quiet: boolean): Phone {
@@ -30,17 +31,26 @@ export function usePhone(quiet: boolean): Phone {
       setState((s) => (s.videos === videos && s.access === now && !s.problem ? s : { access: now, videos, albums, inside, problem: false }));
     } catch { setState((s) => ({ ...s, access: s.access ?? 'ask', problem: true })); }
   }, []);
-  useEffect(() => { void load(true); }, [load]);
+  const [music, setMusic] = useState<{ songs: Entry[]; songAccess: Access | null }>({ songs: [], songAccess: null });
+  const loadSongs = useCallback(async (ask = false) => {
+    if (!hasSongs) return;
+    try {
+      const now = await songAccess(ask), songs = now === 'granted' ? await readSongs() : [];
+      setMusic((m) => (m.songs === songs && m.songAccess === now ? m : { songs, songAccess: now }));
+    } catch { setMusic((m) => ({ ...m, songAccess: m.songAccess ?? 'ask' })); }
+  }, []);
+  // One question at a time: that for music comes when the viewer opens it.
+  useEffect(() => { void load(true).then(() => loadSongs()); }, [load, loadSongs]);
   // Files may have been added while the app was away. Not while a video plays: that would only cost battery.
   const still = useRef(quiet);
   still.current = quiet;
   useEffect(() => {
-    const sub = AppState.addEventListener('change', (s) => { if (s === 'active' && !still.current) void load(); });
+    const sub = AppState.addEventListener('change', (s) => { if (s === 'active' && !still.current) { void load(); void loadSongs(); } });
     return () => sub.remove();
-  }, [load]);
+  }, [load, loadSongs]);
   const shown = useMemo(() => shownOf(state, hidden ?? []), [state.videos, state.albums, state.inside, hidden]); // eslint-disable-line react-hooks/exhaustive-deps
   // Nothing is listed before it is known what to leave out.
-  return { access: hidden && state.access, problem: state.problem, ...shown, folders: state.albums, hidden: hidden ?? [], hide, load };
+  return { ...music, loadSongs, access: hidden && state.access, problem: state.problem, ...shown, folders: state.albums, hidden: hidden ?? [], hide, load };
 }
 
 /** Whether a screen is the one in view. */
@@ -101,13 +111,34 @@ const FAILED = 'The videos on this phone could not be listed. Pull down to try a
 
 interface FileScreen { phone: Phone; seen: Seen; play: Play; forget: (key: string) => void; addTo: (entry: Entry) => void; more: Actions }
 
+function Songs({ phone, header, tools, ...rest }: FileScreen & { header: ReactElement; tools: Tools }) {
+  const { songAccess: may, songs, loadSongs } = phone;
+  useEffect(() => { void loadSongs(true); }, [loadSongs]);
+  if (may === 'granted') return (
+    <FileList entries={songs} tools={tools} {...rest} words={['song', 'songs']} refresh={loadSongs} empty={<Empty icons={['headphones', 'audio', 'folder']} title="No music here yet" text="Songs on this phone show up here. You can also share one to Lumen from another app." />}
+      header={<>{header}{songs.length > 1 && !tools.search.value && <View style={{ flexDirection: 'row', gap: 10, paddingBottom: 14 }}><Chip main icon="play" label="Play all" onPress={() => rest.play(songs, songs[0])} /><Chip icon="shuffle" label="Shuffle" onPress={() => { const mixed = shuffle(songs); rest.play(mixed, mixed[0]); }} /></View>}</>} />
+  );
+  return (
+    <View style={ui.list}>
+      {header}
+      {may === null ? <Busy /> : (
+        <Empty icons={['headphones', 'audio', 'folder']} title="Your music, in one place" text={may === 'settings' ? 'Access to music is turned off. Allow it in the system settings to see your songs here.' : 'Allow access to your music to see it here. Nothing leaves this phone.'}>
+          <Chip snug main icon="check" label={may === 'settings' ? 'Open system settings' : 'Allow access'} onPress={() => { if (may === 'settings') openSettings(); else void loadSongs(true); }} />
+        </Empty>
+      )}
+    </View>
+  );
+}
+
 export function Videos({ phone, ...rest }: FileScreen) {
-  const tools = useTools();
+  const tools = useTools(), sung = useTools('name'), [music, setMusic] = useState(false);
+  const what = hasSongs ? <View style={{ paddingBottom: 14 }}><Pills options={{ videos: 'Videos', music: 'Music' }} on={(k) => (k === 'music') === music} press={(k) => { setMusic(k === 'music'); tools.clear(); sung.clear(); }} /></View> : <></>;
+  if (music) return <><Bar title="Music" search={sung.search} /><Songs phone={phone} header={what} tools={sung} {...rest} /></>;
   return (
     <>
       <Bar title="Videos" search={tools.search} filter={{ on: tools.filtered, open: tools.open }} />
       {phone.access === null ? <Busy /> : phone.access !== 'granted' ? <Allow phone={phone} /> : (
-        <FileList entries={phone.videos} tools={tools} {...rest} refresh={phone.load} empty={phone.problem ? FAILED : phone.folders.length ? 'All folders are hidden. Choose what to show in the settings, under Folders.' : 'There are no videos on this phone yet. Add a folder, or play a link under Network.'} />
+        <FileList entries={phone.videos} tools={tools} {...rest} header={what} refresh={phone.load} empty={phone.problem ? FAILED : phone.folders.length ? 'All folders are hidden. Choose what to show in the settings, under Folders.' : 'There are no videos on this phone yet. Add a folder, or play a link under Network.'} />
       )}
     </>
   );

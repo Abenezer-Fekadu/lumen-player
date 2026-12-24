@@ -28,6 +28,31 @@ button:focus-visible, [role=slider]:focus-visible { outline:2px solid var(--lp-a
 svg { width:1.7em; height:1.7em; fill:currentColor; display:block; flex:none }
 [hidden] { display:none !important }
 
+.music { position:absolute; inset:0; overflow:hidden; pointer-events:none; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1.6cqh; padding:52px 16px 100px; background:#15161a }
+.mood { position:absolute; left:50%; top:50%; width:150cqmax; height:150cqmax; margin:-75cqmax; background-size:cover; background-position:center; animation:lp-turn 80s linear infinite paused }
+.mood.still { background-blend-mode:screen } .mood.art { filter:blur(60px) saturate(1.2); width:125cqmax; height:125cqmax; margin:-62.5cqmax } .mood::after { content:""; position:absolute; inset:0; background:rgba(12,12,16,.42) }
+.stage { position:relative; width:min(46cqh,78cqw); aspect-ratio:1; flex:none } .turn { position:absolute; inset:0 }
+.disc.turn, .flower.turn { animation:lp-turn 36s linear infinite paused } .disc.turn { animation-duration:20s }
+.sounding .mood, .sounding .turn { animation-play-state:running }
+@keyframes lp-turn { to { transform:rotate(1turn) } }
+.waves { position:absolute; inset:0; width:100%; height:100% }
+.face { position:absolute; inset:8.334%; background:radial-gradient(var(--mood2),var(--mood)) } .square .face, .square .label { border-radius:13% }
+.label { position:absolute; inset:0; overflow:hidden } .print { position:absolute; inset:0; background:var(--art) center/cover } .still .print { transform:scale(1.35); filter:brightness(1.1) saturate(1.15) }
+.label { isolation:isolate } .still .label::before { content:""; position:absolute; inset:0; z-index:1; mix-blend-mode:screen; opacity:.55; background:linear-gradient(135deg,var(--mood2),var(--mood) 55%,var(--mood3)) } .label::after { z-index:2 }
+.label::after { content:""; position:absolute; inset:0; border-radius:inherit; background:linear-gradient(145deg,rgba(255,255,255,.24),rgba(255,255,255,.04) 40%,transparent 58%); box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.3) } .bare .label::after { display:none }
+.still .label::after { background:linear-gradient(145deg,rgba(255,255,255,.24),rgba(255,255,255,.04) 40%,transparent 58%),radial-gradient(circle,transparent 40%,rgba(0,0,0,.34)),linear-gradient(135deg,color-mix(in srgb,var(--mood2) 34%,transparent),transparent 50%,color-mix(in srgb,var(--mood3) 40%,transparent)) }
+.face svg { display:none } .face.bare svg { display:block; position:absolute; inset:32%; width:36%; height:36%; opacity:.88 } .disc .face.bare svg { inset:23% 44%; width:12%; height:12% }
+.disc .face { border-radius:50%; background:conic-gradient(from 0deg,transparent,rgba(255,255,255,.16),transparent 25%,transparent 50%,rgba(255,255,255,.16),transparent 75%),#111114 }
+.disc .label { inset:17.5%; border-radius:50%; border:.3em solid #f1e9dc; background:var(--mood2) } .disc .face::after { content:""; position:absolute; inset:45.5%; border-radius:50%; background:#111114; box-shadow:0 0 0 2px #f1e9dc }
+.disc .face::before { content:""; position:absolute; inset:0; border-radius:50%; background:repeating-radial-gradient(circle,transparent 0 5%,rgba(255,255,255,.09) 5.2%,transparent 5.6%); mask:radial-gradient(circle,transparent 46%,#000 46.2%) }
+.song { position:relative; text-align:center; max-width:86cqw } .songname { font-size:1.5em; font-weight:800; letter-spacing:-.02em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap } .songby { opacity:.75 }
+.mix { display:none } .sound .mix:not([hidden]) { display:inline-flex }
+/* Music needs a few buttons only. The rest is in its menu. */
+.sound .placed > .btn:not(.settings), .sound.many .bar .step { display:none !important }
+.settings svg + svg, .sound .settings svg { display:none } .sound .settings svg + svg { display:block }
+.sound .center, .sound .titles > *, .sound .rail, .sound .fit, .sound .pip { display:none } .sound .chrome { background:none } .sound.touch .bar .step, .sound.touch .bar .play { display:inline-flex }
+@container (max-height:330px) { .looks { display:none } .music { padding:14px 14px 84px } .stage { width:36cqh } .songname { font-size:1.15em } }
+
 .chrome { position:absolute; inset:0; display:flex; flex-direction:column; justify-content:space-between; pointer-events:none;
   background:linear-gradient(to top,rgba(0,0,0,.78),rgba(0,0,0,.28) 22%,transparent 42%,transparent 72%,rgba(0,0,0,.55)); transition:opacity .2s }
 .idle .chrome { opacity:0; visibility:hidden; transition:opacity .3s,visibility 0s .3s }

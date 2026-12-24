@@ -114,7 +114,7 @@ All are optional and can be changed while playing with `player.configure({ … }
 | `autoSkip` | Skip intros, recaps and outros without asking |
 | `ambient` | Soft light in the colours of the video in the empty bars. Off while saving battery. On phones the colours come from a still of a local file every 10 seconds, or from the poster or accent colour for streams and in Flutter |
 | `reconnect` | How often to try again when the connection drops |
-| `audio` | Music and sound only: `cover` (`square` or `disc`), `only`, `background`, and on Android `channels` (`stereo`, `mono`, `left`, `right`, `swap`), `equaliser`, `boost`, `level`, `skipSilence`, `unplug`, `others` |
+| `audio` | Music and sound only: `cover` (`square`, `disc` or `flower`), `waves` (sound waves around it), `only`, `background`, and on Android `channels` (`stereo`, `mono`, `left` or `right` for one ear only, `swap`, `leftBoth` or `rightBoth` for one side in both ears), `equaliser`, `boost`, `level`, `skipSilence`, `unplug`, `others` |
 | `subtitleProvider`, `files` | Online subtitle search, and picking or saving files. See below |
 | `seekStep`, `seekBackStep`, `rates`, `hideDelay`, `keyboard` | Behaviour |
 | `fit` | `'contain'`, `'cover'`, `'fill'`, `'16:9'`, `'4:3'`, `'21:9'` or `'original'`. The button goes through them, and `player.cycleFit()` does the same |
@@ -184,7 +184,9 @@ H.264, HEVC and AV1 differ by device: a format without hardware support uses muc
 - **The Network tab** plays links. It does not browse shared folders (SMB, DLNA).
 - **Quality choice on React Native** is an upper limit, not an exact pick.
 - **Casting** has been tested against a simulated TV only, not against a real Chromecast or television.
-- **Flutter** has no casting, notification controls, in-stream HLS subtitles, DRM, picture in picture or plugins; saver mode fixes one quality instead of adapting below a limit.
+- **Ringtones** can be set on Android only, from files on the phone. An app using the React Native package needs the permission `android.permission.WRITE_SETTINGS`, which the viewer allows on a page of the system.
+- **Sound waves** follow the real sound on Android. On the web, in Flutter and on iOS they move calmly instead.
+- **Flutter** has no choice of audio channels or ringtones (`songActions` adds your own entries to the menu of a song), no casting, notification controls, in-stream HLS subtitles, DRM, picture in picture or plugins; saver mode fixes one quality instead of adapting below a limit.
 - **DRM** settings are passed to the engines but have not been tested against a licence server.
 
 ## Releases and updates

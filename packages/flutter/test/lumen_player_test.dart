@@ -20,6 +20,9 @@ class FakePlatform extends p.VideoPlayerPlatform {
   final mixed = <int, bool>{};
   bool _mix = false;
   final sources = <p.DataSource>[];
+
+  /// Empty for sound.
+  Size size = const Size(1920, 1080);
   String? failWith;
   int _next = 0;
   bool playing = false;
@@ -37,9 +40,7 @@ class FakePlatform extends p.VideoPlayerPlatform {
     streams[id] = StreamController(
       onListen: () => failWith != null
           ? streams[id]!.addError(PlatformException(code: 'VideoError', message: failWith))
-          : streams[id]!.add(
-              p.VideoEvent(eventType: p.VideoEventType.initialized, duration: const Duration(seconds: 100), size: const Size(1920, 1080)),
-            ),
+          : streams[id]!.add(p.VideoEvent(eventType: p.VideoEventType.initialized, duration: const Duration(seconds: 100), size: size)),
     );
     return id;
   }
@@ -679,6 +680,90 @@ void main() {
     expect(await t.runAsync(c.snapshot), isTrue);
     expect([name!.startsWith('The Long Way North 0.'), name!.endsWith('.png'), size > 1000], everyElement(isTrue));
     expect(c.notice.value, 'Picture saved');
+    await finish(t, c);
+  });
+
+  testWidgets('music has a screen of its own', (t) async {
+    platform.size = Size.zero;
+    const songs = [
+      MediaItem('/music/a.mp3', title: 'Tizita', subtitle: 'Mulatu'),
+      MediaItem('/music/b.mp3', title: 'Blue Nile'),
+      MediaItem('/music/c.flac', title: 'Morning Rain'),
+    ];
+    MediaItem? chosen;
+    final c = LumenController(
+      config: LumenConfig.fromJson(const {
+        'audio': {'cover': 'disc'},
+      }),
+      songActions: [LumenSongAction(label: 'Set as ringtone', onSelected: (x) => chosen = x)],
+    );
+    t.view.physicalSize = const Size(780, 1688);
+    t.view.devicePixelRatio = 2;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(
+      WidgetsApp(
+        color: const Color(0xff000000),
+        debugShowCheckedModeBanner: false,
+        pageRouteBuilder: <T>(s, b) => PageRouteBuilder<T>(settings: s, pageBuilder: (x, _, _) => b(x)),
+        home: LumenPlayer(controller: c, fullPage: true, onClose: () {}),
+      ),
+    );
+    unawaited(c.openAll(songs, autoplay: true));
+    await wait(t);
+    double angle() {
+      final m = t.widget<Transform>(find.descendant(of: find.byKey(const ValueKey('cover-disc')), matching: find.byType(Transform)).first);
+      return m.transform.storage[1];
+    }
+
+    expect(find.text('Mulatu'), findsOneWidget);
+    expect(find.byKey(const ValueKey('cover-disc')), findsOneWidget);
+    final before = angle();
+    await t.pump(const Duration(milliseconds: 500));
+    expect(angle(), isNot(before), reason: 'it turns');
+    expect(c.position.value, greaterThan(Duration.zero));
+    await t.tap(find.byTooltip('Pause'));
+    await wait(t, 12);
+    final rest = angle();
+    await t.pump(const Duration(milliseconds: 500));
+    expect(angle(), rest, reason: 'and rests with the sound');
+    expect(find.byTooltip('Sleep timer'), findsNothing, reason: 'only what controls the song has a button');
+    await t.tap(find.byTooltip('More'));
+    await wait(t, 6);
+    expect(find.text('Sleep timer'), findsOneWidget);
+    await t.tap(find.text('Flower'));
+    await t.pump();
+    await t.tapAt(const Offset(195, 40)); // beside the menu, which closes it
+    await wait(t, 6);
+    expect(find.byKey(const ValueKey('cover-flower')), findsOneWidget);
+    // Mixed, and back in order, without touching what plays.
+    c.goTo(1);
+    await wait(t);
+    await t.tap(find.byTooltip('Shuffle'));
+    expect([c.index, c.item!.title, c.playlist.length, c.shuffled], [0, 'Blue Nile', 3, true]);
+    c.next();
+    await wait(t);
+    expect([c.index, c.shuffled], [1, true]);
+    c.previous();
+    await wait(t);
+    await t.tap(find.byTooltip('Shuffle'));
+    expect([c.index, c.playlist.map((x) => x.title)], [1, songs.map((x) => x.title)]);
+    await t.pump();
+    await t.tap(find.byTooltip('More'));
+    await wait(t);
+    await t.tap(find.text('Set as ringtone'));
+    expect(chosen!.title, 'Blue Nile');
+    await wait(t);
+    await t.tap(find.byTooltip('Up next'));
+    await wait(t);
+    await t.tap(find.text('Morning Rain'));
+    await wait(t);
+    expect(c.index, 2);
+    // On its side, and small inside a page.
+    for (final size in const [Size(1688, 780), Size(720, 405)]) {
+      t.view.physicalSize = size;
+      await wait(t);
+      expect(t.takeException(), isNull, reason: '$size');
+    }
     await finish(t, c);
   });
 

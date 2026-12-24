@@ -23,6 +23,20 @@ enum LumenFit {
   LumenFit get next => values[(index + 1) % values.length];
 }
 
+/// How the cover of a song looks: a rounded square, a record or a flower. The last two turn while it plays.
+enum LumenCover { square, disc, flower }
+
+/// Playing sound without a picture.
+class LumenAudio {
+  const LumenAudio({this.cover = LumenCover.square, this.waves = true});
+  factory LumenAudio.fromJson(Map<String, dynamic> j) =>
+      LumenAudio(cover: LumenCover.values.asNameMap()[j['cover']] ?? LumenCover.square, waves: j['waves'] as bool? ?? true);
+  final LumenCover cover;
+
+  /// Lines around the cover that move while it plays. Still while saving battery.
+  final bool waves;
+}
+
 enum CueEdge { none, shadow, outline }
 
 /// Every option has a default. [LumenConfig.fromJson] reads the same JSON the
@@ -52,6 +66,7 @@ class LumenConfig {
     this.doubleTapSeek = true,
     this.longPressRate = 2,
     this.controls = const LumenControls(),
+    this.audio = const LumenAudio(),
     this.theme = const LumenTheme(),
     this.labels = const {},
     this.batterySaver = BatterySaver.auto,
@@ -87,6 +102,7 @@ class LumenConfig {
       doubleTapSeek: gestures['doubleTapSeek'] as bool? ?? d.doubleTapSeek,
       longPressRate: (gestures['longPressRate'] as num?)?.toDouble() ?? d.longPressRate,
       controls: LumenControls.fromJson(group('controls')),
+      audio: LumenAudio.fromJson(group('audio')),
       theme: LumenTheme.fromJson(group('theme'), group('subtitles')),
       labels: {
         for (final e in group('labels').entries)
@@ -127,6 +143,7 @@ class LumenConfig {
   /// Speed while a finger is held down; 0 turns it off.
   final double longPressRate;
   final LumenControls controls;
+  final LumenAudio audio;
   final LumenTheme theme;
 
   /// Overrides for [defaultLabels], for translation.
@@ -183,6 +200,15 @@ class LumenConfig {
     'volume': 'Volume',
     'delay': 'Delay',
     'originalAudio': 'Original audio',
+    'upNext': 'Up next',
+    'shuffle': 'Shuffle',
+    'repeat': 'Repeat',
+    'more': 'More',
+    'song': 'More',
+    'lookOfCover': 'Cover',
+    'cover.square': 'Rounded',
+    'cover.disc': 'Disc',
+    'cover.flower': 'Flower',
     'addAudio': 'Add audio file',
     'audioFailed': 'That audio file could not be played.',
     'markers': 'Intro and outro',

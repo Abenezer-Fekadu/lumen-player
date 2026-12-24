@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { RefreshControl, Text, View } from 'react-native';
-import { formatTime, historyLabel, type HistoryEntry } from '@lumen-player/react-native';
+import { formatTime, historyLabel, type HistoryEntry, type Tone } from '@lumen-player/react-native';
 import { isAudio, sizeText, type Details, type Entry, type Near, type Place } from './model';
 import { useShown, type Tools } from './tools';
 import { infoOf, qualityOf, useInfo, useView, type Field } from './view';
@@ -32,20 +32,22 @@ export const VideoRow = memo(function VideoRow({ entry, seen, checked, onPress, 
   };
   const compact = layout === 'compact';
   return (
-    <Row icon={isLink(entry) ? 'globe' : isAudio(entry.name) ? 'audio' : 'file'} thumb={compact ? undefined : entry.thumb ?? ''} large={layout === 'large'} title={entry.name}
-      badge={!compact && entry.duration ? formatTime(entry.duration) : undefined} tags={[...(compact && entry.duration ? [{ text: formatTime(entry.duration), kind: 'plain' as const, icon: 'clock' as const, line: 2 as const, column: 52 }] : []), ...order.flatMap((f) => (fields.includes(f) && text[f] ? [{ ...looks[f], text: text[f] }] : []))]}
-      note={seen && historyLabel(seen)} entry={seen} checked={checked}
+    <Row icon={isLink(entry) ? 'globe' : isAudio(entry.name) ? 'audio' : 'file'} thumb={compact ? undefined : entry.thumb ?? ''} large={layout === 'large'} title={entry.title ?? entry.name}
+      badge={!compact && entry.duration ? formatTime(entry.duration) : undefined} tags={[...(compact && entry.duration ? [{ text: formatTime(entry.duration), kind: 'plain' as const, icon: 'clock' as const, line: 2 as const, column: 52 }] : []), ...order.filter((f) => entry.title === undefined || f === 'format' || f === 'size').flatMap((f) => (fields.includes(f) && text[f] ? [{ ...looks[f], text: text[f] }] : []))]}
+      note={entry.artist ?? (seen && historyLabel(seen))} entry={seen} checked={checked}
       onPress={() => onPress(entry)} action={onMore && { icon: 'more', label: `Details of ${entry.name}`, run: () => onMore(entry) }} />
   );
 });
 
 const NONE: Place[] = [];
 /** Folders first, then videos with a preview, their length, and where each one stopped. */
-export function FileList({ places = NONE, entries, near, place, tools, seen, play, onPlace, addTo, more, refresh, header, empty, extra, ordered }: {
+export function FileList({ places = NONE, entries, near, place, tools, seen, play, onPlace, addTo, more, refresh, header, empty, extra, ordered, words: [one, many] = ['video', 'videos'] }: {
   places?: Place[]; entries: Entry[]; near?: Near[]; place?: Place; tools: Tools; seen: Seen; play: Play; onPlace?: (p: Place) => void;
   forget: (key: string) => void; more: Actions; addTo?: (entry: Entry) => void; refresh?: () => Promise<void>; header?: ReactElement; /** Words, or a whole picture, for a list without files. */ empty: ReactNode;
   /** The viewer chose this order, so it is played as it is. */
   ordered?: boolean;
+  /** What the files are, for one and for more of them. */
+  words?: [one: string, many: string];
   /** More choices for a file, shown with its details. */
   extra?: (entry: Entry, close: () => void) => ReactNode;
 }) {
@@ -67,7 +69,7 @@ export function FileList({ places = NONE, entries, near, place, tools, seen, pla
             {header}
             {entries.length > 0 && (
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingBottom: 6 }}>
-                <Text style={ui.text}>{narrowed ? `${shown.length} of ${entries.length} videos` : entries.length === 1 ? '1 video' : `${entries.length} videos`}</Text>
+                <Text style={ui.text}>{narrowed ? `${shown.length} of ${entries.length} ${many}` : entries.length === 1 ? `1 ${one}` : `${entries.length} ${many}`}</Text>
                 {narrowed && <TextButton label="Show all" onPress={tools.clear} />}
               </View>
             )}
@@ -90,10 +92,12 @@ export interface Actions {
   subtitles: (entry: Entry) => void;
   watched: (entry: Entry, on: boolean) => void;
   remove: (entry: Entry) => void;
+  /** Makes a song a sound of the phone. Not everywhere. */
+  tone?: (entry: Entry, kind: Tone) => void;
 }
 
 function About({ entry, seen, play, addTo, extra, more: act, onClose }: { addTo?: (entry: Entry) => void; extra?: ReactNode; entry: Entry; seen?: HistoryEntry; play: (how: { fromStart?: boolean; audioOnly?: boolean }) => void; more: Actions; onClose: () => void }) {
-  const [more, setMore] = useState<Details | null>(null), [failed, setFailed] = useState(false), [facts, setFacts] = useState(false);
+  const [more, setMore] = useState<Details | null>(null), [failed, setFailed] = useState(false), [facts, setFacts] = useState(false), [tones, setTones] = useState(false);
   useEffect(() => { if (isLink(entry)) return; let on = true; infoOf(entry).then((d) => { if (on) setMore(d); }, () => { if (on) setFailed(true); }); return () => { on = false; }; }, [entry]);
   const list: [string, string | undefined | 0][] = [
     ['Length', entry.duration && formatTime(entry.duration)], ['Picture', entry.width && entry.height ? `${entry.width} × ${entry.height}, ${qualityOf(entry)}` : ''],
@@ -114,15 +118,21 @@ function About({ entry, seen, play, addTo, extra, more: act, onClose }: { addTo?
       {failed && <Text style={ui.problem}>This file could not be read. It may have been moved.</Text>}
     </Sheet>
   );
+  if (tones) return (
+    <Sheet title="Use this song as" onClose={onClose} onBack={() => setTones(false)}>
+      {([['phone', 'Ringtone', 'ringtone'], ['bell', 'Notification sound', 'notification'], ['clock', 'Alarm sound', 'alarm']] as const).map(([icon, label, kind]) => <Option key={kind} icon={icon} label={label} onPress={() => { onClose(); act.tone!(entry, kind); }} />)}
+    </Sheet>
+  );
   const then = (run: () => void) => () => { onClose(); run(); }, audio = isAudio(entry.name);
   return (
-    <Sheet title={entry.name} onClose={onClose} lead={<HeadThumb uri={entry.thumb} icon={isLink(entry) ? 'globe' : audio ? 'audio' : 'file'} />}>
+    <Sheet title={entry.title ?? entry.name} onClose={onClose} lead={<HeadThumb uri={entry.thumb} icon={isLink(entry) ? 'globe' : audio ? 'audio' : 'file'} />}>
       <Option icon="play" label={seen && !seen.finished ? 'Continue' : 'Play'} onPress={() => play({})} />
       {seen && !seen.finished && <Option icon="replay" label="Play from the start" onPress={() => play({ fromStart: true })} />}
       {!audio && <Option icon="audio" label="Play as audio" onPress={() => play({ audioOnly: true })} />}
       {!audio && <Option icon="subtitles" label="Find subtitles" onPress={then(() => act.subtitles(entry))} />}
       {addTo && <Option icon="list" label="Add to playlist" onPress={then(() => addTo(entry))} />}
-      <Option icon="check" label={seen?.finished ? 'Mark as not watched' : 'Mark as watched'} onPress={then(() => act.watched(entry, !seen?.finished))} />
+      {audio && !isLink(entry) && act.tone && <Option icon="bell" label="Set as ringtone" onPress={() => setTones(true)} />}
+      {!audio && <Option icon="check" label={seen?.finished ? 'Mark as not watched' : 'Mark as watched'} onPress={then(() => act.watched(entry, !seen?.finished))} />}
       {extra}
       <Option icon="info" label="Information" onPress={() => setFacts(true)} />
       {!isLink(entry) && <Option icon="trash" danger label="Delete" onPress={then(() => act.remove(entry))} />}

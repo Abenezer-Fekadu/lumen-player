@@ -43,7 +43,7 @@ export function toItems(entries: Entry[], near?: Near[], place?: Place): MediaIt
     if (/^https?:/.test(entry.ref)) return { src: entry.ref, ref: entry.ref, title: entry.name };
     const src = `lumen-file:${entry.id}`, from = place ?? folderOf(entry.ref), known = episodeOf(entry.name)?.show, show = known ? `show:${known}` : undefined;
     waiting.set(src, { entry, near, only: entries.length === 1 && !!near });
-    return { src, id: entry.id, ref: entry.ref, title: base(entry.name), picture: entry.thumb || undefined, series: from ? `${from.kind}:${from.id}` : show };
+    return { src, id: entry.id, ref: entry.ref, title: entry.title ?? base(entry.name), ...(isAudio(entry.name) && { sound: true }), ...(entry.artist && { subtitle: entry.artist }), picture: entry.thumb || undefined, series: from ? `${from.kind}:${from.id}` : show };
   });
 }
 export const libraryPlugin: PlayerPlugin = {

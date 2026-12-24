@@ -13,28 +13,37 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
 import java.lang.reflect.Field
 import java.nio.ByteBuffer
+import kotlin.math.max
 
 private const val HALF = 0.7071f
 
 /**
- * Decides what each ear hears. The number of channels never changes, so the choice can change while playing.
- * With more than two channels, the centre and the sides are first mixed into the two in front.
+ * Decides what each ear hears. Two or more channels stay as many as they were, and a single one becomes two, so
+ * that the choice does something for every sound and can change while playing. With more than two channels, the
+ * centre and the sides are first mixed into the two in front.
  */
 @OptIn(UnstableApi::class)
 class Channels : BaseAudioProcessor() {
   @Volatile var mode = "stereo"
+  /** Told about the sound while someone watches it. */
+  @Volatile var meter: Meter? = null
 
   override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat =
-    if (inputAudioFormat.encoding == C.ENCODING_PCM_16BIT && inputAudioFormat.channelCount >= 2) inputAudioFormat else AudioFormat.NOT_SET
+    if (inputAudioFormat.encoding == C.ENCODING_PCM_16BIT && inputAudioFormat.channelCount >= 1) AudioFormat(inputAudioFormat.sampleRate, max(2, inputAudioFormat.channelCount), C.ENCODING_PCM_16BIT)
+    else AudioFormat.NOT_SET
 
   override fun queueInput(input: ByteBuffer) {
     val size = input.remaining()
     if (size == 0) return
-    val out = replaceOutputBuffer(size)
+    val count = inputAudioFormat.channelCount
+    meter?.hear(input, count, inputAudioFormat.sampleRate)
+    val out = replaceOutputBuffer(if (count == 1) size * 2 else size)
     val now = mode
-    if (now == "stereo") out.put(input) else mix(input, out, inputAudioFormat.channelCount, now)
+    if (now == "stereo" && count > 1) out.put(input) else mix(input, out, count, now)
     out.flip()
   }
+
+  override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) { meter?.clear() }
 }
 
 internal fun mix(input: ByteBuffer, out: ByteBuffer, count: Int, mode: String) {
@@ -45,7 +54,7 @@ internal fun mix(input: ByteBuffer, out: ByteBuffer, count: Int, mode: String) {
   while (input.remaining() >= count * 2) {
     for (i in 0 until count) frame[i] = input.getShort().toFloat()
     var left = frame[0]
-    var right = frame[1]
+    var right = if (count == 1) left else frame[1]
     if (centre > 0) { left += frame[centre] * HALF; right += frame[centre] * HALF }
     var i = pairs
     while (i < count) {
@@ -56,8 +65,11 @@ internal fun mix(input: ByteBuffer, out: ByteBuffer, count: Int, mode: String) {
     }
     val (l, r) = when (mode) {
       "mono" -> ((left + right) / 2).let { it to it }
-      "left" -> left to left
-      "right" -> right to right
+      // Everything in one ear, so that nothing is lost.
+      "left" -> (left + right) / 2 to 0f
+      "right" -> 0f to (left + right) / 2
+      "leftBoth" -> left to left
+      "rightBoth" -> right to right
       "swap" -> right to left
       else -> left to right
     }

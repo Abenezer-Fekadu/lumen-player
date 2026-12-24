@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  Player, SubtitleError, fitBox, fits, getSetting, historyLabel, defaultConfig, episodesOf, findSettings, settingParts, getTheme, luminance, menuRows, menuTitle, offersEpisodes, openSubtitles, playerColours, publicSubtitles, themes, parseTitle, settingGroups, stepOf, subtitleBackground, upgradeOptions, withSetting,
+  coverEdge, menuParent, waveHeight, Player, SubtitleError, fitBox, fits, getSetting, historyLabel, defaultConfig, episodesOf, findSettings, settingParts, getTheme, luminance, menuRows, menuTitle, offersEpisodes, openSubtitles, playerColours, publicSubtitles, themes, parseTitle, settingGroups, stepOf, subtitleBackground, upgradeOptions, withSetting,
   type AudioCompanion, type EngineSink, type MediaEngine, type MediaItem, type PlayerOptions, type StorageAdapter, type SubtitleProvider,
 } from '../src';
 
@@ -534,5 +534,52 @@ describe('phones and rooms', () => {
     expect(rows[0].id).toBe('#choose');
     expect(heads.at(-1)).toBe('#get');
     expect(rows.filter((r) => r.kind === 'choice').every((r) => rows.indexOf(r) < rows.findIndex((x) => x.id === heads[1]))).toBe(true);
+  });
+});
+
+describe('music', () => {
+  const songs = ['a', 'b', 'c', 'd', 'e'].map((n) => ({ src: `${n}.mp3`, title: n }));
+  const names = (list: MediaItem[]) => list.map((x) => x.title).join('');
+  it('mixes what comes next and puts it back in order', async () => {
+    const t = setup();
+    await t.start(songs);
+    t.player.goTo(2);
+    await settle();
+    t.player.setShuffle(true);
+    expect([t.state().index, t.state().item?.title, t.state().shuffled, [...names(t.state().playlist)].sort().join('')]).toEqual([0, 'c', true, 'abcde']);
+    t.player.next();
+    await settle();
+    const now = t.state().item!.title;
+    expect(t.state().shuffled).toBe(true);
+    t.player.setShuffle(false);
+    expect([names(t.state().playlist), t.state().playlist[t.state().index].title, t.state().shuffled]).toEqual(['abcde', now, false]);
+    t.player.setShuffle(true);
+    await t.start(songs.slice(0, 2));
+    expect(t.state().shuffled).toBe(false);
+  });
+  it('offers a song as a sound of the phone only where that works', async () => {
+    const setTone = vi.fn(async () => true), t = setup({}, { music: true, setTone });
+    await t.start({ src: 'content://media/1', type: 'file', title: 'a' });
+    const row = menuRows(t.player, 'song').find((r) => r.id === 'ringtone');
+    expect(row?.kind).toBe('action');
+    if (row?.kind === 'action') row.run();
+    await settle();
+    expect(setTone).toHaveBeenCalledWith('ringtone', expect.any(Function));
+    const plain = setup();
+    await plain.start('https://x/a.mp3');
+    expect(menuRows(plain.player, 'song').some((r) => r.id === 'ringtone')).toBe(false);
+  });
+  it('goes back to the menu of the song', () => {
+    expect([menuParent('cast', 'song'), menuParent('subtitleStyle', 'song'), menuParent('cast'), menuParent('root', 'song')]).toEqual(['song', 'subtitles', 'root', 'song']);
+  });
+  it('keeps the waves on the edge of every shape', () => {
+    for (const shape of ['square', 'disc', 'flower'] as const) for (const { x, y } of coverEdge(shape, 72)) {
+      const far = Math.hypot(x, y);
+      expect(far).toBeLessThan(0.72);
+      expect(far).toBeGreaterThan(0.35);
+    }
+    const quiet = waveHeight([0, 0, 0, 0, 0, 0], 0.5, 1);
+    expect(quiet).toBeGreaterThan(0.2);
+    expect(waveHeight([1, 1, 1, 1, 1, 1], 0.5, 1)).toBeGreaterThan(quiet * 2);
   });
 });

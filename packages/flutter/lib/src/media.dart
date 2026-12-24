@@ -144,6 +144,13 @@ class HistoryEntry {
   }
 }
 
+/// An entry of your own in the menu of a song.
+class LumenSongAction {
+  const LumenSongAction({required this.label, required this.onSelected});
+  final String label;
+  final void Function(MediaItem item) onSelected;
+}
+
 enum SourceType { hls, dash, file }
 
 class MediaItem {
@@ -214,12 +221,15 @@ class MediaItem {
   final List<SkipMarker>? markers;
   final Duration? startTime;
 
+  /// Whether the name is that of a sound file.
+  bool get isAudio => RegExp(r'\.(mp3|m4a|aac|flac|og[ga]|opus|wav)$', caseSensitive: false).hasMatch(src.split(RegExp('[?#]')).first);
+
   SourceType get resolvedType {
     if (type != null) return type!;
     final path = src.split(RegExp('[?#]')).first.toLowerCase();
     if (path.endsWith('.m3u8')) return SourceType.hls;
     if (path.endsWith('.mpd')) return SourceType.dash;
-    if (RegExp(r'\.(mp4|m4v|webm|mkv|mov|avi|ts|3gp|mp3|m4a)$').hasMatch(path)) return SourceType.file;
+    if (RegExp(r'\.(mp4|m4v|webm|mkv|mov|avi|ts|3gp|mp3|m4a|aac|flac|og[ga]|opus|wav)$').hasMatch(path)) return SourceType.file;
     final rest = src.substring(path.length).toLowerCase();
     return rest.contains('m3u8')
         ? SourceType.hls

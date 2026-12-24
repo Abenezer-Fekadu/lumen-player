@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { findSettings, getSetting, getTheme, matters, offered, settingGroups, settingParts, SubtitleText, themes, type AppTheme, type Player, type SettingField, type SettingGroup, type Where } from '@lumen-player/react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { About } from './About';
@@ -7,6 +7,8 @@ import { News } from './News';
 import { VideoRow } from './FileList';
 import type { Entry } from './model';
 import { FolderChoice } from './folders';
+import { appIcon, setAppIcon } from './device';
+import { festiveChoices, useFestive } from './season';
 import { useBack, type Phone } from './screens';
 import { themed, useLook } from './theme';
 import { c, Card, confirm, Glyph, IconButton, Option, Pills, Sheet, Tile, Toggle, ui } from './ui';
@@ -16,6 +18,35 @@ import { fields, layouts, useView } from './view';
 /** Accents that can be read on a light page. */
 const deep = ['#2f5fdd', '#ab441c', '#b3264f', '#7a3ddb', '#1d7044', '#14171f'];
 const example: Entry = { id: 'example', ref: 'https://example', name: 'Your videos will look like this', duration: 2710, width: 1920, height: 1080, modified: Date.UTC(2024, 11, 24), size: 1_420_000_000, path: 'Movies/Trips/example.mp4', thumb: '' };
+
+/** Looks of the app icon, see plugins/icons.js. */
+const icons = [['black', 'Classic', require('../assets/icons/black.png')], ['gold', 'Gold', require('../assets/icons/gold.png')], ['aurora', 'Aurora', require('../assets/icons/aurora.png')], ['pearl', 'Pearl', require('../assets/icons/pearl.png')]] as [string, string, number][];
+function IconChoice() {
+  const [now, setNow] = useState(appIcon);
+  if (now === null) return null;
+  return (
+    <Card title="App icon">
+      <View accessibilityRole="radiogroup" style={s.icons}>{icons.map(([id, name, picture]) => (
+        <Pressable key={id} accessibilityRole="radio" accessibilityLabel={`${name} icon`} accessibilityState={{ checked: now === id }} onPress={() => { setAppIcon(id); setNow(id); }} style={({ pressed }) => [{ alignItems: 'center', gap: 7 }, pressed && { opacity: 0.7 }]}>
+          <View style={[s.iconRim, now === id && { borderColor: c.accent }]}><Image source={picture} style={s.appIcon} /></View>
+          <Text style={{ color: now === id ? c.accent : c.ink, fontSize: 13, fontWeight: now === id ? '700' : '500' }}>{name}</Text>
+        </Pressable>
+      ))}</View>
+      <Text style={[s.hint, { paddingHorizontal: 16, paddingBottom: 14 }]}>The home screen may take a few seconds to show it.</Text>
+    </Card>
+  );
+}
+function SeasonChoice() {
+  const { choice, set } = useFestive();
+  return (
+    <Card title="Christmas">
+      <View style={{ padding: 16, gap: 12 }}>
+        <Pills options={festiveChoices} on={(k) => choice === k} press={set} />
+        <Text style={s.hint}>Snow and lights in the lists of the app. In season is from 1 December to 7 January. It never snows on your videos.</Text>
+      </View>
+    </Card>
+  );
+}
 
 /** A tiny picture of the app in a theme's colours. */
 const ThemeCard = ({ t, on, onPress }: { t: AppTheme; on: boolean; onPress: () => void }) => (
@@ -100,7 +131,8 @@ export function Settings({ player, phone, onTheme, onChange, onReset, updates, o
   const found = findSettings(query, where), native = (f: SettingField) => offered(f, where);
   const works = (title: string) => settingGroups.some((g) => g.title === title && g.fields.some(native));
   const wanted = query.trim().toLowerCase();
-  const pages = wanted ? settingGroups.filter((g) => works(g.title) && `${g.title} ${g.about}`.toLowerCase().includes(wanted)) : [];
+  const looksFit = !!wanted && 'app icon gold aurora pearl logo christmas snow lights season festive theme'.split(' ').some((w) => w.startsWith(wanted));
+  const pages = wanted ? settingGroups.filter((g) => works(g.title) && `${g.title} ${g.about}`.toLowerCase().includes(wanted) || (g.title === 'Appearance' && looksFit)) : [];
   const foldersFit = !!wanted && 'folders hide hidden exclude show library whatsapp'.includes(wanted);
   const aboutFits = !!wanted && `${ABOUT} updates version libraries licences device github what is new release notes`.toLowerCase().includes(wanted);
   useBack(active, 'settings', back);
@@ -168,6 +200,8 @@ export function Settings({ player, phone, onTheme, onChange, onReset, updates, o
           <View style={{ paddingTop: 8 }}>
             <Text style={[ui.text, { paddingBottom: 12 }]}>A theme colours the whole app and the player.</Text>
             <View accessibilityRole="radiogroup" style={s.themes}>{themes.map((t) => <ThemeCard key={t.id} t={t} on={t.id === look.id} onPress={() => { onTheme(t.id); redraw((n) => n + 1); }} />)}</View>
+            <IconChoice />
+            <SeasonChoice />
           </View>
         )}
         {section === FOLDERS && (
@@ -229,6 +263,8 @@ const s = themed(() => StyleSheet.create({
   groove: { flex: 1, height: 6, borderRadius: 3, backgroundColor: c.line, overflow: 'hidden' },
   hint: { color: c.dim, fontSize: 14, lineHeight: 20 },
   note: { color: c.dim, fontSize: 14, lineHeight: 20, paddingHorizontal: 16, paddingTop: 12 },
+  icons: { flexDirection: 'row', justifyContent: 'space-between', padding: 16, paddingBottom: 12 },
+  iconRim: { padding: 3, borderRadius: 21, borderWidth: 2.5, borderColor: 'transparent' }, appIcon: { width: 58, height: 58, borderRadius: 15 },
   sample: { backgroundColor: c.bg, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 4 },
   bead: { width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: c.panel },
   themes: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 14, columnGap: '3.5%' },

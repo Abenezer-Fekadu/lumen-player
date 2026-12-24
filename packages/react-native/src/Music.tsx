@@ -1,11 +1,11 @@
 import {
-  clamp, fill, formatTime, historyKey, icons, lineAt, offersCast, parseLyrics, songOf, stepOf, SubtitleError,
+  clamp, fill, formatTime, historyKey, icons, lineAt, moodOf, parseLyrics, songOf, stepOf, SubtitleError,
   type LyricLine, type Lyrics, type LyricsResult, type MediaItem, type MenuPage, type Player, type Song,
 } from '@lumen-player/core';
-import { Image as Picture } from 'expo-image';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { ActivityIndicator, Animated, AppState, BackHandler, Easing, KeyboardAvoidingView, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
-import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
+import { ActivityIndicator, AppState, BackHandler, KeyboardAvoidingView, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { Ambient, Cover, useStillness } from './Cover';
+import type { ExpoVideoEngine } from './engine';
 import { media } from './media';
 import { useStill } from './Still';
 import { Icon, Seconds, usePlayerState, type Pad } from './VideoPlayer';
@@ -13,17 +13,28 @@ import { Icon, Seconds, usePlayerState, type Pad } from './VideoPlayer';
 const onPhone = (uri = '') => /^(content|file):/.test(uri);
 
 /** The name, the artist and the cover: from the file itself, or else from its name. */
-function useSong(player: Player, item: MediaItem | null): { song: Song; cover?: string } {
-  const [read, setRead] = useState<{ src: string; song: Partial<Song>; cover: string } | null>(null), src = item?.src ?? '';
+function useSong(player: Player, item: MediaItem | null): { song: Song; genre: string; cover?: string; frame: boolean } {
+  const [read, setRead] = useState<{ src: string; song: Partial<Song>; genre: string; cover: string } | null>(null), src = item?.src ?? '';
   const [still] = useStill(item?.picture || item?.poster);
   useEffect(() => {
     if (!media || !onPhone(src)) return;
     let live = true;
-    media.tags(src).then(({ title, artist, album, cover }) => { if (live) setRead({ src, song: { title: title || undefined, artist: artist || undefined, album: album || undefined }, cover: cover ?? '' }); }, () => {});
+    media.tags(src).then(({ title, artist, album, genre, cover }) => { if (live) setRead({ src, song: { title: title || undefined, artist: artist || undefined, album: album || undefined }, genre: genre ?? '', cover: cover ?? '' }); }, () => {});
     return () => { live = false; };
   }, [src]);
   const known = read?.src === src ? read : null;
-  return useMemo(() => ({ song: songOf(item?.title ?? '', { ...(item?.subtitle && { artist: item.subtitle }), ...known?.song }), cover: known?.cover || still }), [item, known, still]);
+  // A song has a cover of its own; a video played as sound only has scenes.
+  const film = !item?.sound && !(player.engine as Partial<ExpoVideoEngine>).music, raw = known?.cover || (film && onPhone(item?.picture) ? item!.picture! : '');
+  const [art, setArt] = useState<{ raw: string; uri: string } | null>(null);
+  useEffect(() => {
+    if (!media || !raw) return;
+    let live = true;
+    const done = (uri: string) => { if (live) setArt({ raw, uri }); };
+    media.artwork(raw).then(done, () => done(''));
+    return () => { live = false; };
+  }, [raw]);
+  const waits = !!media && !!raw && art?.raw !== raw, made = art?.raw === raw ? art.uri : '', cover = waits ? undefined : made || known?.cover || still;
+  return useMemo(() => ({ song: songOf(item?.title ?? '', { ...(item?.subtitle && { artist: item.subtitle }), ...known?.song }), genre: known?.genre ?? '', cover, frame: !made && film && !item?.poster }), [item, known, cover, made, film]);
 }
 
 interface Words { status: 'loading' | 'ready' | 'none' | 'error'; note?: string; lyrics?: Lyrics; found: LyricsResult[] }
@@ -66,114 +77,98 @@ function useLyrics(player: Player, item: MediaItem | null, song: Song, on: boole
 }
 
 /** Playing sound without a picture: the cover, the song and a few large buttons. */
-export function Music({ player, pad, busy, showsPicture, onMenu, onClose }: { player: Player; pad: Pad; busy: boolean; /** There is a picture to go back to. */ showsPicture: boolean; onMenu(p: MenuPage): void; onClose?: () => void }) {
-  const s = usePlayerState(player, (x) => ({ item: x.item, on: x.wantsPlay, ended: x.ended, many: x.playlist.length > 1, index: x.index, sleep: x.sleep !== null, saving: x.powerSave, cast: x.cast.available }));
-  const { theme, audio, loop, lyricsProvider, incognito, controls } = player.config, { labels: l } = player;
-  const { song, cover: art } = useSong(player, s.item), cover = incognito && !onPhone(art) ? undefined : art;
-  const [reading, setReading] = useState(false), { words, search, choose } = useLyrics(player, s.item, song, reading);
-  const { width, height } = useWindowDimensions(), wide = width > height;
+export function Music({ player, pad, busy, onMenu, onClose }: { player: Player; pad: Pad; busy: boolean; onMenu(p: MenuPage): void; onClose?: () => void }) {
+  const s = usePlayerState(player, (x) => ({ item: x.item, on: x.wantsPlay, ended: x.ended, many: x.playlist.length > 1, count: x.playlist.length, index: x.index, saving: x.powerSave, casting: x.cast.status === 'on', shuffled: x.shuffled, reading: x.reading && !!player.config.lyricsProvider }));
+  const { theme, audio, loop, incognito } = player.config, { labels: l } = player;
+  const { song, genre, cover: art, frame } = useSong(player, s.item), cover = incognito && !onPhone(art) ? undefined : art;
+  const { reading } = s, { words, search, choose } = useLyrics(player, s.item, song, reading);
+  const [here, setHere] = useState(true), { width, height } = useWindowDimensions(), wide = width > height;
   // Times come more often while someone looks, and rarely once the app is away.
   useEffect(() => {
-    const look = (state: string) => player.hold('music', state === 'active');
+    const look = (state: string) => { player.hold('music', state === 'active'); setHere(state === 'active'); };
     look(AppState.currentState ?? 'active');
     const sub = AppState.addEventListener('change', look);
     return () => { sub.remove(); player.hold('music', false); };
   }, [player]);
   useEffect(() => {
     if (!reading || Platform.OS === 'web') return;
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => { setReading(false); return true; });
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => { player.setReading(false); return true; });
     return () => sub.remove();
-  }, [reading]);
+  }, [reading, player]);
 
-  const ink = theme.foreground, font = theme.fontFamily ?? undefined;
-  const button = (icon: string, label: string, run: () => void, { size = 26, active = false, off = false, badge = 0 } = {}) => (
-    <Pressable key={label} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: off, selected: active }} disabled={off} hitSlop={6} onPress={run} style={({ pressed }) => [m.button, { opacity: off ? 0.3 : pressed ? 0.5 : 1 }]}>
-      <View style={{ width: size, height: size }}><Icon path={icon} size={size} color={active ? theme.accent : ink} />{badge > 0 && <Seconds text={String(badge)} size={size} color={ink} />}</View>
+  const ink = theme.foreground, font = theme.fontFamily ?? undefined, moving = !useStillness() && !s.saving && here, mood = useMemo(() => moodOf(genre, song.title), [genre, song.title]);
+  // A short wait for more of the file does not stop the record.
+  const [stuck, setStuck] = useState(busy);
+  useEffect(() => { if (!busy) return setStuck(false); const late = setTimeout(() => setStuck(true), 700); return () => clearTimeout(late); }, [busy]);
+  const playing = s.on && !s.ended && !stuck, watching = audio.waves && playing && moving && !reading;
+  // The sound is only looked at while the waves are on the screen.
+  const engine = player.engine as Partial<ExpoVideoEngine>;
+  useEffect(() => { if (!watching) return; engine.watch?.(true); return () => engine.watch?.(false); }, [watching, engine]);
+  const button = (icon: string, label: string, run: () => void, { size = 25, active = false } = {}) => (
+    <Pressable key={label} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: active }} hitSlop={6} onPress={run} style={({ pressed }) => [m.button, pressed && { opacity: 0.5 }]}>
+      <Icon path={icon} size={size} color={active ? theme.accent : ink} />
     </Pressable>
   );
-  const room = wide ? Math.min(height - pad.top - pad.bottom - 90, width * 0.4) : Math.min(width - 56, height * 0.42);
-  const disc = audio.cover === 'disc';
-  const names = (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-      <View style={{ flex: 1, gap: 3 }}>
-        <Text accessibilityRole="header" numberOfLines={2} style={{ color: ink, fontFamily: font, fontSize: reading ? 18 : 24, fontWeight: '800', letterSpacing: -0.3 }}>{song.title}</Text>
-        {!!song.artist && <Text numberOfLines={1} style={{ color: ink, opacity: 0.68, fontFamily: font, fontSize: reading ? 14 : 16 }}>{song.artist}</Text>}
-      </View>
+  /** The ones beside play. */
+  const side = (icon: string, label: string, run: () => void, off = false, badge = 0) => (
+    <Pressable key={label} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: off }} disabled={off} hitSlop={6} onPress={run} style={({ pressed }) => [m.side, { opacity: off ? 0.35 : 1 }, pressed && { opacity: 0.5 }]}>
+      <View style={{ width: 34, height: 34 }}><Icon path={icon} size={34} color={ink} />{badge > 0 && <Seconds text={String(badge)} size={34} color={ink} />}</View>
+    </Pressable>
+  );
+  const room = Math.floor(wide ? Math.min(height - pad.top - pad.bottom - 118, width * 0.4) : Math.min(width - 32, height * 0.42));
+  const picture = (
+    <View style={{ alignSelf: 'center' }}>
+      <Cover uri={cover} frame={frame} size={room} shape={audio.cover} playing={playing} moving={moving} waves={audio.waves} levels={s.casting ? undefined : engine.levels} mood={mood} colour={ink} />
     </View>
   );
-  const picture = (
-    <Pressable accessibilityRole="button" accessibilityLabel={l.cover} onPress={() => player.configure({ audio: { cover: disc ? 'square' : 'disc' } })} style={{ width: room, height: room, alignSelf: 'center' }}>
-      <Cover uri={cover} size={room} disc={disc} turning={disc && s.on && !s.saving} color={theme.accent} back={theme.surface} />
+  /** Shuffle and repeat, lit while they are on. */
+  const mode = (icon: string, label: string, on: boolean, run: () => void) => (
+    <Pressable key={label} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: on }} hitSlop={4} onPress={run} style={({ pressed }) => [m.button, pressed && { opacity: 0.5 }]}>
+      <Icon path={icon} size={24} color={ink} />
+      {on && <View style={[m.dot, { backgroundColor: theme.accent }]} />}
     </Pressable>
   );
   return (
-    <View style={[StyleSheet.absoluteFill, { backgroundColor: '#0c0d10' }]}>
-      {!!cover && <Picture accessible={false} source={{ uri: cover }} style={[StyleSheet.absoluteFill, { opacity: 0.75, transform: [{ scale: 1.25 }] }]} contentFit="cover" blurRadius={40} />}
-      <Svg style={StyleSheet.absoluteFill} width="100%" height="100%" key={width}>
-        <Defs><LinearGradient id="lumenMusic" x1="0" y1="0" x2="0" y2="1"><Stop offset="0" stopColor={cover ? '#000' : theme.accent} stopOpacity={cover ? 0.35 : 0.34} /><Stop offset="0.6" stopColor="#000" stopOpacity={cover ? 0.55 : 0.3} /><Stop offset="1" stopColor="#000" stopOpacity="0.85" /></LinearGradient></Defs>
-        <Rect width="100%" height="100%" fill="url(#lumenMusic)" />
-      </Svg>
+    <View style={[StyleSheet.absoluteFill, { backgroundColor: '#15161a' }]}>
+      <Ambient uri={cover} frame={frame} mood={mood} moving={playing && moving} />
       {/* The keyboard takes the padding of its own view, so the edges of the screen need another. */}
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}><View style={{ flex: 1, paddingTop: pad.top + 6, paddingBottom: pad.bottom + 14, paddingLeft: pad.left, paddingRight: pad.right }}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}><View style={{ flex: 1, paddingTop: pad.top + 6, paddingBottom: pad.bottom + (wide ? 10 : 18), paddingLeft: pad.left, paddingRight: pad.right }}>
         <View style={m.top}>
-          {onClose ? button(icons.chevronLeft, l.close, onClose) : <View style={m.button} />}
-          <View style={{ flex: 1 }} />
-          {showsPicture && button(icons.file, l.showPicture, () => player.setAudioOnly(false))}
-          {offersCast(player) && button(icons.cast, l.cast, () => onMenu('cast'))}
-          {controls.settings && button(icons.settings, l.settings, () => onMenu('root'))}
+          <View style={m.corner}>{(onClose || reading) && button(icons.chevronLeft, l.close, reading ? () => player.setReading(false) : onClose!)}</View>
+          <View style={{ flex: 1, alignItems: 'center' }}>
+            <Text style={{ color: ink, fontFamily: font, fontSize: 15, fontWeight: '700' }}>{l.nowPlaying}</Text>
+            {s.many && <Text style={{ color: ink, opacity: 0.7, fontSize: 12.5, fontVariant: ['tabular-nums'] }}>{s.index + 1} / {s.count}</Text>}
+          </View>
+          <View style={[m.corner, { justifyContent: 'flex-end' }]}>{s.casting && button(icons.cast, l.cast, () => onMenu('cast'), { active: true })}{s.many && button(icons.list, l.upNext, () => onMenu('episodes'))}{button(icons.more, l.more, () => onMenu('song'))}</View>
         </View>
-        <View style={[{ flex: 1 }, wide && { flexDirection: 'row', alignItems: 'center', gap: 24, paddingHorizontal: 24 }]}>
+        <View style={[{ flex: 1 }, wide && { flexDirection: 'row', alignItems: 'center', gap: 20, paddingHorizontal: 20 }]}>
           <View style={[{ flex: 1, justifyContent: 'center' }, wide && { alignSelf: 'stretch' }]}>
             {reading ? <Sung player={player} words={words} song={song} onSearch={(q) => void search({ title: q }, false)} onChoose={choose} /> : picture}
           </View>
-          <View style={[{ gap: 14, paddingHorizontal: 28 }, wide && { flex: 1, paddingHorizontal: 0 }]}>
-            {names}
+          <View style={[{ gap: 18, paddingHorizontal: 26 }, wide && { flex: 1, paddingHorizontal: 0, gap: 8 }]}>
+            <View style={{ gap: 3 }}>
+              <Text accessibilityRole="header" numberOfLines={wide || reading ? 1 : 2} style={{ color: ink, fontFamily: font, fontSize: reading || wide ? 19 : 24, fontWeight: '800', letterSpacing: -0.3 }}>{song.title}</Text>
+              {(!!song.artist || !!genre) && (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  {!!song.artist && <Text numberOfLines={1} style={{ flexShrink: 1, color: ink, opacity: 0.78, fontFamily: font, fontSize: reading || wide ? 14 : 16 }}>{song.artist}</Text>}
+                  {!!genre && <Text numberOfLines={1} style={[m.genre, { color: ink }]}>{genre}</Text>}
+                </View>
+              )}
+            </View>
             <Seek player={player} />
             <View style={m.row}>
-              {button(icons.repeat, l.repeat, () => player.configure({ loop: !loop }), { size: 22, active: loop })}
-              {s.many ? button(icons.previous, l.previous, () => player.previous(), { size: 34, off: !player.hasPrevious }) : button(icons.back, fill(l.back, stepOf(player.config, -1)), () => player.seekBy(-stepOf(player.config, -1)), { size: 34, badge: stepOf(player.config, -1) })}
-              <Pressable accessibilityRole="button" accessibilityLabel={s.ended ? l.replay : s.on ? l.pause : l.play} onPress={() => player.toggle()} style={({ pressed }) => [m.play, { backgroundColor: ink }, pressed && { transform: [{ scale: 0.95 }] }]}>
-                {busy ? <ActivityIndicator color="#101114" size="large" /> : <Icon path={icons[s.ended ? 'replay' : s.on ? 'pause' : 'play']} size={32} color="#101114" />}
+              {s.many && mode(icons.shuffle, l.shuffle, s.shuffled, () => player.setShuffle(!s.shuffled))}
+              {s.many ? side(icons.previous, l.previous, () => player.previous(), !player.hasPrevious) : side(icons.back, fill(l.back, stepOf(player.config, -1)), () => player.seekBy(-stepOf(player.config, -1)), false, stepOf(player.config, -1))}
+              <Pressable accessibilityRole="button" accessibilityLabel={s.ended ? l.replay : s.on ? l.pause : l.play} onPress={() => player.toggle()} style={({ pressed }) => [m.play, wide && m.playSmall, { backgroundColor: ink }, pressed && { transform: [{ scale: 0.95 }] }]}>
+                {busy ? <ActivityIndicator color="#101114" size="large" /> : <Icon path={icons[s.ended ? 'replay' : s.on ? 'pause' : 'play']} size={34} color="#101114" />}
               </Pressable>
-              {s.many ? button(icons.next, l.next, () => player.next(), { size: 34, off: !player.hasNext }) : button(icons.forward, fill(l.forward, stepOf(player.config, 1)), () => player.seekBy(stepOf(player.config, 1)), { size: 34, badge: stepOf(player.config, 1) })}
-              {controls.sleep ? button(icons.moon, l.sleep, () => onMenu('sleep'), { size: 22, active: s.sleep }) : <View style={m.button} />}
+              {s.many ? side(icons.next, l.next, () => player.next(), !player.hasNext) : side(icons.forward, fill(l.forward, stepOf(player.config, 1)), () => player.seekBy(stepOf(player.config, 1)), false, stepOf(player.config, 1))}
+              {s.many && mode(icons.repeat, l.repeat, loop, () => player.configure({ loop: !loop }))}
             </View>
-            {!!lyricsProvider && (
-              <Pressable accessibilityRole="button" accessibilityState={{ expanded: reading }} onPress={() => setReading(!reading)} style={({ pressed }) => [m.pill, reading && { backgroundColor: theme.accent }, pressed && { opacity: 0.7 }]}>
-                <Icon path={icons.lyrics} size={18} color={reading ? theme.onAccent : ink} /><Text style={{ color: reading ? theme.onAccent : ink, fontFamily: font, fontSize: 14.5, fontWeight: '700' }}>{l.lyrics}</Text>
-              </Pressable>
-            )}
           </View>
         </View>
       </View></KeyboardAvoidingView>
     </View>
-  );
-}
-
-function Cover({ uri, size, disc, turning, color, back }: { uri?: string; size: number; disc: boolean; turning: boolean; color: string; back: string }) {
-  const turn = useRef(new Animated.Value(0)).current, at = useRef(0);
-  useEffect(() => {
-    if (!turning) return;
-    let live = true;
-    // Goes on from where it stood, and stands still while paused.
-    const go = () => {
-      turn.setValue(at.current);
-      Animated.timing(turn, { toValue: at.current + 1, duration: 24_000, easing: Easing.linear, useNativeDriver: true }).start(({ finished }) => { if (finished && live) go(); });
-    };
-    go();
-    return () => { live = false; turn.stopAnimation((v) => { at.current = v % 1; }); };
-  }, [turning, turn]);
-  const hole = size * 0.16;
-  return (
-    <Animated.View style={[m.cover, { width: size, height: size, borderRadius: disc ? size / 2 : 14, backgroundColor: back }, disc && { transform: [{ rotate: turn.interpolate({ inputRange: [0, 2], outputRange: ['0deg', '720deg'] }) }] }]}>
-      {uri ? <Picture accessible={false} source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" transition={200} /> : (
-        <>
-          {disc && [0.92, 0.78, 0.64].map((k) => <View key={k} style={{ position: 'absolute', width: size * k, height: size * k, borderRadius: size, borderWidth: 1, borderColor: 'rgba(255,255,255,0.07)' }} />)}
-          <View style={disc && { marginBottom: size * 0.55 }}><Icon path={icons.audio} size={size * (disc ? 0.13 : 0.3)} color={color} /></View>
-        </>
-      )}
-      {disc && <View style={{ position: 'absolute', width: hole, height: hole, borderRadius: hole, backgroundColor: '#0c0d10', borderWidth: hole * 0.2, borderColor: 'rgba(255,255,255,0.75)' }} />}
-    </Animated.View>
   );
 }
 
@@ -195,7 +190,7 @@ function Seek({ player }: { player: Player }) {
     <View>
       <View {...pan.panHandlers} onLayout={(e) => { width.current = e.nativeEvent.layout.width || 1; }} style={{ height: 32, justifyContent: 'center' }} accessible accessibilityRole="adjustable" accessibilityLabel={player.labels.seek}
         accessibilityValue={{ text: `${formatTime(s.time)} / ${formatTime(s.duration)}` }} accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]} onAccessibilityAction={(e) => step(e.nativeEvent.actionName === 'increment' ? 10 : -10)}>
-        <View pointerEvents="none" style={m.track}><View style={{ height: '100%', width: part, borderRadius: 3, backgroundColor: foreground }} /></View>
+        <View pointerEvents="none" style={m.track}><View style={{ height: '100%', width: part, backgroundColor: foreground }} /></View>
         <View pointerEvents="none" style={[m.knob, { left: part, backgroundColor: foreground }, drag !== null && { transform: [{ scale: 1.4 }] }]} />
       </View>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>{[at, s.duration].map((t, i) => <Text key={i} style={{ color: foreground, opacity: 0.68, fontSize: 12.5, fontVariant: ['tabular-nums'] }}>{formatTime(t, s.duration >= 3600)}</Text>)}</View>
@@ -258,10 +253,12 @@ function Lines({ player, lyrics }: { player: Player; lyrics: Lyrics }) {
 const m = StyleSheet.create({
   top: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, minHeight: 48 },
   button: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
-  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginHorizontal: -12 },
-  play: { width: 72, height: 72, borderRadius: 36, alignItems: 'center', justifyContent: 'center' },
-  pill: { flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'center', minHeight: 40, paddingHorizontal: 18, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.14)' },
-  cover: { overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
+  corner: { flexDirection: 'row', width: 96 },
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 14 },
+  play: { width: 72, height: 72, borderRadius: 36, alignItems: 'center', justifyContent: 'center' }, playSmall: { width: 58, height: 58 },
+  side: { width: 54, height: 54, alignItems: 'center', justifyContent: 'center' },
+  dot: { position: 'absolute', bottom: 5, width: 16, height: 3, borderRadius: 2 },
+  genre: { fontSize: 11.5, fontWeight: '700', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, overflow: 'hidden', backgroundColor: 'rgba(255,255,255,0.18)', maxWidth: 130 },
   track: { height: 4, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.28)', overflow: 'hidden' },
   knob: { position: 'absolute', width: 13, height: 13, borderRadius: 7, marginLeft: -6.5 },
   input: { flex: 1, minWidth: 0, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10, fontSize: 16, backgroundColor: 'rgba(255,255,255,0.14)' },

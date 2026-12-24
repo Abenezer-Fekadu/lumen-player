@@ -1,4 +1,5 @@
-// Checks the React Native interface through its web build: node tests/rn-ui.mjs <export dir>
+// Checks the React Native interface through its web build: node tests/rn-ui.mjs <export dir> [early|late]
+// The two halves do not depend on each other and can run side by side.
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { serve } from './server.mjs';
@@ -12,10 +13,18 @@ page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
 page.on('console', (m) => { if (m.type() === 'error') console.log('console:', m.text().slice(0, 300)); });
 const shot = (n) => page.screenshot({ path: `${here}shots/rn-${n}.png` });
 let ok = true;
+const cover = async (look) => {
+  await page.getByLabel('More', { exact: true }).click();
+  await page.getByRole('radio', { name: `Cover: ${look}` }).click();
+  await page.getByLabel('Close').last().click();
+  await page.waitForTimeout(350);
+};
 try {
   await page.goto(web.url);
   const tab = (name) => page.getByRole('tab', { name }).click();
   await page.getByText('Trip to Axum.mp4').waitFor();
+  const half = process.argv[3];
+  if (half !== 'late') {
   await shot('videos');
   // The dates of all rows stand in one column.
   const column = await page.getByText(/^[A-Z][a-z]{2} \d+(, \d{4})?$/).evaluateAll((l) => l.map((e) => Math.round(e.getBoundingClientRect().x)));
@@ -510,22 +519,41 @@ try {
   await tab('Network');
   await page.getByLabel('Video link').fill(`${web.url}/media/Someone%20-%20Hello.mp3`);
   await page.getByText('Play link').click();
-  await page.getByText('Lyrics').waitFor();
+  await page.getByLabel('More', { exact: true }).waitFor();
   await page.waitForFunction(() => document.querySelector('video,audio')?.readyState >= 3);
   await page.evaluate(() => document.querySelector('video,audio').play());
   await page.getByText('Someone', { exact: true }).waitFor();
   await page.waitForTimeout(400);
   await shot('music');
-  await page.getByLabel('Change the look of the cover').click();
+  // Three looks. Beside the ones that control the song there are few buttons: the rest is in the menu.
+  for (const name of ['Lyrics', 'Sleep timer', 'Save this picture']) if (await page.getByLabel(name).count()) throw new Error(`${name} has a button`);
+  for (const [look, name] of [['Disc', 'disc'], ['Flower', 'flower']]) {
+    await cover(look);
+    await page.getByTestId(`cover-${name}`).waitFor();
+    await page.waitForTimeout(700);
+    await shot(`music-${name}`);
+  }
+  // The waves move with the sound and lie down when it stops, and the cover comes to rest.
+  const waves = () => page.getByTestId('waves').evaluate((e) => [...e.children].map((x) => x.getBoundingClientRect().height + x.getBoundingClientRect().width).reduce((a, b) => a + b, 0));
+  const turned = () => page.getByTestId('cover-flower').evaluate((e) => getComputedStyle(e).transform);
+  const loud = await waves(), before1 = await turned();
   await page.waitForTimeout(400);
-  await shot('music-disc');
+  if (before1 === await turned()) throw new Error('the cover does not turn');
+  await page.getByLabel('Pause', { exact: true }).click();
+  await page.waitForTimeout(1500);
+  const rest = await waves(), still = await turned();
+  await page.waitForTimeout(400);
+  if (rest > loud * 0.5 || still !== await turned()) throw new Error(`it goes on after the sound: ${loud} ${rest}`);
+  await shot('music-paused');
+  await page.getByLabel('Play', { exact: true }).click();
   await page.setViewportSize({ width: 844, height: 390 });
   await page.waitForTimeout(400);
   await shot('music-wide');
-  const low = await page.getByText('Lyrics').boundingBox(), high = await page.getByText('Hello', { exact: true }).boundingBox();
+  const low = await page.getByLabel(/^(Play|Pause)$/).boundingBox(), high = await page.getByText('Hello', { exact: true }).boundingBox();
   if (low.y + low.height > 390 || high.y < 0) throw new Error('the music screen does not fit on its side');
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByText('Lyrics').click();
+  await page.getByLabel('More', { exact: true }).click();
+  await page.getByText('Lyrics', { exact: true }).click();
   await page.getByRole('button', { name: 'Line 9.', exact: true }).click();
   // The line being sung is the bright one, and stays in sight.
   const sung = () => page.getByText(/^Line \d+\.$/).evaluateAll((all) => { const e = all.find((x) => getComputedStyle(x).opacity === '1'); const y = e?.getBoundingClientRect().y; return e && { n: parseInt(e.innerText.slice(5)), seen: y > 60 && y < 560 }; });
@@ -539,8 +567,60 @@ try {
   await page.getByText('Nobody').click();
   await page.getByText('Other words').waitFor();
   await page.getByLabel('Close').first().click();
-  console.log('ok    React Native interface');
-} catch (e) { ok = false; console.log('FAIL ', e.message); await shot('fail'); }
+  await page.getByTestId('cover-flower').waitFor();
+  await page.getByLabel('Close').first().click();
+  }
+  if (half !== 'early') {
+  // The season and the icon of the app.
+  await page.getByRole('button', { name: 'Settings', exact: true }).last().click();
+  await page.getByRole('button', { name: /^Appearance/ }).click();
+  await page.getByRole('radio', { name: 'Gold icon' }).click();
+  await page.getByRole('radio', { name: 'Always' }).click();
+  await page.getByTestId('season').waitFor({ state: 'attached' });
+  await page.getByText('App icon').scrollIntoViewIfNeeded();
+  await page.waitForTimeout(400);
+  await shot('icons');
+  await page.getByLabel('Back', { exact: true }).click();
+  await page.getByLabel('Back', { exact: true }).click();
+  await tab('Videos');
+  await page.getByTestId('snow-cap').waitFor({ state: 'attached' });
+  await page.waitForTimeout(1200);
+  await shot('season');
+  // The music on the phone: a song plays with the others after it, in a list to choose from.
+  await tab('Videos');
+  await page.getByRole('radio', { name: 'Music' }).click();
+  await page.getByText('4 songs').waitFor();
+  await page.waitForTimeout(400);
+  await shot('songs');
+  await page.getByLabel('Details of Tizita.mp3').click();
+  await page.waitForTimeout(350);
+  await shot('song-menu');
+  await page.getByLabel('Close').last().click();
+  await page.getByRole('button').filter({ hasText: 'Morning Rain' }).first().click();
+  await page.getByText('2 / 4').waitFor();
+  await page.waitForFunction(() => document.querySelector('video,audio')?.readyState >= 3);
+  await page.getByLabel('Up next').click();
+  await page.waitForTimeout(400);
+  await shot('queue');
+  await page.getByRole('radio', { name: /Tizita/ }).click();
+  await page.getByText('3 / 4').waitFor();
+  await page.getByLabel('Shuffle').click();
+  await page.getByText('1 / 4').waitFor();
+  await page.getByLabel('Shuffle').click();
+  await page.getByText('3 / 4').waitFor();
+  await page.getByLabel('More', { exact: true }).click();
+  await page.waitForTimeout(400);
+  await shot('music-menu');
+  await page.getByRole('radio', { name: 'Cover: Rounded' }).click();
+  await page.getByLabel('Close').last().click();
+  await page.getByTestId('cover-square').waitFor();
+  await page.waitForTimeout(300);
+  await shot('music-library');
+  for (const look of ['Disc', 'Flower']) { await cover(look); await page.waitForTimeout(700); await shot(`music-frame-${look.toLowerCase()}`); }
+  await page.getByLabel('Close').first().click();
+  }
+  console.log(`ok    React Native interface${half ? `, ${half} half` : ''}`);
+} catch (e) { ok = false; console.log('FAIL ', e.message); await shot(`fail${process.argv[3] ?? ''}`); }
 await browser.close();
 web.close();
 process.exit(ok ? 0 : 1);

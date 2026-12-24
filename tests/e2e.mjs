@@ -65,6 +65,51 @@ test('mp4 link: play, seek, pause, resume after reload', async (page, t) => {
   await t.until((s) => !s.paused && s.currentTime >= 20 && s.currentTime < 25);
 });
 
+test('music: covers, waves, rest, shuffle', async (page, t) => {
+  await t.do((p) => p.load([1, 2, 3].map((n) => ({ src: `/media/Someone%20-%20Hello.mp3?${n}`, title: `Song ${n}`, subtitle: 'Someone', ...(n === 2 && { poster: '/media/thumb3.jpg' }) })), { autoplay: true }));
+  await t.until(playing);
+  const at = (what) => page.locator(what).evaluate((e) => getComputedStyle(e).transform);
+  const look = async (name) => { await page.mouse.move(600, 300); await page.getByRole('button', { name: 'Settings', exact: true }).click(); await page.getByRole('radio', { name: `Cover: ${name}` }).click(); await page.keyboard.press('Escape'); };
+  assert.deepEqual(await Promise.all(['Save this picture', 'Sleep timer', 'Shuffle', 'Repeat'].map((x) => page.getByLabel(x, { exact: true }).isVisible())), [false, false, true, true]);
+  await look('Disc');
+  await page.waitForTimeout(900);
+  await t.shot('music-disc');
+  const first = await at('.turn');
+  await page.waitForTimeout(300);
+  assert.notEqual(await at('.turn'), first);
+  await t.do((p) => p.goTo(1));
+  await t.until(playing);
+  await look('Flower');
+  await page.waitForTimeout(900);
+  await t.shot('music-flower');
+  await t.do((p) => p.pause());
+  await page.waitForTimeout(1000);
+  const drawn = () => page.locator('.waves').evaluate((c) => c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some((x) => x));
+  const rest = await at('.turn');
+  await page.waitForTimeout(300);
+  assert.deepEqual([await at('.turn'), await drawn()], [rest, false]);
+  await t.do((p) => p.play());
+  await page.getByLabel('Shuffle').click();
+  let s = await t.state();
+  assert.deepEqual([s.index, s.item.title, s.shuffled, s.playlist.length], [0, 'Song 2', true, 3]);
+  await t.do((p) => p.next());
+  assert.equal((await t.state()).shuffled, true);
+  await t.do((p) => p.previous());
+  await page.getByLabel('Shuffle').click();
+  s = await t.state();
+  assert.deepEqual([s.index, s.playlist.map((x) => x.title)], [1, ['Song 1', 'Song 2', 'Song 3']]);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByText('Sound waves', { exact: true }).waitFor();
+  await t.shot('music-menu');
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(400);
+  await t.shot('music-phone');
+  await t.do((p) => p.load('/media/clip.mp4', { autoplay: true }));
+  await t.until(playing);
+  assert.equal(await page.locator('.music').isVisible(), false);
+});
+
 test('hls: qualities, audio, subtitles', async (page, t) => {
   await t.link('/media/hls/main.m3u8');
   await t.until(playing);

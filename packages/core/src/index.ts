@@ -16,3 +16,4 @@ export { episodeOf, episodesOf } from './episodes';
 export { publicSubtitles, type PublicSubtitlesOptions } from './publicsubtitles';
 export * from './lyrics';
 export * from './fit';
+export * from './cover';

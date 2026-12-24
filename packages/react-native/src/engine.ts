@@ -3,8 +3,8 @@ import { requireOptionalNativeModule } from 'expo';
 import * as Brightness from 'expo-brightness';
 import { Platform } from 'react-native';
 import type { AudioTrack, SubtitleTrack, VideoTrack } from 'expo-video';
-import { DeviceCast, media } from './media';
-import type { AudioCompanion, EngineSink, EngineState, ErrorCode, ExternalAudioTrack, MediaEngine, MediaItem, MediaTrack, PlayerConfig, Quality, SourceType } from '@lumen-player/core';
+import { DeviceCast, media, setTone } from './media';
+import type { AudioCompanion, EngineSink, EngineState, ErrorCode, ExternalAudioTrack, MediaEngine, MediaItem, MediaTrack, PlayerConfig, Quality, SourceType, Tone } from '@lumen-player/core';
 
 /** The phone's media volume. Android only: iOS does not let apps change it. */
 const phoneVolume = Platform.OS === 'android' ? requireOptionalNativeModule<{ getVolume(): number; setVolume(v: number): void }>('LumenVolume') : null;
@@ -40,6 +40,14 @@ export class ExpoVideoEngine implements MediaEngine {
   private others = new Set<NativePlayer>();
   private tuned = new WeakMap<NativePlayer, string>();
   readonly tunes = !!media;
+  /** How loud the low, middle and high notes are now. Only while `watch` is on. */
+  readonly levels = media ? () => media!.levels() : undefined;
+  watch(on: boolean) { media?.watch(this.native, on); }
+  readonly setTone = media ? async (kind: Tone, asking: () => void) => {
+    const item = this.item?.item;
+    if (!item || !/^(content|file):/.test(item.src)) throw new Error('Only a file on the phone');
+    return setTone(item.src, item.title ?? 'Lumen', kind, asking);
+  } : undefined;
   private item: { item: MediaItem & { type: SourceType }; at: number } | null = null;
   private wanted = false;
   private time = 0;
@@ -79,7 +87,11 @@ export class ExpoVideoEngine implements MediaEngine {
       }),
       p.addListener('playingChange', ({ isPlaying }) => {
         // While buffering the platform reports "not playing"; that is not a pause.
-        if (this.loaded && (isPlaying || p.status === 'readyToPlay')) sink.update({ paused: !isPlaying });
+        // The news can also come late, with the player ready again, so look once more before believing in a pause.
+        if (!this.loaded) return;
+        if (isPlaying) return sink.update({ paused: false });
+        const token = this.token;
+        setTimeout(() => { if (token === this.token && this.loaded && p.status === 'readyToPlay' && !p.playing) sink.update({ paused: true }); }, 250);
       }),
       p.addListener('timeUpdate', ({ currentTime, bufferedPosition }) => {
         if (this.loaded && !this.startTime)
@@ -103,7 +115,13 @@ export class ExpoVideoEngine implements MediaEngine {
         if (videoTrack) this.setMusic(false);
         if (videoTrack) sink.update({ activeHeight: videoTrack.size.height, videoWidth: videoTrack.size.width, videoHeight: videoTrack.size.height });
       }),
-      p.addListener('playToEnd', () => { if (this.loaded) { sink.update({ paused: true }); sink.ended(); } }),
+      p.addListener('playToEnd', () => {
+        // Android says this once more when a file is opened, while the player is still empty. That can arrive late, with
+        // the new file already playing, and must not count as its end.
+        if (!this.loaded || (Platform.OS === 'android' && (p.status !== 'idle' || !(p.duration > 0)))) return;
+        sink.update({ paused: true });
+        sink.ended();
+      }),
     ];
   }
 
@@ -148,7 +166,7 @@ export class ExpoVideoEngine implements MediaEngine {
     this.local = Platform.OS !== 'web' && item.type === 'file' && !/^https?:/i.test(item.src);
     this.applyLimit();
     // Known from the name already, or else once the file is open.
-    this.setMusic(item.type === 'file' && /\.(mp3|m4a|aac|flac|og[ga]|opus|wav)([?#]|$)/i.test(item.src));
+    this.setMusic(!!item.sound || item.type === 'file' && /\.(mp3|m4a|aac|flac|og[ga]|opus|wav)([?#]|$)/i.test(item.src));
     const { drm } = item;
     // Set before the await: a small file can report that it is ready before replaceAsync resolves.
     this.loaded = true;

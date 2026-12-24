@@ -163,7 +163,7 @@ function Surface({ player, edge, bleeds, onClose, children }: { player: Player; 
           {s.busy && !music && <Spinner color={theme.accent} />}
           {s.status === 'error' && s.error
             ? <ErrorCard player={player} message={player.labels.errors[s.error.code]} pad={pad} onClose={onClose} />
-            : s.status !== 'idle' && (music ? <Music player={player} pad={pad} busy={s.busy} showsPicture={!isMusic(player) && !!player.engine.setPicture} onMenu={open} onClose={onClose} /> : s.locked
+            : s.status !== 'idle' && (music ? <Music player={player} pad={pad} busy={s.busy} onMenu={open} onClose={onClose} /> : s.locked
               ? s.visible && <Unlock player={player} bottom={pad.bottom} />
               // Unmounted while hidden, so playing a film costs no rendering at all.
               : s.visible && <Controls player={player} edge={edge} pad={pad} bars={bars} width={area.width} busy={s.busy} onBar={setBar} onMenu={open} onClose={onClose} />)}
@@ -180,7 +180,7 @@ function Surface({ player, edge, bleeds, onClose, children }: { player: Player; 
 const MARGIN = 20;
 
 /** A file that has only sound. */
-const isMusic = (player: Player) => !!(player.engine as Partial<ExpoVideoEngine>).music;
+const isMusic = (player: Player) => !!player.getState().item?.sound || !!(player.engine as Partial<ExpoVideoEngine>).music;
 
 /** Stands in for the picture while only the sound plays, or another screen shows it. */
 function Elsewhere({ player }: { player: Player }) {
@@ -742,7 +742,7 @@ function Menu({ player, page, opener, pad, onPage }: { player: Player; page: Men
   const text = { color: theme.foreground, fontSize: 15, fontFamily: theme.fontFamily ?? undefined };
   const row = ({ pressed }: { pressed: boolean }) => [styles.item, pressed && styles.pressed];
   const round = theme.radius * 1.35;
-  const back = () => onPage(page === opener ? null : menuParent(page));
+  const back = () => onPage(page === opener ? null : menuParent(page, opener));
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => { back(); return true; });
     return () => sub.remove();
@@ -802,7 +802,7 @@ function Menu({ player, page, opener, pad, onPage }: { player: Player; page: Men
           {r.selected && <View pointerEvents="none" style={[StyleSheet.absoluteFill, r.picture !== undefined && { borderRadius: theme.radius }, { backgroundColor: theme.accent, opacity: 0.15 }]} />}
           {r.picture !== undefined && (
             <View style={[styles.still, styles.center, { borderRadius: theme.radius * 0.7 }]}>
-              <Icon path={icons.file} size={22} color="rgba(255,255,255,0.45)" />
+              <Icon path={icons[r.blank ?? 'file']} size={22} color="rgba(255,255,255,0.45)" />
               {!!r.picture && <Still uri={r.picture} style={StyleSheet.absoluteFill} />}
             </View>
           )}

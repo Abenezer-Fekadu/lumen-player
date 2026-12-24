@@ -99,6 +99,7 @@ class MediaModule : Module() {
   private var artwork: ByteArray? = null
 
   private val tuners = HashMap<VideoPlayer, Tuner>()
+  private val meter = Meter.shared
   private var caster: Caster? = null
   private var onTv: RemotePlayer? = null
   private var tilt: OrientationEventListener? = null
@@ -126,6 +127,32 @@ class MediaModule : Module() {
       main.post { tuners.getOrPut(player) { Tuner(player.player) }.apply(Sound(s.skipSilence, s.equaliser, s.boost, s.level, s.unplug, s.channels)) }
       Unit
     }
+    /** Watches how this player sounds, for `levels`. */
+    Function("watch") { player: VideoPlayer, on: Boolean ->
+      main.post { tuners.forEach { (p, tuner) -> tuner.channels.meter = if (on && p === player) meter else null }; meter.clear() }
+      Unit
+    }
+    /** The lines around the cover, which move with the sound. */
+    View(WavesView::class) {
+      Prop("edge") { view: WavesView, x: List<Double> -> view.edge = FloatArray(x.size) { x[it].toFloat() } }
+      Prop("cover") { view: WavesView, x: Double -> view.cover = x.toFloat() }
+      Prop("colour") { view: WavesView, x: Int -> view.colour = x }
+      Prop("on") { view: WavesView, x: Boolean -> view.on = x }
+      Prop("calm") { view: WavesView, x: Boolean -> view.calm = x }
+    }
+    Function("levels") { meter.now().map { it.toDouble() } }
+
+    Function("canSetTone") { Tones(context).allowed() }
+    /** The system's own page, where the viewer allows this app to change sounds. */
+    Function("askTone") {
+      appContext.currentActivity?.startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}")))
+      Unit
+    }
+    AsyncFunction("setTone") { uri: String, title: String, kind: String, promise: Promise ->
+      pictures.execute {
+        try { Tones(context.applicationContext).set(Uri.parse(uri), title, kind); promise.resolve(null) } catch (e: Exception) { promise.reject("ERR_TONE", e.message ?: "It could not be set", e) }
+      }
+    }
     Function("setImmersive") { on: Boolean -> main.post { immerse(on) }; Unit }
     Function("untune") { player: VideoPlayer -> main.post { tuners.remove(player)?.close() }; Unit }
     Function("show") { what: ShownRecord? -> main.post { show(what?.let { Shown(it.title, it.artist, it.artwork, it.uri, it.next, it.previous, it.step, it.stepBack) }) }; Unit }
@@ -133,6 +160,7 @@ class MediaModule : Module() {
     AsyncFunction("waitForTurn") { wide: Boolean, promise: Promise -> main.post { waitForTurn(wide, promise) }; Unit }
 
     AsyncFunction("snapshot") { player: VideoPlayer, name: String, promise: Promise -> main.post { snapshot(player, name, promise) }; Unit }
+    AsyncFunction("artwork") { uri: String, promise: Promise -> thumbs.artwork(uri) { promise.resolve(it) } }
     AsyncFunction("thumb") { uri: String, promise: Promise -> thumbs.ask(uri) { promise.resolve(it) } }
     /** What another app calls the file it hands over. */
     AsyncFunction("nameOf") { uri: String ->
@@ -309,7 +337,7 @@ class MediaModule : Module() {
         Uri.fromFile(kept).toString()
       }
       return mapOf(
-        "title" to say(MediaMetadataRetriever.METADATA_KEY_TITLE), "album" to say(MediaMetadataRetriever.METADATA_KEY_ALBUM), "cover" to cover.orEmpty(),
+        "title" to say(MediaMetadataRetriever.METADATA_KEY_TITLE), "album" to say(MediaMetadataRetriever.METADATA_KEY_ALBUM), "cover" to cover.orEmpty(), "genre" to say(MediaMetadataRetriever.METADATA_KEY_GENRE).takeUnless { it.all(Char::isDigit) }.orEmpty(),
         "artist" to say(MediaMetadataRetriever.METADATA_KEY_ARTIST).ifEmpty { say(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST) }
       )
     } finally { file.release() }

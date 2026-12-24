@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Lumen Player", "slug": "lumen-player", "version": "0.5.0", "scheme": "lumen",
+    "name": "Lumen Player", "slug": "lumen-player", "version": "0.6.0", "scheme": "lumen",
     "orientation": "default", "backgroundColor": "#0c0d10", "icon": "./assets/icon.png",
     "ios": {
       "bundleIdentifier": "app.lumen.player", "supportsTablet": true,
@@ -13,7 +13,8 @@
     "android": {
       "package": "app.lumen.player",
       "adaptiveIcon": { "foregroundImage": "./assets/icon-foreground.png", "monochromeImage": "./assets/icon-foreground.png", "backgroundColor": "#000000" },
-      "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW", "android.permission.WRITE_SETTINGS"],
+      "permissions": ["android.permission.WRITE_SETTINGS"],
+      "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW"],
       "intentFilters": [
         { "action": "VIEW", "category": ["DEFAULT", "BROWSABLE"], "data": [{ "scheme": "content", "mimeType": "video/*" }, { "scheme": "file", "mimeType": "video/*" }, { "scheme": "content", "mimeType": "audio/*" }, { "scheme": "file", "mimeType": "audio/*" }, { "scheme": "content", "mimeType": "application/ogg" }] },
         { "action": "SEND", "category": ["DEFAULT"], "data": [{ "mimeType": "video/*" }, { "mimeType": "audio/*" }, { "mimeType": "application/ogg" }, { "mimeType": "text/plain" }] },
@@ -30,9 +31,10 @@
       "expo-screen-orientation",
       "./plugins/storage.js",
       "./plugins/launch.js",
+      "./plugins/icons.js",
       "./plugins/updates.js",
       ["expo-media-library", {
-        "granularPermissions": ["video"], "preventAutomaticLimitedAccessAlert": true, "savePhotosPermission": false,
+        "granularPermissions": ["video", "audio"], "preventAutomaticLimitedAccessAlert": true, "savePhotosPermission": false,
         "photosPermission": "Lumen lists the videos in your photo library so you can play them here."
       }]
     ]

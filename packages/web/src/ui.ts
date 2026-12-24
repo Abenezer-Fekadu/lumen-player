@@ -3,6 +3,8 @@ import {
   type ButtonName, type IconName, type MenuPage, type MenuRow, type Player, type Thumbnail,
 } from '@lumen-player/core';
 
+import { mountMusic } from './music';
+
 type Props = Record<string, string | number | boolean | EventListener | undefined>;
 type Child = Node | string | null | false | undefined;
 
@@ -87,7 +89,8 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
     const subtitles = button('btn', l.subtitles, icon('subtitles'), () => toggleMenu('subtitles', subtitles));
     const audio = button('btn', l.audio, icon('audio'), () => toggleMenu('audio', audio));
     const episodes = button('btn', l.episodes, icon('list'), () => toggleMenu('episodes', episodes));
-    const settings = button('btn', l.settings, icon('settings'), () => toggleMenu('root', settings));
+    const settings = button('btn settings', l.settings, icon('settings'), () => toggleMenu(root.classList.contains('sound') ? 'song' : 'root', settings));
+    settings.append(icon('more'));
     const fit = button('btn fit', l.fit, icon('fitContain'), () => player.cycleFit());
     const camera = button('btn', l.snapshot, icon('camera'), () => void player.snapshot());
     const cast = button('btn', l.cast, icon('cast'), () => { const by = player.engine.cast; if (by?.connect) toggleMenu('cast', cast); else void by?.prompt?.(); });
@@ -116,6 +119,8 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
       it[1].dataset.short = l.short[name];
       return [it[1]];
     });
+    const mix = button('btn mix', l.shuffle, icon('shuffle'), () => player.setShuffle(!player.getState().shuffled)), again = button('btn mix', l.repeat, icon('repeat'), () => player.configure({ loop: !player.config.loop }));
+    again.setAttribute('aria-pressed', String(config.loop));
     const customTop = h('div', { class: 'row' }), customBottom = h('div', { class: 'row' });
 
     // ---- timeline ----
@@ -264,7 +269,7 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
     const chrome = h('div', { class: 'chrome' },
       h('div', { class: 'top' }, h('div', { class: 'titles' }, c.title && title, c.title && sub), config.incognito && h('span', { class: 'private', role: 'img', 'aria-label': 'Incognito' }, icon('incognito')), c.airplay && airplay, h('div', { class: 'row placed' }, ...placed('top'), customTop)),
       h('div', { class: 'bar' }, seek,
-        h('div', { class: 'row' }, c.playlist && prev, c.seekButtons && stepButton('btn', -1), c.playButton && play, c.seekButtons && stepButton('btn', 1), c.playlist && next,
+        h('div', { class: 'row' }, c.playlist && mix, c.playlist && prev, c.seekButtons && stepButton('btn', -1), c.playButton && play, c.seekButtons && stepButton('btn', 1), c.playlist && next, again,
           c.volume && player.engine.features.volume && vol, c.time && time, h('div', { class: 'spacer' }),
           h('div', { class: 'row placed' }, customBottom, ...placed('bottom')))));
     const center = h('div', { class: 'center' }, c.seekButtons && stepButton('', -1), big, c.seekButtons && stepButton('', 1));
@@ -274,6 +279,10 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
     root.classList.toggle('no-sliders', !c.sideSliders);
     const layers: HTMLElement[] = [poster, shade, cues, surface, chrome, center, rails, spin, skip, toast, menu, error];
     root.append(...layers);
+    const music = mountMusic(player, root);
+    surface.before(music.box);
+    subs.push(music.stop);
+    layers.push(music.box);
 
     // ---- ambient light: a tiny copy of the picture behind it, once a second and only where there are empty bars ----
     const glow = h('canvas', { class: 'glow', width: 24, height: 14, hidden: true, 'aria-hidden': 'true' });
@@ -322,7 +331,7 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
               r.icon && h('span', { class: 'sign' }, icon(r.icon)), h('span', { class: 'grow' }, r.label), h('span', { class: 'val' }, r.value), icon('chevron'));
           case 'choice': {
             const main = h('button', { class: r.picture !== undefined ? 'item episode' : r.detail && r.label.length > 24 ? 'item tall' : 'item', type: 'button', role: 'menuitemradio', 'aria-checked': String(r.selected), 'data-id': id, onclick: () => { r.select(); if (r.closes) closeMenu(); else if (r.page) openMenu(r.page); } },
-              r.picture !== undefined && h('span', { class: 'pic' }, icon('file'), !!r.picture && h('img', { src: r.picture, alt: '', loading: 'lazy' })),
+              r.picture !== undefined && h('span', { class: 'pic' }, icon(r.blank ?? 'file'), !!r.picture && h('img', { src: r.picture, alt: '', loading: 'lazy' })),
               r.icon && h('span', { class: 'mark' }, icon(r.icon), !!r.badge && h('span', { class: 'shape' }, r.badge)),
               h('span', { class: 'grow' }, r.label, (r.picture !== undefined || r.label.length > 24) && !!r.detail && h('small', {}, r.detail)), r.picture === undefined && r.label.length <= 24 && r.detail && h('small', {}, r.detail),
               h('span', { class: 'tick2' }, r.busy ? h('span', { class: 'busy2' }) : r.selected && icon(r.picture === undefined ? 'check' : 'play')));
@@ -367,7 +376,7 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
       }
       const name = menuTitle(player, at);
       const head = at === opener ? h('div', { class: 'head' }, name)
-        : h('button', { class: 'head', type: 'button', 'aria-label': l.backToMenu, onclick: () => openMenu(menuParent(at)) }, icon('chevronLeft'), name);
+        : h('button', { class: 'head', type: 'button', 'aria-label': l.backToMenu, onclick: () => openMenu(menuParent(at, opener)) }, icon('chevronLeft'), name);
       const top = menu.scrollTop;
       menu.setAttribute('aria-label', name);
       menu.replaceChildren(head, ...rows);
@@ -638,13 +647,15 @@ export function mountUi(player: Player, host: HTMLElement, root: HTMLElement, vi
     select((s) => [s.videoWidth, s.videoHeight, s.fit, s.powerSave, s.wantsPlay, s.status, s.pip], light);
     select((s) => s.playlist.length, () => { episodes.hidden = !offersEpisodes(player); });
     select((s) => s.audioTracks.length, () => { audio.hidden = !offersAudio(player); });
+    select((s) => s.shuffled, (x) => mix.setAttribute('aria-pressed', String(x)));
     select((s) => s.brightness, (b) => {
       dimRail.paint(b);
       shade.hidden = b >= 1;
       shade.style.opacity = String((1 - b) * 0.88);
     });
     select((s) => [s.playlist.length > 1, s.index, s.playlist.length], ([many]) => {
-      prev.hidden = next.hidden = !many;
+      prev.hidden = next.hidden = mix.hidden = !many;
+      root.classList.toggle('many', !!many);
       prev.toggleAttribute('disabled', !player.hasPrevious);
       next.toggleAttribute('disabled', !player.hasNext);
     });

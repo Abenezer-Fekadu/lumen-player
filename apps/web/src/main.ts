@@ -195,8 +195,9 @@ function themeCards() {
       const { accent: _, ...rest } = custom.theme ?? {};
       keep({ ...custom, theme: rest });
       drawSettings();
-      document.querySelector<HTMLDetailsElement>('#custom details:nth-of-type(2)')!.open = true;
-      document.querySelector<HTMLElement>('.theme[aria-checked=true]')?.focus();
+      const chosen = document.querySelector<HTMLElement>('.theme[aria-checked=true]');
+      chosen?.closest('details')?.setAttribute('open', '');
+      chosen?.focus();
     } }, el('span', { class: 'mini' }, el('i'), el('i'), el('i')), t.name);
     for (const [k, v] of Object.entries({ bg: t.bg, panel: t.raised, ink: t.ink, accent: t.accent, second: t.second })) card.style.setProperty(`--t-${k}`, v);
     return card;

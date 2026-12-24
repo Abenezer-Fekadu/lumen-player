@@ -1,7 +1,7 @@
 import { requireOptionalNativeModule } from 'expo';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import type { VideoPlayer as NativePlayer } from 'expo-video';
-import type { CastAdapter, CastDevice, CastState, EngineSink, MediaItem, SourceType } from '@lumen-player/core';
+import type { CastAdapter, CastDevice, CastState, EngineSink, MediaItem, SourceType, Tone } from '@lumen-player/core';
 
 interface Shown { title: string; artist: string; artwork: string; uri: string; next: boolean; previous: boolean; step: number; stepBack: number }
 interface Sound { skipSilence: boolean; equaliser: string; boost: number; level: boolean; unplug: boolean; channels: string }
@@ -32,12 +32,22 @@ export interface MediaModule {
   snapshot(player: NativePlayer, name: string): Promise<void>;
   /** A picture of a video for a list, as the address of a small file. '' when it has none, null when dropped. */
   thumb(uri: string): Promise<string | null>;
+  /** A picture for the screen of music, made out of a scene of a video or a cover with bars. '' when the picture can stay as it is. */
+  artwork(uri: string): Promise<string>;
   /** The name of a file that another app handed over. */
   nameOf(uri: string): Promise<string | null>;
   /** What another app shared with this one, once: files, or a text with a link in it. */
   takeShared(): { files: string[]; text: string | null } | null;
   /** What a music file says about itself. `cover` is the address of a small file, or ''. */
-  tags(uri: string): Promise<{ title: string; artist: string; album: string; cover: string }>;
+  tags(uri: string): Promise<{ title: string; artist: string; album: string; genre?: string; cover: string }>;
+  /** Looks at the sound of a player for `levels`. */
+  watch(player: NativePlayer, on: boolean): void;
+  /** How loud it is now, from low notes to high ones, each from 0 to 1. */
+  levels(): number[];
+  /** Whether the viewer lets this app change the sounds of the phone. `askTone` opens the page for it. */
+  canSetTone(): boolean;
+  askTone(): void;
+  setTone(uri: string, title: string, kind: Tone): Promise<void>;
   dropThumb(uri: string): void;
   /** A small picture of a moment in a video file, as an address. */
   frame(uri: string, headers: Record<string, string>, time: number, size: number): Promise<string | null>;
@@ -56,6 +66,27 @@ export interface MediaModule {
   addListener<K extends keyof Events>(name: K, run: (e: Events[K]) => void): { remove(): void };
 }
 export const media = Platform.OS === 'android' ? requireOptionalNativeModule<MediaModule>('LumenMedia') : null;
+
+/**
+ * Makes a song on the phone its ringtone, or the sound of notifications or alarms. The first time, Android has a page
+ * where the viewer allows that: `asking` is called, and this waits until they are back. False when they said no.
+ * The app needs the permission `android.permission.WRITE_SETTINGS`.
+ */
+export async function setTone(uri: string, title: string, kind: Tone, asking?: () => void): Promise<boolean> {
+  if (!media) return false;
+  if (!media.canSetTone()) {
+    asking?.();
+    const back = new Promise<void>((done) => {
+      let left = false;
+      const sub = AppState.addEventListener('change', (s) => { if (s !== 'active') left = true; else if (left) { sub.remove(); done(); } });
+    });
+    media.askTone();
+    await back;
+    if (!media.canSetTone()) return false;
+  }
+  await media.setTone(uri, title, kind);
+  return true;
+}
 
 /** Chromecast and DLNA. The TV loads the video itself; files on the phone are served to it over the Wi-Fi. */
 export class DeviceCast implements CastAdapter {

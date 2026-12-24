@@ -9,7 +9,7 @@ import { getSetting, matters, offered, settingGroups, settingParts, withSetting,
 import { fill, formatTime } from './util';
 
 /** Menus are described here once; each interface only decides how rows look. */
-export type MenuPage = 'root' | 'quality' | 'speed' | 'subtitles' | 'audio' | 'markers' | 'sleep' | 'fit' | 'cast' | 'rotation' | 'subtitleStyle' | 'episodes' | 'subtitleSearch' | 'subtitleLanguage' | 'customise' | 'buttons' | 'bookmarks';
+export type MenuPage = 'root' | 'quality' | 'speed' | 'subtitles' | 'audio' | 'markers' | 'sleep' | 'fit' | 'cast' | 'rotation' | 'subtitleStyle' | 'episodes' | 'subtitleSearch' | 'subtitleLanguage' | 'customise' | 'buttons' | 'bookmarks' | 'song';
 /** A large button at the top of a menu. `on` makes it a switch. */
 export interface MenuTile { id: string; label: string; icon: IconName; on?: boolean; closes?: boolean; run(): void }
 export type MenuRow =
@@ -17,7 +17,7 @@ export type MenuRow =
   /** A few answers, all in sight. */
   | { kind: 'options'; id: string; label: string; icon?: IconName; options: { label: string; selected: boolean }[]; pick(index: number): void }
   | { kind: 'link'; id: string; label: string; value: string; page: MenuPage; icon?: IconName }
-  | { kind: 'choice'; id: string; label: string; detail?: string; selected: boolean; busy?: boolean; icon?: IconName; badge?: string; /** A small picture, empty when there is none. Rows without this field have no place for one. */ picture?: string; /** The menu is done after this. */ closes?: boolean; select(): void; /** Where to go after choosing. */ page?: MenuPage; /** Small buttons at the end of the row. */ extras?: { icon: IconName; label: string; run(): void }[] }
+  | { kind: 'choice'; id: string; label: string; detail?: string; selected: boolean; busy?: boolean; icon?: IconName; badge?: string; /** A small picture, empty when there is none. Rows without this field have no place for one. */ picture?: string; /** What stands there without one. */ blank?: IconName; /** The menu is done after this. */ closes?: boolean; select(): void; /** Where to go after choosing. */ page?: MenuPage; /** Small buttons at the end of the row. */ extras?: { icon: IconName; label: string; run(): void }[] }
   | { kind: 'action'; id: string; label: string; value?: string; icon?: IconName; closes?: boolean; run(): void }
   | { kind: 'note'; id: string; text: string }
   /** The name of the rows that follow. */
@@ -32,11 +32,13 @@ export type MenuRow =
 export function menuTitle(player: Player, page: MenuPage): string {
   const l = player.labels;
   return { root: l.settings, quality: l.quality, speed: l.speed, subtitles: l.subtitles, audio: l.audio,
-    markers: l.markers, sleep: l.sleep, fit: l.fit, cast: l.cast, rotation: l.rotation, subtitleStyle: l.subtitleStyle, episodes: isSeries(player.getState().playlist) ? l.episodes : l.upNext, customise: l.customise, buttons: l.buttons, bookmarks: l.bookmarks, subtitleSearch: l.findSubtitles, subtitleLanguage: l.language }[page];
+    markers: l.markers, sleep: l.sleep, fit: l.fit, cast: l.cast, rotation: l.rotation, subtitleStyle: l.subtitleStyle, episodes: isSeries(player.getState().playlist) ? l.episodes : l.upNext, customise: l.customise, buttons: l.buttons, bookmarks: l.bookmarks, song: l.more, subtitleSearch: l.findSubtitles, subtitleLanguage: l.language }[page];
 }
-/** Where "back" goes from a page. */
-export const menuParent = (page: MenuPage): MenuPage =>
-  page === 'subtitleLanguage' ? 'subtitleSearch' : page === 'subtitleSearch' || page === 'subtitleStyle' ? 'subtitles' : 'root';
+/** Where "back" goes from a page. A song has a menu of its own, which its pages go back to when it was opened first. */
+export const menuParent = (page: MenuPage, opener: MenuPage = 'root'): MenuPage => {
+  const up: MenuPage = page === 'subtitleLanguage' ? 'subtitleSearch' : page === 'subtitleSearch' || page === 'subtitleStyle' ? 'subtitles' : 'root';
+  return opener === 'song' && up === 'root' && ['root', 'episodes', 'cast', 'audio', 'sleep'].includes(page) ? 'song' : up;
+};
 
 const series = new WeakMap<MediaItem[], boolean>();
 /** Whether a playlist is one show, rather than any videos. */
@@ -150,10 +152,29 @@ export function menuRows(player: Player, page: MenuPage): MenuRow[] {
           }))) : [{ kind: 'note', id: 'hint', text: l.noBookmarks } satisfies MenuRow]),
       ];
     }
+    case 'song': {
+      const { cover, waves } = player.config.audio, covers = ['disc', 'square', 'flower'] as const, tones = { ringtone: 'phone', notification: 'bell', alarm: 'clock' } as const;
+      return [
+        { kind: 'options', id: 'cover', icon: ({ disc: 'coverDisc', square: 'coverSquare', flower: 'coverFlower' } as const)[cover], label: l.lookOfCover, options: covers.map((x) => ({ label: l.covers[x], selected: x === cover })), pick: (i) => player.configure({ audio: { cover: covers[i] } }) },
+        { kind: 'toggle', id: 'waves', icon: 'bars', label: l.waves, on: waves, toggle: () => player.configure({ audio: { waves: !waves } }) },
+        ...(player.engine.music !== undefined && player.config.lyricsProvider ? [{ kind: 'action', id: 'lyrics', icon: 'lyrics', label: s.reading ? l.lookOfCover : l.lyrics, closes: true, run: () => player.setReading(!s.reading) } as MenuRow] : []),
+        ...(s.audioOnly && player.engine.setPicture && !player.engine.music && !s.item?.sound ? [{ kind: 'action', id: 'picture', icon: 'file', label: l.showPicture, closes: true, run: () => player.setAudioOnly(false) } as MenuRow] : []),
+        ...section('#useAs', l.useAs, player.canUseAsTone ? (['ringtone', 'notification', 'alarm'] as const).map((x): MenuRow => ({ kind: 'action', id: x, icon: tones[x], label: l.tones[x], closes: true, run: () => void player.useAs(x) })) : []),
+        ...section('#play', l.watching, [
+          ...(offersEpisodes(player) ? [{ kind: 'link', id: 'episodes', icon: 'list', page: 'episodes', label: l.upNext, value: `${s.index + 1} / ${s.playlist.length}` } as MenuRow] : []),
+          ...(offersCast(player) ? [{ kind: 'link', id: 'cast', icon: 'cast', page: 'cast', label: l.cast, value: s.cast.device ?? '' } as MenuRow] : []),
+          // With several songs it has a button beside the others.
+          ...(s.playlist.length < 2 ? [{ kind: 'toggle', id: 'repeat', icon: 'repeat', label: l.repeat, on: player.config.loop, toggle: () => player.configure({ loop: !player.config.loop }) } as MenuRow] : []),
+          ...(c.sleep ? [{ kind: 'link', id: 'sleep', icon: 'moon', page: 'sleep', label: l.sleep, value: s.sleep === null ? l.off : s.sleep === 'end' ? l.endOfVideo : fill(l.sleepLeft, player.sleepLeft ?? 0) } as MenuRow] : []),
+          ...(offersAudio(player) ? [{ kind: 'link', id: 'audio', icon: 'sliders', page: 'audio', label: l.sound, value: '' } as MenuRow] : []),
+          { kind: 'link', id: 'root', icon: 'settings', page: 'root', label: l.settings, value: '' },
+        ]),
+      ];
+    }
     case 'episodes':
       return s.playlist.map((item, i): MenuRow => ({
         kind: 'choice', id: String(i), label: item.title ?? `${i + 1}`, selected: i === s.index, detail: i === s.index ? l.nowPlaying : item.subtitle,
-        picture: item.picture ?? item.poster ?? '', closes: true, select: () => { if (i !== player.getState().index) player.goTo(i); },
+        picture: item.picture ?? item.poster ?? '', blank: item.sound ? 'audio' : 'file', closes: true, select: () => { if (i !== player.getState().index) player.goTo(i); },
       }));
     case 'quality':
       return [

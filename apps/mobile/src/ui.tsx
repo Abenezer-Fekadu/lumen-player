@@ -5,6 +5,7 @@ import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { icons as playerIcons, Still, type HistoryEntry } from '@lumen-player/react-native';
+import { SnowCap } from './season';
 import { c, themed, tint } from './theme';
 
 
@@ -23,7 +24,6 @@ const icons = {
   up: 'M12.700 6.300a1 1 0 0 0-1.400 0l-6 6a1 1 0 0 0 1.400 1.400L12 8.400l5.300 5.300a1 1 0 0 0 1.400-1.400z',
   down: 'M12.700 17.700a1 1 0 0 1-1.400 0l-6-6a1 1 0 0 1 1.400-1.400l5.300 5.300 5.300-5.300a1 1 0 0 1 1.400 1.400z',
   edit: 'M4 20a1 1 0 0 0 1 1h3.200a2 2 0 0 0 1.400-.6L20.300 9.700a2.400 2.400 0 0 0 0-3.400l-2.600-2.600a2.400 2.400 0 0 0-3.400 0L3.600 14.400A2 2 0 0 0 3 15.800V20zm11-13.600 2.600 2.600-9.600 9.600H5v-2.600z',
-  shuffle: 'M17.300 3.300a1 1 0 0 1 1.400 0l2.600 2.600a1 1 0 0 1 0 1.400l-2.600 2.600a1 1 0 0 1-1.400-1.400l.9-.9H16.500a2 2 0 0 0-1.600.8l-5 6.700A4 4 0 0 1 6.700 17H4a1 1 0 0 1 0-2h2.700a2 2 0 0 0 1.600-.8l5-6.700a4 4 0 0 1 3.200-1.900h1.700l-.9-.9a1 1 0 0 1 0-1.400zM4 5.600h2.700a4 4 0 0 1 3.200 1.600l.5.700-1.200 1.600-.9-1.100a2 2 0 0 0-1.600-.8H4a1 1 0 0 1 0-2zm13.300 7.700a1 1 0 0 1 1.400 0l2.600 2.600a1 1 0 0 1 0 1.400l-2.600 2.600a1 1 0 0 1-1.400-1.400l.9-.9h-1.700a4 4 0 0 1-3.200-1.600l-.5-.7 1.200-1.600.9 1.100a2 2 0 0 0 1.600.8h1.700l-.9-.9a1 1 0 0 1 0-1.400z',
   calendar: 'M8 2a1 1 0 0 0-1 1v1H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h12a3 3 0 0 0 3-3V7a3 3 0 0 0-3-3h-1V3a1 1 0 1 0-2 0v1H9V3a1 1 0 0 0-1-1zM5 10h14v8a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z',
   disk: 'M6 3a2 2 0 0 0-1.900 1.400L2.200 11A5 5 0 0 0 2 12.500V17a4 4 0 0 0 4 4h12a4 4 0 0 0 4-4v-4.500a5 5 0 0 0-.2-1.500l-1.900-6.600A2 2 0 0 0 18 3zm0 2h12l1.700 6H4.300zM4 13h16v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zm13 2a1 1 0 1 0 0 2 1 1 0 0 0 0-2z',
   frame: 'M5 3a2 2 0 0 0-2 2v3a1 1 0 0 0 2 0V5h3a1 1 0 0 0 0-2zm11 0a1 1 0 1 0 0 2h3v3a1 1 0 1 0 2 0V5a2 2 0 0 0-2-2zM4 15a1 1 0 0 0-1 1v3a2 2 0 0 0 2 2h3a1 1 0 1 0 0-2H5v-3a1 1 0 0 0-1-1zm16 0a1 1 0 0 0-1 1v3h-3a1 1 0 1 0 0 2h3a2 2 0 0 0 2-2v-3a1 1 0 0 0-1-1z',
@@ -325,6 +325,7 @@ export function TabBar({ tab, onTab }: { tab: Tab; onTab: (t: Tab) => void }) {
   const pad = useSafeAreaInsets();
   return (
     <View accessibilityRole="tablist" style={[ui.tabs, { paddingBottom: pad.bottom, paddingLeft: pad.left, paddingRight: pad.right }]}>
+      <SnowCap />
       {tabs.map(([id, label, icon]) => (
         <Pressable key={id} accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected: tab === id }} onPress={() => onTab(id)} style={ui.tab}>
           {/* Always there and only faded in: a background that comes later loses its round corners on Android. */}

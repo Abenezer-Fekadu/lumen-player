@@ -1,5 +1,5 @@
 // The web build is only for working on the interface without a phone, so it shows made-up files.
-import { toLibrary, type Details, type Entry, type Found, type Library, type Listing, type Near, type Place } from './model';
+import { toLibrary, toSongs, type Details, type Entry, type Found, type Library, type Listing, type Near, type Place } from './model';
 
 const day = 86_400_000, now = Date.now();
 // The same shape as Android gives, including two folders with one name and a video in no folder.
@@ -20,6 +20,16 @@ for (const v of videos) { v.uri = '/media/clip.mp4'; v.thumb = `/media/thumb${Nu
 export type Access = 'granted' | 'ask' | 'settings';
 export const access = async (_ask: boolean): Promise<Access> => 'granted';
 export const openSettings = () => {};
+export const hasSongs = true;
+let worn = 'black';
+export const appIcon = (): string | null => worn;
+export const setAppIcon = (name: string) => { worn = name; };
+export const songAccess = access;
+const tunes = toSongs([['Tizita', 'Mulatu', 214], ['Yekermo Sew', 'Mulatu', 245], ['Morning Rain', '', 187], ['Blue Nile', 'Selam', 301]].map(([title, artist, duration], i) => ({
+  uri: `song${i}`, name: `${title as string}.mp3`, title: title as string, artist: artist as string, duration: duration as number, modified: now - i * day, size: (duration as number) * 24_000, path: `/storage/emulated/0/Music/${title as string}.mp3`, folder: 'Music',
+})));
+tunes.forEach((x, i) => { x.uri = '/media/Someone%20-%20Hello.mp3'; x.thumb = i % 2 ? '' : `/media/thumb${i + 1}.jpg`; });
+export const songs = async () => tunes.filter((x) => !gone.has(x.id));
 let shown: { count: number; library: Library } = { count: 0, library: { videos, albums, inside } };
 export const library = async (): Promise<Library> => {
   if (gone.size !== shown.count) { const left = toLibrary(list.filter((f) => !gone.has(`media:${f.uri}`))); for (const v of left.videos) Object.assign(v, { uri: '/media/clip.mp4', thumb: videos.find((x) => x.id === v.id)!.thumb }); shown = { count: gone.size, library: left }; }

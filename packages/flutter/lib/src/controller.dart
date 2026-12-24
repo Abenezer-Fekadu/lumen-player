@@ -43,6 +43,7 @@ class LumenController extends ChangeNotifier {
     this.pickAudio,
     this.saveSubtitles,
     this.saveSnapshot,
+    this.songActions = const [],
   }) : _config = config,
        _fit = config.fit,
        _muted = config.muted {
@@ -63,6 +64,9 @@ class LumenController extends ChangeNotifier {
 
   /// Turns on searching for subtitles in the menu, for example [OpenSubtitles].
   final SubtitleProvider? subtitleProvider;
+
+  /// Your own entries in the menu of a song, such as casting it or making it a ringtone.
+  final List<LumenSongAction> songActions;
 
   /// These add menu entries for the viewer's own files. The player has no file picker of its own.
   final Future<List<TextTrack>> Function()? pickSubtitles;
@@ -248,7 +252,10 @@ class LumenController extends ChangeNotifier {
     final token = ++_token;
     final previous = _video;
     _reset();
-    _playlist = List.unmodifiable(items);
+    if (!identical(items, _playlist)) {
+      _playlist = List.unmodifiable(items);
+      _ordered = null;
+    }
     _index = index.clamp(0, items.length - 1);
     _item = _playlist[_index];
     _status = LumenStatus.loading;
@@ -342,6 +349,7 @@ class LumenController extends ChangeNotifier {
     final previous = _video;
     _reset();
     _playlist = const [];
+    _ordered = null;
     _index = -1;
     _item = null;
     _status = LumenStatus.idle;
@@ -629,6 +637,57 @@ class LumenController extends ChangeNotifier {
   void setAutoSkip(bool on) {
     _autoSkipChoice = on;
     _skipped = marker.value;
+    notifyListeners();
+  }
+
+  LumenCover? _coverChoice;
+
+  /// How the cover of a song looks. The viewer's own choice wins over [LumenAudio.cover].
+  LumenCover get cover => _coverChoice ?? _config.audio.cover;
+  set cover(LumenCover value) {
+    _coverChoice = value;
+    notifyListeners();
+  }
+
+  bool? _loopChoice;
+
+  /// Plays the same item again and again. The viewer's own choice wins over [LumenConfig.loop].
+  bool get loop => _loopChoice ?? _config.loop;
+  set loop(bool value) {
+    _loopChoice = value;
+    notifyListeners();
+  }
+
+  /// Sound without a picture. While loading, the name of the file tells.
+  bool get isAudio {
+    final item = _item, video = _video;
+    if (item == null) return false;
+    if (_status == LumenStatus.ready && video != null) return video.value.size.isEmpty;
+    return item.isAudio;
+  }
+
+  /// The list as it was, while it is shuffled.
+  List<MediaItem>? _ordered;
+  bool get shuffled => _ordered != null;
+
+  /// Mixes what comes after the present item, or puts everything back in order. What plays goes on playing.
+  set shuffled(bool on) {
+    if (_index < 0 || on == shuffled) return;
+    final now = _playlist[_index];
+    if (on) {
+      _ordered = _playlist;
+      _playlist = List.unmodifiable([
+        now,
+        ...[..._playlist]
+          ..removeAt(_index)
+          ..shuffle(),
+      ]);
+      _index = 0;
+    } else {
+      _playlist = _ordered!;
+      _ordered = null;
+      _index = math.max(0, _playlist.indexWhere((x) => identical(x, now)));
+    }
     notifyListeners();
   }
 
@@ -1013,7 +1072,7 @@ class LumenController extends ChangeNotifier {
       _wantsPlay = false;
       notifyListeners();
       poke();
-    } else if (_config.loop) {
+    } else if (loop) {
       unawaited(seek(Duration.zero).then((_) => play()));
     } else if (_config.autoNext && hasNext) {
       next();

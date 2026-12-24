@@ -1,5 +1,19 @@
 [
   {
+    "version": "0.6.0",
+    "lines": [
+      "Audio channels: \"Left ear only\" and \"Right ear only\" now really silence the other ear. Before, the same sound went to both ears, so on earphones hardly anything changed. Songs recorded in mono follow the choice too. Playing one side of a recording in both ears is a choice of its own.",
+      "The music screen is new: the cover as a record, a rounded square or a flower, with strokes all around its edge that move with the music, and stay visible in quiet parts. The record and the flower turn while it plays, and everything comes to rest when it stops. The background moves slowly in the colours of the cover, or in colours that suit the kind of music.",
+      "Music has a list of its own next to Videos. A song plays with all the others after it, and you can see that list, jump to a song, shuffle and repeat.",
+      "The music screen shows only what you need: shuffle, back, play, next, repeat and the list of songs. Everything else is in one menu: the cover, lyrics, sleep timer, casting to a TV, the sound settings, and using the song as ringtone, notification or alarm sound. The file menu in the list sets a ringtone too.",
+      "Pictures taken out of a video look like real covers on the music screen: without black bars, on the part where something is to be seen, and with more light and colour when the picture is dark or dull.",
+      "Christmas in the app: snow, a string of lights and snow on the bottom bar, from 1 December to 7 January. Never over a video. Settings, Appearance turns it off, or keeps it all year.",
+      "App icon: choose between Classic, Gold, Aurora and Pearl under Settings, Appearance.",
+      "Fixed: the play button could show \"watch again\" or \"paused\" right after opening a file on a slow phone, while it was playing.",
+      "The web and desktop players have the music screen, with shuffle and repeat. So does the Flutter package."
+    ]
+  },
+  {
     "version": "0.5.0",
     "lines": [
       "Bookmarks: save a moment, give it a name, and go back to it from the list or the timeline. The History tab has a page with the bookmarks of all videos. Hold the bookmark button to save a moment at once.",

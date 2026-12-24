@@ -1,7 +1,10 @@
 package app.lumen.library
 
+import android.content.ComponentName
 import android.content.ContentUris
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.database.Cursor
 import android.net.Uri
 import android.os.Build
@@ -27,6 +30,7 @@ class LibraryModule : Module() {
     Name("LumenLibrary")
 
     AsyncFunction("videos") Coroutine { -> withContext(Dispatchers.IO) { videos() } }
+    AsyncFunction("songs") Coroutine { -> withContext(Dispatchers.IO) { songs() } }
     AsyncFunction("remove") Coroutine { uri: String -> withContext(Dispatchers.IO) { remove(Uri.parse(uri)) } }
     // Null where Android has no such switch.
     Function("canManage") { if (Build.VERSION.SDK_INT >= 31) MediaStore.canManageMedia(appContext.reactContext ?: throw Exceptions.ReactContextLost()) else null }
@@ -46,7 +50,31 @@ class LibraryModule : Module() {
       if (Build.VERSION.SDK_INT >= 31) appContext.currentActivity?.let { it.startActivity(Intent(Settings.ACTION_REQUEST_MANAGE_MEDIA, Uri.parse("package:${it.packageName}"))) }
       Unit
     }
+    Function("icon") { icons.firstOrNull { isOn(it) } ?: icons[0] }
+    Function("setIcon") { name: String -> setIcon(name) }
     AsyncFunction("list") Coroutine { folder: String -> withContext(Dispatchers.IO) { list(Uri.parse(folder)) } }
+  }
+
+  // ---- the icon of the app: one alias of the main activity for each, see plugins/icons.js ----
+  private val icons = listOf("black", "gold", "aurora", "pearl")
+  private val context: Context
+    get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+
+  private fun alias(name: String) = ComponentName(context, "${context.packageName}.Icon_$name")
+
+  private fun isOn(name: String) = when (context.packageManager.getComponentEnabledSetting(alias(name))) {
+    PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
+    PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> name == icons[0]
+    else -> false
+  }
+
+  private fun setIcon(name: String) {
+    require(name in icons)
+    // The new one first: an app without any entry would vanish from the home screen.
+    for (icon in listOf(name) + (icons - name)) {
+      val state = if (icon == name) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+      if (isOn(icon) != (icon == name)) context.packageManager.setComponentEnabledSetting(alias(icon), state, PackageManager.DONT_KILL_APP)
+    }
   }
 
   private fun remove(uri: Uri): Boolean {
@@ -72,6 +100,38 @@ class LibraryModule : Module() {
             .put("modified", it.getLong(3) * 1000)
             .put("width", it.getInt(4))
             .put("height", it.getInt(5))
+            .put("size", it.getLong(6))
+            .put("path", it.text(7))
+            .put("folder", it.text(8))
+        )
+      }
+    } ?: throw IllegalStateException("The media library did not answer")
+    return found.toString()
+  }
+
+  /** Music and recordings, by name. Ringtones and the like are left out, and so are clips of a few seconds, such as voice messages. */
+  @Suppress("DEPRECATION")
+  private fun songs(): String {
+    val columns = arrayOf(
+      MediaStore.Audio.Media._ID, MediaStore.Audio.Media.DISPLAY_NAME, MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.DATE_MODIFIED,
+      MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.SIZE, MediaStore.Audio.Media.DATA, MediaStore.Audio.Media.BUCKET_ID
+    )
+    val store = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+    val found = JSONArray()
+    resolver.query(
+      store, columns,
+      "${MediaStore.Audio.Media.IS_RINGTONE} = 0 AND ${MediaStore.Audio.Media.IS_NOTIFICATION} = 0 AND ${MediaStore.Audio.Media.IS_ALARM} = 0 AND (${MediaStore.Audio.Media.DURATION} IS NULL OR ${MediaStore.Audio.Media.DURATION} >= 10000)",
+      null, "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE"
+    )?.use {
+      while (it.moveToNext()) {
+        found.put(
+          JSONObject()
+            .put("uri", ContentUris.withAppendedId(store, it.getLong(0)).toString())
+            .put("name", it.text(1))
+            .put("duration", it.getLong(2) / 1000.0)
+            .put("modified", it.getLong(3) * 1000)
+            .put("title", it.text(4))
+            .put("artist", it.text(5).takeUnless { a -> a == MediaStore.UNKNOWN_STRING }.orEmpty())
             .put("size", it.getLong(6))
             .put("path", it.text(7))
             .put("folder", it.text(8))

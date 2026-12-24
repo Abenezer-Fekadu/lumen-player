@@ -4,7 +4,7 @@ import { Album, Asset, AssetField, getPermissionsAsync, MediaType, Query, reques
 import { isAvailableAsync, shareAsync } from 'expo-sharing';
 import { requireNativeModule } from 'expo';
 import { Linking, PermissionsAndroid, Platform } from 'react-native';
-import { byName, isAudio, isVideo, toLibrary, type Details, type Entry, type Found, type Library, type Listing, type Near, type Place } from './model';
+import { byName, isAudio, isVideo, toLibrary, toSongs, type Details, type Entry, type Found, type FoundSong, type Library, type Listing, type Near, type Place } from './model';
 
 // Everything that asks the phone. `device.web.ts` stands in for it when the interface is opened in a browser.
 
@@ -14,6 +14,24 @@ export async function access(ask: boolean): Promise<Access> {
   if (!p.granted && ask && p.canAskAgain) p = await requestPermissionsAsync(false, ['video']);
   return p.granted ? 'granted' : p.canAskAgain ? 'ask' : 'settings';
 }
+/** Looks of the app icon. Null where it cannot be changed. */
+export const appIcon = (): string | null => android?.icon() ?? null;
+export const setAppIcon = (name: string) => android?.setIcon(name);
+/** Music needs a permission of its own, and is only listed on Android: iPhones keep theirs from apps. */
+export const hasSongs = Platform.OS === 'android';
+export async function songAccess(ask: boolean): Promise<Access> {
+  let p = await getPermissionsAsync(false, ['audio']);
+  if (!p.granted && ask && p.canAskAgain) p = await requestPermissionsAsync(false, ['audio']);
+  return p.granted ? 'granted' : p.canAskAgain ? 'ask' : 'settings';
+}
+let lastSongs: { text: string; songs: Entry[] } | null = null;
+/** Every song on the phone, by name. The same list again when nothing changed. */
+export async function songs(): Promise<Entry[]> {
+  if (!android) return [];
+  const text = await android.songs();
+  if (text !== lastSongs?.text) lastSongs = { text, songs: toSongs(JSON.parse(text) as FoundSong[]) };
+  return lastSongs.songs;
+}
 export const openSettings = () => void Linking.openSettings();
 
 const entry = (a: AssetMetadata): Entry => ({
@@ -22,7 +40,7 @@ const entry = (a: AssetMetadata): Entry => ({
 });
 const videos = () => new Query().eq(AssetField.MEDIA_TYPE, MediaType.VIDEO).orderBy({ key: AssetField.MODIFICATION_TIME, ascending: false });
 
-const android = Platform.OS === 'android' ? requireNativeModule<{ videos(): Promise<string>; list(folder: string): Promise<string>; remove(uri: string): Promise<boolean>; canManage(): boolean | null; askManage(): void; bars(light: boolean): void }>('LumenLibrary') : null;
+const android = Platform.OS === 'android' ? requireNativeModule<{ videos(): Promise<string>; songs(): Promise<string>; icon(): string; setIcon(name: string): void; list(folder: string): Promise<string>; remove(uri: string): Promise<boolean>; canManage(): boolean | null; askManage(): void; bars(light: boolean): void }>('LumenLibrary') : null;
 let last: { text: string; library: Library } | null = null;
 /** Every video on the phone and the folders they are in. Gives the same object again when nothing changed. */
 export async function library(): Promise<Library> {
@@ -66,7 +84,7 @@ export async function remove(e: Entry): Promise<boolean> {
     return android.remove(e.id.slice(6));
   }
   try { await new Asset(e.id.slice(6)).delete(); } catch { /* it was refused, which the next line finds out */ }
-  if (android) return !(JSON.parse(await android.videos()) as Found[]).some((f) => f.uri === e.id.slice(6));
+  if (android) return ![...(JSON.parse(await android.videos()) as Found[]), ...(isAudio(e.name) ? (JSON.parse(await android.songs()) as FoundSong[]) : [])].some((f) => f.uri === e.id.slice(6));
   try { await new Asset(e.id.slice(6)).getFilename(); return false; } catch { return true; }
 }
 /** Android asks once more before a file goes. From version 12 on, the viewer can turn that off for this app. */

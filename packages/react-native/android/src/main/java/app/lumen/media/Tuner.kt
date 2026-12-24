@@ -43,7 +43,7 @@ class Tuner(private val exo: ExoPlayer) : Player.Listener {
   private var louder: LoudnessEnhancer? = null
   private var level: AudioEffect? = null
 
-  private val channels = Channels()
+  val channels = Channels()
 
   // Before the first sound, as the chain is only read when a sound begins.
   init { exo.addListener(this); insert(exo, channels) }

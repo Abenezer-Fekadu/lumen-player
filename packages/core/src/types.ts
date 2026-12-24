@@ -45,6 +45,8 @@ export interface MediaItem {
   id?: string;
   /** Detected from the URL when omitted. */
   type?: SourceType;
+  /** It is known to be sound without a picture, whatever its address looks like. The screen for music then shows from the start. */
+  sound?: boolean;
   title?: string;
   subtitle?: string;
   poster?: string;
@@ -163,6 +165,9 @@ export interface AudioCompanion {
 }
 
 /** Implement this to add a playback backend (libVLC, Shaka, Cast, ...). */
+/** Sounds of the phone that a song can become. */
+export type Tone = 'ringtone' | 'notification' | 'alarm';
+
 export interface MediaEngine {
   readonly name: string;
   readonly features: EngineFeatures;
@@ -190,6 +195,10 @@ export interface MediaEngine {
   snapshot?(name: string): Promise<void>;
   /** Without a picture nothing is decoded for it, which saves battery. */
   setPicture?(on: boolean): void;
+  /** What is open is a song: sound without a picture of its own. */
+  readonly music?: boolean;
+  /** Makes the open song a sound of the phone. `asking` calls when the viewer has to allow that first. */
+  setTone?(kind: Tone, asking: () => void): Promise<boolean>;
   /** The `audio` options about how it sounds do something here. */
   readonly tunes?: boolean;
   getBrightness?(): Promise<number>;
@@ -296,6 +305,10 @@ export interface PlayerState extends EngineState {
   fit: Fit;
   /** Only the sound plays. */
   audioOnly: boolean;
+  /** What comes next is in no order. */
+  shuffled: boolean;
+  /** The words of the song stand in place of its cover. */
+  reading: boolean;
   cast: CastState;
   /** Selected quality id, or `null` for automatic. */
   qualityId: string | null;
