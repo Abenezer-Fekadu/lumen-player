@@ -487,6 +487,21 @@ void main() {
     await finish(t, c);
   });
 
+  testWidgets('leaves no trace of something private', (t) async {
+    final storage = MemoryStorage(), c = await start(t, storage: storage);
+    storage.data.clear();
+    await c.open(MediaItem.fromJson(const {'src': 'https://x/secret.mp4', 'id': 'secret', 'title': 'Secret', 'private': true}));
+    await wait(t, 2);
+    expect([c.incognito, c.canFavourite], [true, false]);
+    await c.seek(const Duration(seconds: 40));
+    await wait(t, 2);
+    await c.pause();
+    await wait(t, 2);
+    expect(await c.history(), isEmpty);
+    expect('${storage.data}'.toLowerCase(), isNot(contains('secret')));
+    await finish(t, c);
+  });
+
   testWidgets('remembers what got a heart', (t) async {
     final storage = MemoryStorage(), c = await start(t, storage: storage);
     expect(c.isFavourite, isFalse);

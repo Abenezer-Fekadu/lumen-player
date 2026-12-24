@@ -684,7 +684,7 @@ class LumenController extends ChangeNotifier {
     _markers = findMarkers(item, duration, marks);
     double? s(Duration? d) => d == null ? null : d.inMilliseconds / 1000;
     final json = jsonEncode({'introStart': ?s(marks.introStart), 'introEnd': ?s(marks.introEnd), 'outro': ?s(marks.outro)});
-    if (_config.incognito) return;
+    if (incognito) return;
     unawaited(_store((x) => marks.isEmpty ? x.remove(_marksKey(item)) : x.set(_marksKey(item), json)));
     // Do not jump away from the moment that was just marked.
     _skipped = _markers.where((m) => _now >= m.start && _now <= m.end).firstOrNull;
@@ -866,7 +866,7 @@ class LumenController extends ChangeNotifier {
           if (e['item'] != _id(item) || e['label'] != track.label) e,
       ];
       all.insert(0, {'item': _id(item), 'label': track.label, 'language': track.language, 'content': track.content});
-      if (!_config.incognito) await _store((s) => s.set('lumen:subs', jsonEncode(all.take(20).toList())));
+      if (!incognito) await _store((s) => s.set('lumen:subs', jsonEncode(all.take(20).toList())));
     } catch (e) {
       problem = e is SubtitleException ? e.problem : SubtitleProblem.network;
     }
@@ -952,7 +952,7 @@ class LumenController extends ChangeNotifier {
 
   void _note(MediaItem item, Duration at, Duration total, {bool finished = false}) {
     // Opening something by mistake is not watching it.
-    if (!_config.rememberHistory || _config.incognito || storage == null || (!finished && at.inSeconds < 5)) return;
+    if (!_config.rememberHistory || _config.incognito || item.private || storage == null || (!finished && at.inSeconds < 5)) return;
     final e = HistoryEntry(
       key: _id(item),
       time: at,
@@ -973,8 +973,11 @@ class LumenController extends ChangeNotifier {
   bool get isFavourite => _favourite;
   bool _favourite = false;
 
+  /// Nothing about what plays is written down: the viewer wants that, or it is private.
+  bool get incognito => _config.incognito || (_item?.private ?? false);
+
   /// Hearts are remembered, so there are none without [storage] or in incognito mode.
-  bool get canFavourite => storage != null && !_config.incognito && _item != null;
+  bool get canFavourite => storage != null && !incognito && _item != null;
   void toggleFavourite() {
     if (canFavourite) unawaited(setFavourite(_item!, !_favourite));
   }
@@ -1237,7 +1240,7 @@ class LumenController extends ChangeNotifier {
     final item = _item!;
     _endHandled = true;
     if (repeats) return unawaited(seek(_partStart!).then((_) => play()));
-    if (!_config.incognito) unawaited(_store((s) => s.remove(_key(item))));
+    if (!_config.incognito && !item.private) unawaited(_store((s) => s.remove(_key(item))));
     _note(item, duration, duration, finished: true);
     _syncSound();
     onEnded?.call(item);
@@ -1346,7 +1349,7 @@ class LumenController extends ChangeNotifier {
     _lastSaved = v.position;
     onProgress?.call(item, v.position, v.duration);
     if (v.position.inSeconds >= 5) _note(item, v.position, v.duration, finished: v.position >= v.duration * 0.95);
-    if (!_config.rememberPosition || _config.incognito) return;
+    if (!_config.rememberPosition || incognito) return;
     final worth = v.position.inSeconds >= 10 && v.position < v.duration * 0.95;
     unawaited(_store((s) => worth ? s.set(_key(item), '${v.position.inSeconds}') : s.remove(_key(item))));
   }

@@ -2,6 +2,12 @@
 
 The part for a version becomes the text of its release, which the app shows before it updates. The app carries all of it too: run `node tools/notes.mjs` after a change.
 
+## 0.10.0
+
+- Private folder: choose "Move to the private folder" in the menu of a video or song. You find it again under Folders. It disappears from your lists, your gallery and other apps, and opens only with your fingerprint, face or the lock of your phone. It leaves no history, and the lock screen only says "Private video". "Move back" puts it where it was. Move your files back before you ever remove Lumen, because they live inside the app.
+- Play from your computer: the Network tab finds computers and media servers on your Wi-Fi, such as shared folders of Windows, Mac or Linux, and Plex or Jellyfin with DLNA. Browse them like folders on the phone, with subtitles, and go on where you stopped. Passwords are encrypted on your phone.
+- Music in the car: Android Auto shows your songs, favourites, playlists, artists and albums, also while the app is closed. Say "play Tizita on Lumen", shuffle, or press play to go on with the last song. Lumen does not come from the Play Store, so first turn on "Unknown sources" in the developer settings of Android Auto.
+
 ## 0.9.0
 
 - Two subtitles at once, such as Amharic with English under it: in the subtitles menu, choose "Second subtitles". It has a colour of its own in the settings, and the same two languages come back with the next video. Both have to be files or found with "Find subtitles", because a video shows only one of those inside it.

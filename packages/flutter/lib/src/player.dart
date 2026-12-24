@@ -373,7 +373,7 @@ class _Controls extends StatelessWidget {
                   ),
                 ),
               ),
-              if (cfg.incognito)
+              if (c.incognito)
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                   child: Icon(Icons.visibility_off_rounded, size: 20 * t.scale, color: t.accent, semanticLabel: cfg.label('incognito')),

@@ -169,6 +169,7 @@ class MediaItem {
     this.chapters = const [],
     this.markers,
     this.startTime,
+    this.private = false,
   });
 
   /// Reads the same JSON as the web and React Native players.
@@ -196,8 +197,12 @@ class MediaItem {
               (m) => SkipMarker(MarkerKind.values.byName(m['kind'] as String), seconds(m['start'] as num), seconds(m['end'] as num)),
             ),
       startTime: j['startTime'] == null ? null : seconds(j['startTime'] as num),
+      private: j['private'] as bool? ?? false,
     );
   }
+
+  /// Plays as if incognito mode were on: it leaves no history.
+  final bool private;
 
   /// `https://…`, `file://…`, `content://…`, `asset:path/in/bundle`, or a plain file path.
   final String src;

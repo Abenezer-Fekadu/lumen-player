@@ -92,6 +92,7 @@ The packages are not published. Install them from this workspace, or publish the
   ref: '…',                                               // whatever your app needs to open it again from the history
   thumbnails: 'storyboard.vtt',                           // a sheet of seek previews; not needed for plain files. Web and React Native
   drm: { type: 'widevine', licenseServer: '…' },          // web and React Native
+  private: true,                                          // plays as in incognito mode: no history, and the lock screen does not name it
 }
 ```
 
@@ -138,6 +139,9 @@ All are optional and can be changed while playing with `player.configure({ … }
 - **Favourites**: a heart on the music screen and in the menus. `player.toggleFavourite()`, `setFavourite(item, on)` and `await player.favourites()` do the same from your app, and `getState().favourite` is about the present item. Needs `storage`; turn it off with `controls.favourites`.
 - **Year in music**: with `remember: { plays: true }`, songs (items with `sound`) and the time they are heard are counted on the device. `await player.listened(2026)` gives hours, top songs, top artists, months and hours of the day.
 - **Home screen widget** (Android, React Native): what plays, with its cover and buttons. Declare the receiver `app.lumen.media.LumenWidget` in your manifest, as `apps/mobile/plugins/widget.js` does, and see `widget` in `@lumen-player/react-native` for its colours and for going on after the app was closed.
+- **Computers and media servers at home** (Android, React Native): `homeNetwork` looks for them (`search()`), says what a typed address is (`look(address)`), lists folders (`list(home, path)`) and gives the player an address for a file (`address(home, path)`), which only works inside the app. Where to keep the passwords is up to your app; Lumen's own app encrypts them with a key of the phone. If your app forbids `http` links, allow them for `127.0.0.1`.
+- **Android Auto** (React Native): drivers look through the music on the phone, also by voice, with the app closed too. Declare the service `app.lumen.media.CarService` as `apps/mobile/plugins/car.js` does, and pass favourites and playlists with `car.keep(shelves, hiddenFolders)`. Without that declaration nothing changes.
+- **Private items**: `private: true` on a media item plays it as in incognito mode. The app builds its private folder on it.
 - **Lyrics as a picture** (Android, React Native): viewers pick up to six lines and share them.
 - **Bookmarks**: viewers save moments of a video, name them, and find them on the timeline. `player.addBookmark(time?, name?)`, `removeBookmark(time)` and `nameBookmark(time, name)` do the same, `getState().bookmarks` has those of the present video and `await player.allBookmarks()` those of all. Turn it off with `controls.bookmarks`.
 - **Repeat a part**: `player.markPart('start' | 'end', time?)`, `movePart('end', 0.5)`, `setPartRate(0.5)` and `clearPart()`, or the menu. `getState().part` has both ends. Off with `controls.part: false`. In React Native on Android `player.shareClip()` makes a file of that part and opens the share sheet;
@@ -187,7 +191,9 @@ H.264, HEVC and AV1 differ by device: a format without hardware support uses muc
 - **iPhone browsers** can only go full screen with Apple's own controls.
 - **Brightness** on web dims the picture only. A browser cannot change the screen. The volume slider sets the phone's media volume on Android with React Native. Elsewhere it changes the player's own volume, up to the level set on the device.
 - **Separate audio files** are played by a second player and kept in step with the picture, which uses more battery than a track inside the video.
-- **The Network tab** plays links. It does not browse shared folders (SMB, DLNA).
+- **Computers at home** (Android, React Native): shared folders over SMB 2, which Windows, macOS and Samba speak, and DLNA media servers. The old SMB 1 is not supported, nor folders that insist on encryption. Nothing is ever written there. SMB has been tested against Samba and DLNA against MiniDLNA, not against Windows or a Mac.
+- **Android Auto** (React Native) has been tested with a program that asks as a car does, not in a car. Android Auto shows apps that do not come from the Play Store only after "Unknown sources" is turned on in its developer settings. What the car plays by itself is not in the history.
+- **Private files** live inside the app. They are gone when the app is removed, unless it is told to keep its data, and are not in backups.
 - **Quality choice on React Native** is an upper limit, not an exact pick.
 - **Casting** has been tested against a simulated TV only, not against a real Chromecast or television.
 - **Ringtones** can be set on Android only, from files on the phone. An app using the React Native package needs the permission `android.permission.WRITE_SETTINGS`, which the viewer allows on a page of the system.
