@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import app from '../app.json';
 import notes from '../src/notes.json';
-import { linesOf, newer, pointOf, read as readAll, type Answer } from '../src/release';
+import { between, datesOf, linesOf, newer, pointOf, read as readAll, type Answer } from '../src/release';
 
 const read = (a: Answer, mine: string) => readAll([a], mine);
 const hash = 'a'.repeat(64);
@@ -29,6 +29,12 @@ describe('updates', () => {
     expect(readAll(list, '1.9.0')?.news.map((n) => n.version)).toEqual(['1.10.0', '1.9.1']);
     // One without an app cannot be offered, nor what it changed.
     expect(readAll([answer({ tag_name: 'v2.0.0', assets: [] }), ...list], '1.9.0')).toMatchObject({ version: '1.10.0', news: [{ version: '1.10.0' }, { version: '1.9.1' }] });
+  });
+  it('tells what an update changed, and when versions came out', () => {
+    const list = ['1.3.0', '1.2.0', '1.1.0', '1.0.0'].map((version) => ({ version, lines: [] }));
+    expect(between(list, '1.0.0', '1.2.0').map((n) => n.version)).toEqual(['1.2.0', '1.1.0']);
+    expect(between(list, '1.2.0', '1.2.0')).toEqual([]);
+    expect(datesOf([answer({ published_at: '2026-12-25T06:00:00Z' }), answer({ tag_name: 'v1.0.0' })])).toEqual({ '1.10.0': '2026-12-25T06:00:00Z' });
   });
   it('tells what is bold', () => {
     expect(pointOf('**Repeat a part:** choose **Start here** twice.')).toEqual({ lead: 'Repeat a part', rest: [{ text: 'Choose ', bold: false }, { text: 'Start here', bold: true }, { text: ' twice.', bold: false }] });

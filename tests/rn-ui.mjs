@@ -295,12 +295,13 @@ try {
   await page.getByRole('button', { name: 'About' }).click();
   await page.getByText(/^Version \d+\.\d+\.\d+$/).waitFor();
   await shot('about');
+  await page.getByRole('link', { name: 'Privacy policy' }).waitFor();
   await page.getByRole('button', { name: 'Libraries', exact: true }).click();
   await page.getByText('AndroidX Media3 (ExoPlayer)').waitFor(); await page.waitForTimeout(300);
   await shot('libraries');
   await page.getByLabel('Close').last().click();
-  await page.getByRole('button', { name: 'What is new' }).click();
-  await page.getByText(/^Version \d+\.\d+\.\d+, installed$/).waitFor();
+  await page.getByRole('button', { name: 'Release notes' }).click();
+  await page.getByText('Installed', { exact: true }).last().waitFor();
   await shot('news');
   await back(); // to About
   await page.getByRole('button', { name: 'Libraries', exact: true }).waitFor();

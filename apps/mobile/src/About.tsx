@@ -7,6 +7,7 @@ import { c, Card, Glyph, Sheet, Tile, Toggle, ui, type Icon } from './ui';
 import { updatable, version, type Updates } from './updates';
 
 const HOME = 'https://github.com/Abenezer-Fekadu/lumen-player';
+const PRIVACY = 'https://lumen-hoshi-web.vercel.app/lumen/privacy/';
 const open = (url: string) => void Linking.openURL(url).catch(() => {});
 
 /** What this app is made with, and the licence of each. */
@@ -30,12 +31,12 @@ function device(): [string, string][] {
   return [['Plays in', 'This browser']];
 }
 
-export function About({ updates, onUpdates, onNews }: { updates: Updates; onUpdates: () => void; onNews: () => void }) {
-  const [listing, setListing] = useState(false);
+export function About({ updates, onNews }: { updates: Updates; onNews: () => void }) {
+  const [listing, setListing] = useState(false), { release, checking, answered, error, stage } = updates;
   const links: [icon: Icon, name: string, about: string, run: () => void, away?: boolean][] = [
     ['github', 'GitHub', 'The source code of this app', () => open(HOME), true],
-    ['list', 'What is new', 'Every version and what changed', onNews],
     ['bug', 'Report a problem', 'Or ask for something new', () => open(`${HOME}/issues`), true],
+    ['lock', 'Privacy policy', 'How Lumen treats your data', () => open(PRIVACY), true],
     ['layers', 'Libraries', 'What this app is made with', () => setListing(true)],
   ];
   return (
@@ -49,6 +50,28 @@ export function About({ updates, onUpdates, onNews }: { updates: Updates; onUpda
         <Text style={s.about}>Plays your videos and links, made to be easy on the battery.</Text>
         <View style={s.chip}><Text style={s.version}>{`Version ${version}`}</Text></View>
       </View>
+      <Card title="This version">
+        <View style={s.row}>
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text style={s.label}>{`Lumen ${version}`}</Text>
+            <Text accessibilityLiveRegion="polite" style={[ui.detail, !!release && { color: c.accent, fontWeight: '600' }]}>{!updatable ? 'Installed' : checking ? 'Looking for updates' : release ? (stage === 'loading' ? `Downloading ${release.version}, ${Math.round(updates.part * 100)}%` : stage === 'ready' ? `${release.version} is ready to install` : `${release.version} is available`) : error || (answered ? 'Up to date' : 'Installed')}</Text>
+          </View>
+          {updatable && (
+            <Pressable accessibilityRole="button" disabled={checking} onPress={release ? updates.open : () => updates.check()} style={({ pressed }) => [s.act, !!release && { backgroundColor: c.accent }, (pressed || checking) && { opacity: 0.6 }]}>
+              <Text style={{ color: release ? c.onAccent : c.ink, fontSize: 15, fontWeight: '600' }}>{release ? (stage === 'loading' ? 'Show' : stage === 'ready' ? 'Install' : 'Update') : 'Check'}</Text>
+            </Pressable>
+          )}
+        </View>
+        <Pressable accessibilityRole="button" accessibilityLabel="Release notes" onPress={onNews} style={({ pressed }) => [s.row, s.line, pressed && { backgroundColor: c.raised }]}>
+          <View style={{ flex: 1, gap: 2 }}><Text style={s.label}>Release notes</Text><Text style={ui.detail}>What changed in each version</Text></View><Glyph name="chevron" size={18} />
+        </Pressable>
+        {updatable && (
+          <View style={[s.row, s.line]}>
+            <View style={{ flex: 1, gap: 2 }}><Text style={s.label}>Look for updates automatically</Text><Text style={ui.detail}>When the app starts. It tells you once about each new version.</Text></View>
+            <Toggle label="Look for updates automatically" on={updates.auto} onChange={updates.setAuto} />
+          </View>
+        )}
+      </Card>
       <Card title="Links">
         {links.map(([icon, name, about, run, away], i) => (
           <Pressable key={name} accessibilityRole={away ? 'link' : 'button'} accessibilityLabel={name} onPress={run} style={({ pressed }) => [s.link, i > 0 && s.line, pressed && { backgroundColor: c.raised }]}>
@@ -58,17 +81,6 @@ export function About({ updates, onUpdates, onNews }: { updates: Updates; onUpda
           </Pressable>
         ))}
       </Card>
-      {updatable && (
-        <Card title="Updates">
-          <View style={s.row}>
-            <View style={{ flex: 1, gap: 2 }}><Text style={s.label}>Check for updates by itself</Text><Text style={ui.detail}>Every time the app starts. It asks before it updates.</Text></View>
-            <Toggle label="Check for updates by itself" on={updates.auto} onChange={updates.setAuto} />
-          </View>
-          <Pressable accessibilityRole="button" onPress={onUpdates} style={({ pressed }) => [s.check, pressed && { opacity: 0.7 }]}>
-            <Glyph name="replay" size={20} color={c.ink} /><Text style={s.label}>{updates.release ? `See version ${updates.release.version}` : 'Check now'}</Text>
-          </Pressable>
-        </Card>
-      )}
       <Card title="This device">
         {device().map(([k, v], i) => <View key={k} style={[s.pair, i > 0 && s.line]}><Text style={s.key}>{k}</Text><Text selectable style={s.fact}>{v}</Text></View>)}
       </Card>
@@ -100,5 +112,5 @@ const s = themed(() => StyleSheet.create({
   fact: { color: c.ink, fontSize: 15, flexShrink: 1, textAlign: 'right' },
   label: { color: c.ink, fontSize: 16, fontWeight: '500' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 },
-  check: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, height: 50, margin: 16, marginTop: 0, borderRadius: 17, backgroundColor: c.raised },
+  act: { minHeight: 40, minWidth: 84, paddingHorizontal: 18, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: c.raised },
 }));

@@ -23,7 +23,7 @@ import { readLook, ThemeProvider, useLook, type Look } from './src/theme';
 import { UpdateSheet } from './src/UpdateSheet';
 import { useUpdates } from './src/updates';
 import { ViewProvider } from './src/view';
-import { c, confirm, Incognito, OpenSettings, Option, Questions, Screen, Sheet, TabBar, type Tab } from './src/ui';
+import { c, confirm, Incognito, OpenSettings, Option, Questions, Screen, Sheet, TabBar, Waiting, type Tab } from './src/ui';
 
 const storage: StorageAdapter = {
   get: (k) => AsyncStorage.getItem(k), set: (k, v) => AsyncStorage.setItem(k, v), remove: (k) => AsyncStorage.removeItem(k),
@@ -82,7 +82,7 @@ function App({ saved }: { saved: PlayerOptions }) {
   const [problem, setProblem] = useState<{ text: string; again?: () => void } | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]), [hearts, setHearts] = useState<FavouriteEntry[] | null>(null), [resume, setResume] = useState<string | null>(null), [bookmarks, setBookmarks] = useState<BookmarkEntry[]>([]);
   const seen = useMemo(() => new Map(history.map((e) => [e.key, e])), [history]);
-  const updates = useUpdates(), [updating, setUpdating] = useState(false);
+  const updates = useUpdates(playing);
   const phone = usePhone(playing), lists = usePlaylists();
   const [adding, setAdding] = useState<Entry | null>(null), [finding, setFinding] = useState<Entry | null>(null), [gone, setGone] = useState(0);
   const incognito = custom.incognito ?? false;
@@ -312,10 +312,10 @@ function App({ saved }: { saved: PlayerOptions }) {
       <Screen shown={!playing}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
           <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1 }}>
-            <OpenSettings.Provider value={openSettings}><Incognito.Provider value={incognito}>
+            <OpenSettings.Provider value={openSettings}><Incognito.Provider value={incognito}><Waiting.Provider value={!!updates.release}>
               {visited.map((id) => <Screen key={id} shown={!settings && tab === id}><Kept on={!playing && !settings && tab === id}>{screens[id]}</Kept></Screen>)}
-            </Incognito.Provider></OpenSettings.Provider>
-            {settings && <Settings player={player} phone={phone} onTheme={(id) => wear({ id })} onChange={change} onReset={reset} updates={updates} onUpdates={() => { setUpdating(true); if (!updates.release) updates.check(); }} active={!playing} onClose={() => setSettings(false)} />}
+            </Waiting.Provider></Incognito.Provider></OpenSettings.Provider>
+            {settings && <Settings player={player} phone={phone} onTheme={(id) => wear({ id })} onChange={change} onReset={reset} updates={updates} active={!playing} onClose={() => setSettings(false)} />}
           </SafeAreaView>
         </KeyboardAvoidingView>
         {open && small && (
@@ -329,7 +329,7 @@ function App({ saved }: { saved: PlayerOptions }) {
       {playing && <View style={StyleSheet.absoluteFill}><VideoPlayer player={player} presentation="screen" onClose={close} /></View>}
       {adding && !playing && <AddTo entry={adding} lists={lists} onClose={() => setAdding(null)} />}
       {finding && !playing && <FindSubtitles entry={finding} player={player} provider={subtitles} onClose={() => setFinding(null)} />}
-      {(updating || updates.offer) && !playing && <UpdateSheet up={updates} onClose={() => { setUpdating(false); updates.later(); }} />}
+      {!playing && <UpdateSheet up={updates} />}
       <Questions />
       {!playing && <SecretSheets secret={secret} />}
       {problem && !playing && (

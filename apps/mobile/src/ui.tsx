@@ -3,7 +3,7 @@ import { ActivityIndicator, Animated, Keyboard, KeyboardAvoidingView, Modal, Pan
 import { FlashList, type FlashListProps } from '@shopify/flash-list';
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Circle, Path } from 'react-native-svg';
+import Svg, { Circle, Defs, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { icons as playerIcons, Still, type HistoryEntry } from '@lumen-player/react-native';
 import { SnowCap } from './season';
 import { c, themed, tint } from './theme';
@@ -47,7 +47,7 @@ const RowGlyph = ({ name, color = c.dim, size = 24 }: { name: Icon; color?: stri
   return <Image source={{ uri, width: 24, height: 24 }} tintColor={color} style={{ width: size, height: size }} contentFit="contain" cachePolicy="memory" accessible={false} />;
 };
 /** The buttons at the top of a screen: larger, in two tones, on a soft patch. */
-export const TopButton = ({ icon, label, on, onPress }: { icon: 'search' | 'filter' | 'settings'; label: string; /** Something is chosen behind it. */ on?: boolean; onPress: () => void }) => {
+export const TopButton = ({ icon, label, on, dot, onPress }: { /** Something waits behind it. */ dot?: boolean; icon: 'search' | 'filter' | 'settings'; label: string; /** Something is chosen behind it. */ on?: boolean; onPress: () => void }) => {
   const line = { stroke: on ? c.accent : c.ink, strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round', fill: 'none' } as const, soft = tint(c.accent, 0.28);
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} hitSlop={4} onPress={onPress} style={({ pressed }) => [ui.top, on && { backgroundColor: tint(c.accent, 0.16) }, pressed && { opacity: 0.55, transform: [{ scale: 0.94 }] }]}>
@@ -56,6 +56,7 @@ export const TopButton = ({ icon, label, on, onPress }: { icon: 'search' | 'filt
         {icon === 'filter' && <><Path d="M4 8h9M21 8h3M4 20h3M15 20h9" {...line} /><Circle cx={17} cy={8} r={3.600} {...line} stroke={c.accent} fill={soft} /><Circle cx={11} cy={20} r={3.600} {...line} stroke={c.accent} fill={soft} /></>}
         {icon === 'settings' && <><Path d="M11.900 3.500h4.200l.8 3.100 2.200 1.300 3.100-.9 2.100 3.600-2.300 2.200v2.500l2.300 2.200-2.100 3.600-3.100-.9-2.200 1.300-.8 3.100h-4.200l-.8-3.100-2.200-1.300-3.100.9-2.100-3.600L6 15.300v-2.500l-2.300-2.200L5.800 7l3.100.9 2.200-1.300z" {...line} /><Circle cx={14} cy={14} r={3.500} {...line} stroke={c.accent} fill={soft} /></>}
       </Svg>
+      {dot && <View style={{ position: 'absolute', top: 7, right: 7, width: 11, height: 11, borderRadius: 6, borderWidth: 2, borderColor: c.panel, backgroundColor: c.accent }} />}
     </Pressable>
   );
 };
@@ -94,12 +95,14 @@ export interface BarSearch { value: string | null; set: (v: string | null) => vo
 export const Incognito = createContext(false);
 /** Every top bar can lead to the settings. */
 export const OpenSettings = createContext<() => void>(() => {});
+/** A new version waits there. */
+export const Waiting = createContext(false);
 
 /** The top of every screen: its name, then search, filter and settings. */
 export function Bar({ title, onBack, search, filter, children }: {
   title: string; onBack?: () => void; search?: BarSearch; filter?: { on: boolean; open: () => void } | null; children?: ReactNode;
 }) {
-  const settings = useContext(OpenSettings), hidden = useContext(Incognito), typing = !!search && search.value !== null;
+  const settings = useContext(OpenSettings), waiting = useContext(Waiting), hidden = useContext(Incognito), typing = !!search && search.value !== null;
   return (
     <View style={ui.bar}>
       {onBack && !typing && <View style={{ marginLeft: -12 }}><IconButton icon="chevronLeft" label="Back" color={c.ink} size={26} onPress={onBack} /></View>}
@@ -115,7 +118,7 @@ export function Bar({ title, onBack, search, filter, children }: {
       <View style={{ flexDirection: 'row', gap: 8, marginRight: -4 }}>
         {search && !typing && <TopButton icon="search" label="Search" onPress={() => search.set('')} />}
         {filter && <TopButton icon="filter" label={filter.on ? 'View and filter, filter is on' : 'View and filter'} on={filter.on} onPress={filter.open} />}
-        {!typing && <TopButton icon="settings" label="Settings" onPress={settings} />}
+        {!typing && <TopButton icon="settings" label={waiting ? 'Settings, a new version is available' : 'Settings'} dot={waiting} onPress={settings} />}
       </View>
     </View>
   );
@@ -199,7 +202,7 @@ export const HeadThumb = ({ uri, icon }: { uri?: string; icon: Icon }) => (
   <View style={ui.headThumb}><Glyph name={icon} size={22} />{!!uri && <Still uri={uri} style={StyleSheet.absoluteFill} />}</View>
 );
 
-export function Sheet({ title, onClose, lead, onBack, children }: { title: string; onClose: () => void; /** Stands before the title. */ lead?: ReactNode; onBack?: () => void; children: ReactNode }) {
+export function Sheet({ title, onClose, lead, about, foot, glow, onBack, children }: { title: string; /** A line under the title. */ about?: string; /** Stays in view below what scrolls. */ foot?: ReactNode; /** A light behind the title, for something special. */ glow?: boolean; onClose: () => void; /** Stands before the title. */ lead?: ReactNode; onBack?: () => void; children: ReactNode }) {
   const pad = useSafeAreaInsets(), up = useRef(new Animated.Value(0)).current, drag = useRef(new Animated.Value(0)).current;
   const close = useStable(onClose);
   useEffect(() => { Animated.spring(up, { toValue: 1, useNativeDriver: true, damping: 24, stiffness: 260, mass: 0.9 }).start(); }, [up]);
@@ -215,15 +218,17 @@ export function Sheet({ title, onClose, lead, onBack, children }: { title: strin
       <Pressable style={ui.dim} accessible={false} onPress={onClose} />
       <KeyboardAvoidingView behavior="padding" pointerEvents="box-none" style={{ flex: 1, justifyContent: 'flex-end', paddingHorizontal: 10 }}>
         <Animated.View style={[ui.sheet, { marginBottom: Math.max(pad.bottom, 10), transform: [{ translateY: Animated.add(drag, up.interpolate({ inputRange: [0, 1], outputRange: [260, 0] })) }] }]}>
+          {glow && <View pointerEvents="none" style={ui.glow}><Svg width="100%" height="100%"><Defs><RadialGradient id="glow" cx="14%" cy="0%" rx="80%" ry="100%"><Stop offset="0" stopColor={c.accent} stopOpacity={0.3} /><Stop offset="1" stopColor={c.accent} stopOpacity={0} /></RadialGradient></Defs><Rect width="100%" height="100%" fill="url(#glow)" /></Svg></View>}
           <View {...pan.panHandlers}>
             <View style={ui.handle} />
             <View style={ui.sheetHead}>
               {onBack ? <View style={{ marginLeft: -12 }}><IconButton icon="chevronLeft" label="Back to the options" color={c.ink} onPress={onBack} /></View> : lead}
-              <Text accessibilityRole="header" numberOfLines={3} style={ui.sheetTitle}>{title}</Text>
+              <View style={{ flex: 1, gap: 1 }}><Text accessibilityRole="header" numberOfLines={3} style={ui.sheetTitle}>{title}</Text>{!!about && <Text style={ui.detail}>{about}</Text>}</View>
               <Pressable accessibilityRole="button" accessibilityLabel="Close" hitSlop={10} onPress={onClose} style={({ pressed }) => [ui.shut, pressed && { opacity: 0.6 }]}><Glyph name="close" size={14} color={c.ink} /></Pressable>
             </View>
           </View>
           <ScrollView bounces={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 10, paddingBottom: 12, gap: 4 }}>{children}</ScrollView>
+          {foot && <View style={{ paddingHorizontal: 20, paddingTop: 10, paddingBottom: 20 }}>{foot}</View>}
         </Animated.View>
       </KeyboardAvoidingView>
     </Modal>
@@ -389,7 +394,8 @@ export const ui = themed(() => StyleSheet.create({
   sheet: { alignSelf: 'center', width: '100%', maxWidth: 560, maxHeight: '84%', backgroundColor: c.panel, borderRadius: 30, overflow: 'hidden', borderWidth: 1, borderColor: c.line },
   pills: { flexDirection: 'row', flexWrap: 'wrap', columnGap: '2%', rowGap: 8 },
   pill: { minHeight: 42, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5, paddingVertical: 6, borderRadius: 13, borderWidth: 1.5, borderColor: 'transparent', backgroundColor: c.raised },
-  sheetTitle: { flex: 1, color: c.ink, fontSize: 20, lineHeight: 25, fontWeight: '700', letterSpacing: -0.4 },
+  glow: { position: 'absolute', left: 0, right: 0, top: 0, height: 200 },
+  sheetTitle: { color: c.ink, fontSize: 20, lineHeight: 25, fontWeight: '700', letterSpacing: -0.4 },
   option: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 54, paddingVertical: 7, paddingHorizontal: 14, borderRadius: 18 },
   tabs: { flexDirection: 'row', backgroundColor: c.panel, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line },
   mark: { width: 60, height: 32, alignItems: 'center', justifyContent: 'center' },

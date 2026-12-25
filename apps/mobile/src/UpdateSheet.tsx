@@ -1,43 +1,60 @@
-import { Pressable, ScrollView, Text, View } from 'react-native';
-import { Points } from './News';
-import { c, Glyph, Primary, Sheet, Tile, ui } from './ui';
+import { useEffect, useRef } from 'react';
+import { Animated, Text, View } from 'react-native';
+import { ReleaseNotes } from './News';
+import { c, Glyph, Primary, Sheet, ui, type Icon } from './ui';
 import { version, type Updates } from './updates';
 
 /** The same unit on both sides, so that one can see it grow. */
 const loaded = (part: number, all: number) => `${(part * all / 1e6).toFixed(1)} of ${(all / 1e6).toFixed(1)} MB`;
-const size = (bytes: number) => `${Math.round(bytes / 1e6)} MB`;
 
-/** What is new, the progress of the download, and what went wrong. */
-export function UpdateSheet({ up, onClose }: { up: Updates; onClose: () => void }) {
-  const { release, stage } = up;
-  const text = { idle: '', checking: 'Looking for a new version…', latest: 'You have the newest version.', found: '', loading: !release || up.part >= 1 ? 'Checking the file…' : up.part > 0 ? 'Downloading' : 'Starting the download…', ready: 'Android takes it from here. The app closes for a moment.', failed: up.problem }[stage];
-  const button = stage === 'checking' || stage === 'loading' ? null : release ? { found: `Update now, ${size(release.size)}`, ready: 'Install', failed: 'Try again' }[stage as 'found'] : 'Check now';
+/** Springs up with a small turn, just after the sheet around it. */
+function Badge({ icon }: { icon: Icon }) {
+  const t = useRef(new Animated.Value(0)).current;
+  useEffect(() => { Animated.spring(t, { toValue: 1, delay: 120, damping: 9, stiffness: 150, mass: 0.8, useNativeDriver: true }).start(); }, [t]);
   return (
-    <Sheet title={release ? `Version ${release.version} is here` : 'Updates'} onClose={onClose} lead={<Tile icon="up" color={c.accent} size={46} />}>
-      <View style={{ paddingHorizontal: 16, paddingBottom: 14, gap: 14 }}>
-        <Text style={ui.text}>{`You have version ${version}.`}</Text>
-        {!!release?.news.length && (
-          <ScrollView nestedScrollEnabled style={{ maxHeight: 300 }} contentContainerStyle={{ gap: 14 }}>
-            {release.news.map((n) => (
-              <View key={n.version} style={{ gap: 10 }}>
-                <Text accessibilityRole="header" style={{ color: c.accent, fontSize: 14, fontWeight: '700' }}>{release.news.length > 1 ? `New in ${n.version}` : 'What is new'}</Text>
-                <Points lines={n.lines} />
-              </View>
-            ))}
-          </ScrollView>
-        )}
-        {!!text && (
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
-            <Text accessibilityLiveRegion="polite" style={[ui.text, { flexShrink: 1 }, stage === 'failed' && { color: c.bad }]}>{text}</Text>
-            {stage === 'loading' && !!release?.size && <Text style={[ui.text, { color: c.ink, fontWeight: '600', fontVariant: ['tabular-nums'] }]}>{`${loaded(up.part, release.size)}  ·  ${Math.round(up.part * 100)}%`}</Text>}
-          </View>
-        )}
-        {stage === 'loading' && <View accessible accessibilityRole="progressbar" accessibilityLabel="Download" accessibilityValue={{ min: 0, max: 100, now: Math.round(up.part * 100), text: release ? loaded(up.part, release.size) : undefined }} style={{ height: 8, borderRadius: 4, backgroundColor: c.line, overflow: 'hidden' }}><View style={{ height: 8, borderRadius: 4, backgroundColor: c.accent, width: `${up.part * 100}%` }} /></View>}
-        {stage === 'latest' && <Glyph name="check" size={28} color={c.accent} />}
-        {button && <Primary label={button} onPress={release ? up.get : up.check} />}
-        {release && stage === 'found' && (
-          <Pressable accessibilityRole="button" onPress={onClose} style={({ pressed }) => [{ height: 44, alignItems: 'center', justifyContent: 'center' }, pressed && { opacity: 0.6 }]}><Text style={{ color: c.dim, fontSize: 16, fontWeight: '600' }}>Later</Text></Pressable>
-        )}
+    <Animated.View style={{ width: 50, height: 50, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: c.accent, transform: [{ rotate: t.interpolate({ inputRange: [0, 1], outputRange: ['-50deg', '0deg'] }) }, { scale: t.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1] }) }] }}>
+      <Glyph name={icon} size={25} color={c.onAccent} />
+    </Animated.View>
+  );
+}
+
+/** Downloads and installs the new version. The download goes on wherever the viewer goes. */
+export function UpdateButton({ up }: { up: Updates }) {
+  const { release, stage, part, problem } = up;
+  if (!release) return null;
+  if (stage === 'loading') {
+    const percent = Math.round(part * 100);
+    return (
+      <View style={{ gap: 11 }}>
+        <View accessible accessibilityRole="progressbar" accessibilityLabel="Download" accessibilityValue={{ min: 0, max: 100, now: percent, text: loaded(part, release.size) }} style={{ height: 8, borderRadius: 4, backgroundColor: c.line, overflow: 'hidden' }}>
+          <View style={{ height: 8, borderRadius: 4, backgroundColor: c.accent, width: `${part * 100}%` }} />
+        </View>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
+          <Text style={ui.text}>{part >= 1 ? 'Checking the download' : 'Downloading'}</Text>
+          <Text style={[ui.text, { color: c.ink, fontWeight: '600', fontVariant: ['tabular-nums'] }]}>{`${loaded(part, release.size)}  ·  ${percent}%`}</Text>
+        </View>
+      </View>
+    );
+  }
+  return (
+    <View style={{ gap: 11 }}>
+      {!!problem && <Text accessibilityLiveRegion="polite" style={[ui.text, { color: c.bad }]}>{problem}</Text>}
+      {!problem && stage === 'ready' && <Text accessibilityLiveRegion="polite" style={ui.text}>Downloaded. The app closes for a moment while Android installs it.</Text>}
+      <Primary label={stage === 'ready' ? 'Install' : problem ? 'Try again' : `Update (${Math.ceil(release.size / 1e6)} MB)`} onPress={up.get} />
+    </View>
+  );
+}
+
+/** A new version with its button, or, after an update, what it changed. */
+export function UpdateSheet({ up }: { up: Updates }) {
+  const { release, sheet } = up, fresh = sheet === 'changed', news = fresh ? up.changed : release?.news ?? [];
+  if (!sheet || (!fresh && !release)) return null;
+  return (
+    <Sheet key={sheet} glow lead={<Badge icon={fresh ? 'check' : 'download'} />} onClose={up.close}
+      title={fresh ? `Lumen is now ${version}` : `Lumen ${release!.version} is here`} about={fresh ? 'Here is what changed' : `You have ${version}`}
+      foot={fresh ? <Primary label="Got it" onPress={up.close} /> : <UpdateButton up={up} />}>
+      <View style={{ paddingHorizontal: 14, paddingTop: 6, paddingBottom: 8, gap: 28 }}>
+        {news.map((n) => <ReleaseNotes key={n.version} note={n} date={up.dates[n.version]} />)}
       </View>
     </Sheet>
   );

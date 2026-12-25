@@ -692,6 +692,7 @@ test('incognito leaves nothing behind', async (page, t) => {
   await page.locator('#custom summary', { hasText: 'Privacy' }).click();
   await page.getByLabel('Incognito mode').check();
   assert.equal(await page.locator('#custom').getByText('When I leave the app').count(), 0); // only on phones
+  assert.equal(await page.locator('#custom').getByRole('link', { name: 'Privacy policy' }).getAttribute('href'), 'https://lumen-hoshi-web.vercel.app/lumen/privacy/');
   const before = await page.evaluate(() => JSON.stringify(Object.entries(localStorage).filter(([k]) => k !== 'lumen:custom')));
   await t.link('/media/clip.mp4');
   await t.until((s) => s.status === 'ready' && !s.paused);

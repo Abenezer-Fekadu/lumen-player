@@ -74,12 +74,12 @@ const ThemeCard = ({ t, on, onPress }: { t: AppTheme; on: boolean; onPress: () =
 
 /** The pages, by what they are about. */
 const shelves: [title: string, pages: string[]][] = [['Player', ['Playback', 'Audio', 'Gestures', 'Buttons']], ['Look', ['Appearance', 'Subtitles']], ['Battery and privacy', ['Battery', 'Privacy']]];
-const aboutLine = `Version ${version}, updates, libraries`, ABOUT = 'About', NEWS = 'What is new', FOLDERS = 'Folders';
+const aboutLine = `Version ${version}, updates, libraries`, ABOUT = 'About', NEWS = 'Release notes', FOLDERS = 'Folders';
 const where: Where = Platform.OS === 'ios' || Platform.OS === 'android' ? Platform.OS : 'web';
 
 /** Draws the settings that the player describes as data, so new ones show up here by themselves. */
-export function Settings({ player, phone, onTheme, onChange, onReset, updates, onUpdates, onClose, active }: {
-  player: Player; phone: Phone; onTheme: (id: string) => void; onChange: (path: string, value: unknown) => void; onReset: () => void; updates: Updates; onUpdates: () => void; onClose: () => void; active: boolean;
+export function Settings({ player, phone, onTheme, onChange, onReset, updates, onClose, active }: {
+  player: Player; phone: Phone; onTheme: (id: string) => void; onChange: (path: string, value: unknown) => void; onReset: () => void; updates: Updates; onClose: () => void; active: boolean;
 }) {
   const [, redraw] = useState(0), { look } = useLook();
   const [choosing, setChoosing] = useState<Extract<SettingField, { type: 'select' }> | null>(null);
@@ -145,7 +145,7 @@ export function Settings({ player, phone, onTheme, onChange, onReset, updates, o
   const looksFit = !!wanted && 'widget home screen app icon gold aurora pearl logo christmas snow lights season festive theme'.split(' ').some((w) => w.startsWith(wanted));
   const pages = wanted ? settingGroups.filter((g) => works(g.title) && `${g.title} ${g.about}`.toLowerCase().includes(wanted) || (g.title === 'Appearance' && looksFit)) : [];
   const foldersFit = !!wanted && 'folders hide hidden exclude show library whatsapp'.includes(wanted);
-  const aboutFits = !!wanted && `${ABOUT} updates version libraries licences device github what is new release notes`.toLowerCase().includes(wanted);
+  const aboutFits = !!wanted && `${ABOUT} updates version libraries licences device github what is new release notes privacy policy`.toLowerCase().includes(wanted);
   useBack(active, 'settings', back);
   const link = (g: SettingGroup, i: number) => (
     <Pressable key={g.title} accessibilityRole="button" onPress={() => setSection(g.title)} style={({ pressed }) => [s.section, i > 0 && s.line, pressed && { backgroundColor: c.raised }]}>
@@ -166,7 +166,7 @@ export function Settings({ player, phone, onTheme, onChange, onReset, updates, o
   const aboutRow = (i: number) => (
     <Pressable key={ABOUT} accessibilityRole="button" onPress={() => setSection(ABOUT)} style={({ pressed }) => [s.section, i > 0 && s.line, pressed && { backgroundColor: c.raised }]}>
       <Tile icon="info" size={42} />
-      <View style={{ flex: 1, gap: 1 }}><Text style={s.name}>{ABOUT}</Text><Text style={ui.detail}>{updates.release ? `Version ${updates.release.version} is here` : aboutLine}</Text></View>
+      <View style={{ flex: 1, gap: 1 }}><Text style={s.name}>{ABOUT}</Text><Text style={ui.detail}>{updates.release ? `Lumen ${updates.release.version} is available` : aboutLine}</Text></View>
       {updates.release && <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: c.accent }} />}
       <Glyph name="chevron" size={18} />
     </Pressable>
@@ -222,8 +222,8 @@ export function Settings({ player, phone, onTheme, onChange, onReset, updates, o
             <Text style={s.note}>Videos in a folder that is switched off leave every list. The files stay on your phone.</Text>
           </>
         )}
-        {section === ABOUT && <About updates={updates} onUpdates={onUpdates} onNews={() => setSection(NEWS)} />}
-        {section === NEWS && <News updates={updates} onUpdates={onUpdates} />}
+        {section === ABOUT && <About updates={updates} onNews={() => setSection(NEWS)} />}
+        {section === NEWS && <News updates={updates} />}
         {page && settingParts(page).map((part) => <Card key={part.title} title={part.title}>{part.fields.filter((f) => native(f) && matters(player.config, f)).map(field)}</Card>)}
         {page?.title === 'Appearance' && (
           <Card title="Lists of videos">

@@ -2,6 +2,12 @@
 
 The part for a version becomes the text of its release, which the app shows before it updates. The app carries all of it too: run `node tools/notes.mjs` after a change.
 
+## 0.13.0
+
+- **Updating is nicer:** Lumen tells you about a new version **once**, instead of every time you open it. After that, a dot on the settings button shows that it waits. The download goes on when you close its window, and nothing is installed in the middle of a video.
+- **What changed, after each update:** the first time you open a new version, it shows what is new in it.
+- **Everything about versions in one place:** under **About** you see which version you have and whether there is a newer one, with one button to check or update. The **release notes** now have dates, and the **privacy policy** is there too. On the web and Linux it is under **Privacy** in the settings.
+
 ## 0.12.0
 
 - **A heart on the widget:** add the song that plays to your **favourites**, or take it out again, without opening Lumen. The heart is there when you next open the app, and in the car.

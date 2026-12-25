@@ -224,7 +224,7 @@ function drawSettings() {
     }
     const row = el('label', {}, f.label, input);
     return f.part ? el('div', { class: 'part' }, el('h3', {}, f.part), row) : row;
-  }), title === 'Subtitles' && el('p', { class: 'hint' }, 'Subtitles are searched on OpenSubtitles through its public service, without an account or key. The title of the video is sent there when you search.'), title === 'Privacy' && el('p', { class: 'hint' }, 'History and settings are stored only in this browser.'))),
+  }), title === 'Subtitles' && el('p', { class: 'hint' }, 'Subtitles are searched on OpenSubtitles through its public service, without an account or key. The title of the video is sent there when you search.'), title === 'Privacy' && el('p', { class: 'hint' }, 'History and settings are stored only in this browser. ', el('a', { href: 'https://lumen-hoshi-web.vercel.app/lumen/privacy/', target: '_blank', rel: 'noopener' }, 'Privacy policy')))),
   el('button', { type: 'button', class: 'text', id: 'reset', onclick: () => {
     if (!confirm('Put every setting back to how it was? Your history stays.')) return;
     write('lumen:custom', {});
