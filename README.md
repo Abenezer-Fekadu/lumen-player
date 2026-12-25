@@ -223,7 +223,13 @@ chmod +x lumen-player-linux-x86_64.AppImage && ./lumen-player-linux-x86_64.AppIm
 
 It plays what Chromium plays: MP4, WebM and most MKV files with H.264, VP9 or AV1. H.265 depends on the graphics card.
 
-For the Play Store, remove `extra.updates` from `app.json`. The permissions and the Updates page go with it, as the store does not accept apps that update themselves.
+### Google Play
+
+The same workflow makes a second Android app for Google Play, as an `.aab` for all kinds of phones. Google Play updates apps itself and does not accept ones that do, so this one is built with `LUMEN_STORE=play`: `app.config.js` takes `extra.updates` away, and the permissions, the Updates page and the code in `apps/mobile/modules/updater` stay out. Leave `extra.updates` in `app.json`, or the app from GitHub stops updating.
+
+The file is under Artifacts on the page of the workflow run. For a version that is already on GitHub, start the workflow by hand and tick the box for Google Play. Upload the first one in the Play Console yourself, and give Google the key of the app from GitHub when it asks about signing. Otherwise nobody can go from one to the other without uninstalling.
+
+After that, uploads can go by themselves: add the JSON key of a Google service account that may make releases of this app as the secret `PLAY_SERVICE_ACCOUNT_JSON`. Each version then waits as a draft in the internal test, or in the track named by the variable `PLAY_TRACK` (`alpha` is the closed test). Nothing is published until you send it off in the Play Console.
 
 The icons are drawn by `node tools/make-icons.mjs`.
 

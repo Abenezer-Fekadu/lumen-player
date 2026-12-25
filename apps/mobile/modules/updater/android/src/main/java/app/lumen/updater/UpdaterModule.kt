@@ -1,4 +1,4 @@
-package app.lumen.library
+package app.lumen.updater
 
 import android.app.PendingIntent
 import android.content.BroadcastReceiver

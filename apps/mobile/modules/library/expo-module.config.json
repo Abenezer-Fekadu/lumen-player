@@ -1,1 +1,1 @@
-{ "platforms": ["android"], "android": { "modules": ["app.lumen.library.LibraryModule", "app.lumen.library.UpdaterModule"] } }
+{ "platforms": ["android"], "android": { "modules": ["app.lumen.library.LibraryModule"] } }

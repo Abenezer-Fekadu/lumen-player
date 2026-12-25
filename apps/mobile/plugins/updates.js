@@ -1,8 +1,8 @@
-const { withAndroidManifest, withAppBuildGradle } = require('expo/config-plugins');
+const { withAndroidManifest, withAppBuildGradle, withSettingsGradle } = require('expo/config-plugins');
 
 /**
- * Everything the app needs to update itself from GitHub. For the Play Store, take `extra.updates` out of app.json:
- * the store updates apps itself, and does not accept ones that do.
+ * Everything the app needs to update itself from GitHub. In the version for Google Play, app.config.js takes
+ * `extra.updates` away, and the permissions and the code in modules/updater stay out of the app.
  */
 module.exports = (config) => {
   // One number to raise per release: 1.2.3 becomes 10203, which Android compares.
@@ -12,6 +12,13 @@ module.exports = (config) => {
     const { manifest } = c.modResults, mine = ['android.permission.REQUEST_INSTALL_PACKAGES', 'android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION'];
     const others = (manifest['uses-permission'] ?? []).filter((p) => !mine.includes(p.$['android:name']));
     manifest['uses-permission'] = config.extra?.updates ? [...others, ...mine.map((name) => ({ $: { 'android:name': name } }))] : others;
+    return c;
+  });
+  config = withSettingsGradle(config, (c) => {
+    const line = "expoAutolinking.exclude = ['updater']\n", start = 'expoAutolinking.useExpoModules()';
+    const all = c.modResults.contents.replace(line, '');
+    if (!all.includes(start)) throw new Error('plugins/updates.js: settings.gradle looks different, the updater was not left out');
+    c.modResults.contents = config.extra?.updates ? all : all.replace(start, line + start);
     return c;
   });
   // Updates install only when they are signed with the same key. It is not in the repository.
