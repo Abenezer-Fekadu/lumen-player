@@ -1,0 +1,24 @@
+name: Try the GitHub app
+on: { push: { branches: [play-store] } }
+permissions: { contents: read }
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - run: npm ci && npm test && npm run typecheck && npm run build -w lumen-web-app
+      - env: { NODE_ENV: production }
+        run: |
+          cd apps/mobile && npx expo prebuild -p android --no-install
+          cd android && ./gradlew assembleRelease :library:testReleaseUnitTest -PreactNativeArchitectures=arm64-v8a --console=plain
+      - run: |
+          cd apps/mobile/android/app/build/outputs/apk/release
+          "$(ls -d $ANDROID_HOME/build-tools/* | tail -1)/aapt2" dump badging app-release.apk | grep -E '^package|targetSdk|INSTALL_PACKAGES|WITHOUT_USER' | sed 's/^/CHECK /'
+          mkdir x && unzip -q app-release.apk 'classes*.dex' -d x
+          for w in LumenUpdater LumenLibrary; do echo "CHECK $w in $(grep -la $w x/*.dex | wc -l) files"; done
+          grep -qa LumenUpdater x/*.dex
