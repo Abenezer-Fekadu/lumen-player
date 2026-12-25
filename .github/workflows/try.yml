@@ -15,10 +15,11 @@ jobs:
       - env: { NODE_ENV: production }
         run: |
           cd apps/mobile && npx expo prebuild -p android --no-install
-          cd android && ./gradlew assembleRelease :library:testReleaseUnitTest -PreactNativeArchitectures=arm64-v8a --console=plain
+          cd android && ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --console=plain
       - run: |
           cd apps/mobile/android/app/build/outputs/apk/release
           "$(ls -d $ANDROID_HOME/build-tools/* | tail -1)/aapt2" dump badging app-release.apk | grep -E '^package|targetSdk|INSTALL_PACKAGES|WITHOUT_USER' | sed 's/^/CHECK /'
           mkdir x && unzip -q app-release.apk 'classes*.dex' -d x
           for w in LumenUpdater LumenLibrary; do echo "CHECK $w in $(grep -la $w x/*.dex | wc -l) files"; done
           grep -qa LumenUpdater x/*.dex
+      - run: cd apps/mobile/android && ./gradlew :library:testDebugUnitTest -PreactNativeArchitectures=arm64-v8a --console=plain && echo "CHECK library tests passed"
