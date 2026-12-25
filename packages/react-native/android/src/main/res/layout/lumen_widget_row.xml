@@ -1,5 +1,6 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/lumen_widget" android:layout_width="match_parent" android:layout_height="match_parent">
   <ImageView android:id="@+id/lumen_back" android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/lumen_widget_back" android:scaleType="fitXY" android:tint="#17181c" android:importantForAccessibility="no" />
+  <ImageView android:id="@+id/lumen_wash" android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/lumen_widget_wash" android:scaleType="fitXY" android:importantForAccessibility="no" android:visibility="gone" />
   <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center_vertical" android:orientation="horizontal" android:paddingStart="10dp" android:paddingEnd="8dp">
     <FrameLayout android:id="@+id/lumen_picture" android:layout_width="48dp" android:layout_height="48dp">
       <FrameLayout android:id="@+id/lumen_blank" android:layout_width="match_parent" android:layout_height="match_parent">
@@ -19,5 +20,6 @@
         <ImageView android:id="@+id/lumen_play_sign" android:layout_width="22dp" android:layout_height="22dp" android:layout_gravity="center" android:src="@drawable/lumen_play" android:tint="#1d1203" android:importantForAccessibility="no" />
       </FrameLayout>
     <ImageView android:id="@+id/lumen_next" android:layout_width="44dp" android:layout_height="48dp" android:padding="10dp" android:src="@drawable/lumen_next" android:tint="#f3f1ec" android:contentDescription="@string/lumen_widget_next" android:visibility="gone" />
+    <ImageView android:id="@+id/lumen_shuffle" android:layout_width="44dp" android:layout_height="48dp" android:padding="11dp" android:src="@drawable/lumen_shuffle" android:tint="#f3f1ec" android:contentDescription="@string/lumen_widget_shuffle" android:visibility="gone" />
   </LinearLayout>
 </FrameLayout>

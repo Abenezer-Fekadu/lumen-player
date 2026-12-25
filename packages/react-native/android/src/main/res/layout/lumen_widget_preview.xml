@@ -1,5 +1,6 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/lumen_widget" android:layout_width="match_parent" android:layout_height="match_parent">
   <ImageView android:id="@+id/lumen_back" android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/lumen_widget_back" android:scaleType="fitXY" android:tint="#17181c" android:importantForAccessibility="no" />
+  <ImageView android:id="@+id/lumen_wash" android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/lumen_widget_wash" android:scaleType="fitXY" android:importantForAccessibility="no" android:tint="#6a3f5c" />
   <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center_vertical" android:orientation="horizontal" android:padding="14dp">
     <FrameLayout android:layout_width="96dp" android:layout_height="96dp">
       <FrameLayout android:id="@+id/lumen_blank" android:layout_width="match_parent" android:layout_height="match_parent">

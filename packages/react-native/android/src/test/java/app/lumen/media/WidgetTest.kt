@@ -13,6 +13,20 @@ class WidgetTest {
     assertEquals(Arrangement.CARD, shapeOf(297, 112))
     assertEquals(Arrangement.FULL, shapeOf(400, 150))
     assertEquals(Arrangement.STRIP, shapeOf(0, 0))
+    assertEquals(Arrangement.TALL, shapeOf(300, 200))
+    assertEquals(Arrangement.GRAND, shapeOf(400, 260))
+    assertEquals(Arrangement.SMALL, shapeOf(240, 260))
+  }
+
+  private fun light(c: Int) = 0.299 * (c shr 16 and 255) + 0.587 * (c shr 8 and 255) + 0.114 * (c and 255)
+  @Test fun washesKeepWordsReadable() {
+    for (mood in listOf(0xffffffff, 0xff000000, 0xffff0000, 0xffffff00, 0xff0000ff, 0xff808080)) {
+      assertTrue(light(washOf(mood.toInt(), 0xff17181c.toInt())) in 55.0..97.0)
+      assertTrue(light(washOf(mood.toInt(), 0xfff7f4ee.toInt())) >= 185)
+    }
+    // A strong colour wins over the grey around it.
+    val mood = moodOf(IntArray(256) { if (it < 80) 0xffd02020.toInt() else 0xff606060.toInt() })
+    assertTrue((mood shr 16 and 255) > 2 * (mood and 255))
   }
 
   /** The numbers are those of the layouts: nothing may be cut off, and a line keeps room for the title. */

@@ -2,10 +2,14 @@ package app.lumen.media
 
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.Manifest
+import android.content.ComponentName
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -23,6 +27,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaController
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaLibraryService.LibraryParams
 import androidx.media3.session.MediaLibraryService.MediaLibrarySession
@@ -32,6 +37,7 @@ import androidx.media3.session.MediaSession.MediaItemsWithStartPosition
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
+import androidx.media3.session.SessionToken
 import app.lumen.volume.R
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
@@ -128,6 +134,29 @@ class CarService : MediaLibraryService() {
     // It also says that it plays after a hitch. By then the car may have paused it.
     override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying && app?.playWhenReady == true) turnTo(app) }
   }
+  /** The widget began it, not a car. Then the app takes over when it opens. */
+  private var small = false
+  private fun tell() {
+    val now = car.currentMediaItem
+    if (now == null || (session?.player !== car && !car.playWhenReady)) return LumenWidget.showAlone(this, null)
+    val data = now.mediaMetadata
+    val uri = now.mediaId.substringAfter(CarLibrary.IN)
+    LumenWidget.showAlone(this, Track("media:$uri", data.title?.toString().orEmpty(), data.artist?.toString().orEmpty(), LumenWidget.going(car), car.hasNextMediaItem(), car.hasPreviousMediaItem(), null, uri))
+  }
+  private fun begin(id: String, position: Long, shuffled: Boolean, failed: () -> Unit) {
+    val found = work.submit(Callable { queue(id, position) ?: queue(CarLibrary.SONGS) ?: throw UnsupportedOperationException("No songs") })
+    found.addListener({
+      val what = runCatching { found.get() }.getOrNull() ?: return@addListener failed()
+      if (session == null) return@addListener
+      turnTo(car)
+      small = true
+      car.shuffleModeEnabled = shuffled
+      car.setMediaItems(what.mediaItems, if (shuffled) what.mediaItems.indices.random() else what.startIndex, what.startPositionMs)
+      car.prepare()
+      car.play()
+    }, mainExecutorCompat())
+  }
+
   private var followed: Player? = null
   /** The player of the app is a new one, or gone. */
   private fun follow() {
@@ -143,6 +172,7 @@ class CarService : MediaLibraryService() {
     if (next == null || s.player === next) return
     if (next !== car) { remember(); car.pause() } else app?.pause()
     s.player = next
+    tell()
     s.setMediaButtonPreferences(buttons())
     // The app has a notification of its own. One of this service may still be on its way, with its picture.
     main.removeCallbacks(clear)
@@ -162,6 +192,7 @@ class CarService : MediaLibraryService() {
       override fun onMediaItemTransition(item: MediaItem?, reason: Int) = remember()
       override fun onIsPlayingChanged(isPlaying: Boolean) { if (!isPlaying) remember() }
       override fun onShuffleModeEnabledChanged(on: Boolean) { session?.setMediaButtonPreferences(buttons()) }
+      override fun onEvents(player: Player, events: Player.Events) { if (events.containsAny(Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_MEDIA_METADATA_CHANGED, Player.EVENT_TIMELINE_CHANGED)) tell() }
       // One bad file does not end the music.
       override fun onPlayerError(error: PlaybackException) { if (car.hasNextMediaItem()) { car.seekToNextMediaItem(); car.prepare() } }
     })
@@ -183,6 +214,7 @@ class CarService : MediaLibraryService() {
     running = null
     main.removeCallbacks(clear)
     remember()
+    LumenWidget.showAlone(this, null)
     followed?.removeListener(appBegins)
     session?.release()
     session = null
@@ -233,6 +265,7 @@ class CarService : MediaLibraryService() {
   /** Where the music stopped, for the next drive. */
   private fun remember() {
     val now = car.currentMediaItem ?: return
+    LumenWidget.stopped(this, now.mediaId.substringAfter(CarLibrary.IN), car.currentPosition)
     store.edit().putString("song", now.mediaId).putLong("at", car.currentPosition).putBoolean("shuffle", car.shuffleModeEnabled).apply()
   }
 
@@ -286,9 +319,9 @@ class CarService : MediaLibraryService() {
       })
       return Futures.transform(found, { it: MediaItemsWithStartPosition ->
         turnTo(car)
+        small = false
         // "Play something" is no wish for the same first song each time.
-        if (said != null && said.isBlank()) car.shuffleModeEnabled = true
-        it
+        if (said != null && said.isBlank()) { car.shuffleModeEnabled = true; MediaItemsWithStartPosition(it.mediaItems, it.mediaItems.indices.random(), C.TIME_UNSET) } else it
       }, mainExecutorCompat())
     }
     override fun onAddMediaItems(session: MediaSession, controller: ControllerInfo, items: MutableList<MediaItem>): ListenableFuture<MutableList<MediaItem>> =
@@ -316,6 +349,45 @@ class CarService : MediaLibraryService() {
     /** What the app itself plays with. Only on the main thread. */
     var app: Player? = null
       set(value) { field = value; running?.follow() }
+
+    /** Whether music can play without the app: it declares this service, and may read the songs. */
+    fun offered(context: Context) = runCatching {
+      context.packageManager.getServiceInfo(ComponentName(context, CarService::class.java), 0)
+      context.checkSelfPermission(if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+    }.getOrDefault(false)
+
+    /**
+     * Plays without opening the app, for a button on the home screen. The service is held on to until it plays: from then on it
+     * keeps itself. Starting it outright would end the app where there is nothing to play.
+     */
+    fun begin(context: Context, id: String, position: Long, shuffled: Boolean) {
+      val app = context.applicationContext
+      if (!offered(app)) return LumenWidget.open(app, null)
+      val main = Handler(Looper.getMainLooper())
+      val held = MediaController.Builder(app, SessionToken(app, ComponentName(app, CarService::class.java))).buildAsync()
+      held.addListener({
+        val here = running
+        val failed = { LumenWidget.open(app, null) }
+        if (here == null || runCatching { held.get() }.isFailure) failed() else here.begin(id, position, shuffled, failed)
+      }, { main.post(it) })
+      main.postDelayed({ MediaController.releaseFuture(held) }, 15000)
+    }
+    /** A button of the widget, for what plays without the app. False when nothing does. */
+    fun press(what: String): Boolean {
+      val on = running?.car?.takeIf { it.mediaItemCount > 0 } ?: return false
+      when (what) {
+        "next" -> on.seekToNextMediaItem()
+        "previous" -> on.seekToPrevious()
+        "play" -> if (LumenWidget.going(on)) on.pause() else { running!!.turnTo(on); if (on.playbackState == Player.STATE_ENDED) on.seekTo(0); on.prepare(); on.play() }
+        else -> return false
+      }
+      return true
+    }
+    /** What the widget began and still plays, for the app to go on with. Null when a car plays. */
+    fun give(): Bundle? = running?.takeIf { it.small && it.car.playWhenReady && it.session?.player === it.car }?.car?.let { on ->
+      val uri = on.currentMediaItem?.mediaId?.substringAfter(CarLibrary.IN) ?: return null
+      Bundle().apply { putString("uri", uri); putDouble("at", on.currentPosition / 1000.0); putBoolean("shuffled", on.shuffleModeEnabled) }
+    }
 
     /** A headset may ask the app while the car was the last to play. False when that is not so. */
     fun button(intent: Intent): Boolean {

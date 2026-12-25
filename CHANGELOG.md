@@ -5,6 +5,7 @@ The part for a version becomes the text of its release, which the app shows befo
 ## 0.11.0
 
 - **Music goes on when you leave it:** press back or close, and the song shrinks to a bar above the tabs instead of stopping. It has the cover, the name, and buttons for back, play and next. Tap it to open the music screen again, or press **✕** when you really want it to stop. It is there in the web and Linux apps too. Private songs still close at once.
+- **A better widget:** press play and the music starts **without opening Lumen**. **Shuffle** plays all your songs. Make the widget taller to see your last songs and play one with a tap. It takes its colour from the cover. When you open Lumen, it goes on with the same song at the same place. Videos still open the app, because they need its screen.
 - **Release notes that are easy to read:** what is new stands out in bold, with the details under it.
 
 ## 0.10.0

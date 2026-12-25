@@ -139,6 +139,7 @@ class MediaModule : Module() {
     Function("takeShared") { takeShared() }
     /** What the widget asks to go on with, once. */
     Function("takeResume") {
+      pressed?.let { pressed = null; return@Function it }
       val intent = again ?: appContext.currentActivity?.intent
       again = null
       if (resuming(intent)) intent!!.let { it.putExtra(TAKEN, true); it.getStringExtra(RESUME) } else null
@@ -174,16 +175,19 @@ class MediaModule : Module() {
     Function("canOfferWidget") { LumenWidget.offered(context.applicationContext) }
     Function("offerWidget") { LumenWidget.offer(context.applicationContext) }
     Function("paintWidget") { look: Map<String, String> -> LumenWidget.paint(context.applicationContext, look) }
-    Function("keepWidget") { keys: List<String>, title: String, artist: String -> LumenWidget.keep(context.applicationContext, keys, title, artist) }
+    Function("keepWidget") { keys: List<String>, title: String, artist: String, songs: String -> LumenWidget.keep(context.applicationContext, keys, title, artist, songs) }
+    /** What plays without the app, begun on the widget. */
+    AsyncFunction("playsAlone") { promise: Promise -> main.post { promise.resolve(CarService.give()) } }
 
     OnCreate {
       home = context.applicationContext
       LumenWidget.command = command
+      LumenWidget.asked = chosen
       LumenWidget.wanted = { main.post { picturedFor = null; widget() } }
       (context.applicationContext as? Application)?.registerActivityLifecycleCallbacks(activities)
     }
     OnDestroy {
-      if (LumenWidget.command === command) { LumenWidget.command = null; LumenWidget.wanted = null }
+      if (LumenWidget.command === command) { LumenWidget.command = null; LumenWidget.wanted = null; LumenWidget.asked = null }
       (appContext.reactContext?.applicationContext as? Application)?.unregisterActivityLifecycleCallbacks(activities)
       main.post { close(); untuneAll(); local = null; caster?.release(); caster = null; cutter?.stop(); cutter = null; speakers?.close(); speakers = null }
       if (loudness.isInitialized()) loudness.value.close()
@@ -329,6 +333,9 @@ class MediaModule : Module() {
 
   private var given: Intent? = null
   private var again: Intent? = null
+  /** A song that was pressed on the widget while the app plays. */
+  @Volatile private var pressed: String? = null
+  private val chosen = { key: String -> pressed = key; sendEvent("resume", Bundle()) }
   private fun resuming(intent: Intent?) = runCatching { intent != null && intent.hasExtra(RESUME) && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0 && !intent.getBooleanExtra(TAKEN, false) }.getOrDefault(false)
   // What is inside was packed by another app, and may not even be readable.
   private fun sharing(intent: Intent?) = runCatching { intent != null && (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE) &&
@@ -433,7 +440,7 @@ class MediaModule : Module() {
     if (player !== heard) { heard?.removeListener(beat); player?.addListener(beat); heard = player }
     val what = shown
     if (player == null || what == null) { picturedFor = null; return LumenWidget.show(app, null) }
-    LumenWidget.show(app, Track(what.key, what.title, what.artist, LumenWidget.going(player), what.next, what.previous, what.liked))
+    LumenWidget.show(app, Track(what.key, what.title, what.artist, LumenWidget.going(player), what.next, what.previous, what.liked, what.uri.takeIf { it.startsWith("content://media/external/audio/") }.orEmpty()))
     val data = local?.metadata ?: return
     if (data == picturedFor || what.key.isEmpty() || !LumenWidget.used(app)) return
     picturedFor = data

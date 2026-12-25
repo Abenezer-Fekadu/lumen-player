@@ -87,7 +87,9 @@ export interface MediaModule {
   offerWidget(): boolean;
   paintWidget(look: WidgetLook): void;
   /** Forgets what the widget remembers unless it is one of these. */
-  keepWidget(keys: string[], title: string, artist: string): void;
+  keepWidget(keys: string[], title: string, artist: string, songs: string): void;
+  /** What plays without the app, begun on the widget: a song of the phone, and where it is in seconds. */
+  playsAlone(): Promise<{ uri: string; at: number; shuffled: boolean } | null>;
   /** What a music file says about itself. `cover` is the address of a small file, or ''. */
   tags(uri: string): Promise<{ title: string; artist: string; album: string; genre?: string; cover: string }>;
   /** What a file on the phone says about itself, for people who want to know more. */

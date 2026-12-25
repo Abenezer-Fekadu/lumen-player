@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Linking from 'expo-linking';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
+import { AppState, KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
 import { initialWindowMetrics, SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
   car, defaultConfig, episodesOf, fileName, historyKey, isSound, MiniPlayer, onShared, getSetting, getTheme, mergeConfig, upgradeOptions, playerColours, lrclib, publicSubtitles, setTone, settingGroups, usePlayer, usePlayerState, VideoPlayer, withSetting,
@@ -42,6 +42,9 @@ function titleOf(url: string) {
   const name = base(path.split('/').pop() ?? '');
   return !name || /^(index|main|master|manifest|playlist|video|stream|hls|dash)$/i.test(name) ? url.split('/')[2] ?? '' : name;
 }
+
+/** The address of a song of the phone, which Android can play by itself. */
+const songOf = (e: HistoryEntry) => /^media:(content:\/\/media\/external\/audio\/media\/\d+)$/.exec(e.ref ?? '')?.[1];
 
 /** Settings are read first, so the player starts with them. */
 export default function Root() {
@@ -92,7 +95,7 @@ function App({ saved }: { saved: PlayerOptions }) {
   // The lists behind a playing video are left alone, which saves battery.
   useEffect(() => {
     if (playing) return;
-    const read = () => void player.history().then((list) => { setHistory(list); widget.keep(list); });
+    const read = () => void player.history().then((list) => { setHistory(list); widget.keep(list, songOf); });
     read();
     const marks = () => void player.allBookmarks().then(setBookmarks);
     marks();
@@ -269,8 +272,22 @@ function App({ saved }: { saved: PlayerOptions }) {
   useEffect(() => {
     if (!resume || (Platform.OS === 'android' && (phone.access === null || phone.songAccess === null))) return;
     setResume(null);
-    if (!open) void player.history().then((list) => { const last = list.find((e) => e.key === resume); if (last) void again(last); });
+    // Its button is only there for this while nothing plays; one of the last songs may come at any time.
+    void player.history().then((list) => { const last = list.find((e) => e.key === resume); if (last) void again(last); });
   }, [resume, phone.access, phone.songAccess]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Music that the widget began without the app goes on here once the app is opened, where it is by then.
+  const follow = useRef(() => {});
+  follow.current = () => {
+    if (Platform.OS !== 'android' || !phone.songs.length) return;
+    void widget.playsAlone().then((now) => {
+      const song = now && phone.songs.find((x) => x.ref === `media:${now.uri}`);
+      if (!song) return;
+      play(phone.songs, song, { at: now.at });
+      if (now.shuffled) player.setShuffle(true);
+    });
+  };
+  useEffect(() => { if (AppState.currentState === 'active') follow.current(); }, [phone.songs]);
+  useEffect(() => { const sub = AppState.addEventListener('change', (s) => { if (s === 'active') follow.current(); }); return () => sub.remove(); }, []);
   useEffect(() => { widget.paint(getTheme(look.id, look.accent)); }, [look]);
   useEffect(() => paintBars(!!c.light && !playing), [c.light, playing]);
   return (

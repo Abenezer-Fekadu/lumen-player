@@ -57,9 +57,17 @@ export const widget = {
   canOffer: () => media?.canOfferWidget() ?? false,
   offer: () => media?.offerWidget() ?? false,
   paint: ({ panel, raised, ink, dim, accent, onAccent }: WidgetLook) => media?.paintWidget({ panel, raised, ink, dim, accent, onAccent }),
-  /** Call this with the history when it changes: the widget forgets with it, and offers the latest when nothing plays. */
-  keep: (history: HistoryEntry[]) => media?.keepWidget(history.map((e) => e.key), history[0]?.title ?? '', history[0]?.subtitle ?? ''),
-  /** Play was pressed while the app was closed. `run` gets the key of the history entry to go on with. */
+  /**
+   * Call this with the history when it changes: the widget forgets with it, and offers the latest when nothing plays.
+   * `songOf` gives the `content:` address of what is a song of the phone. With `app.lumen.media.CarService` in the manifest
+   * the widget plays those without opening the app, and shows the last few when it is tall enough.
+   */
+  keep: (history: HistoryEntry[], songOf: (entry: HistoryEntry) => string | undefined = () => undefined) => media?.keepWidget(history.map((e) => e.key), history[0]?.title ?? '', history[0]?.subtitle ?? '', JSON.stringify(
+    history.flatMap((e) => { const uri = songOf(e); return uri ? [{ key: e.key, uri, title: e.title ?? '', artist: e.subtitle ?? '', at: e.finished ? 0 : Math.round(e.time * 1000) }] : []; }).slice(0, 5),
+  )),
+  /** What the widget plays without the app, to go on with when the app opens. Null when that is nothing. */
+  playsAlone: async () => (await media?.playsAlone()) ?? null,
+  /** Play was pressed while the app was closed, or one of the last songs while it plays. `run` gets the key of the history entry to go on with. */
   onResume(run: (key: string) => void): () => void {
     const take = () => { const key = media?.takeResume(); if (key) run(key); };
     take();
