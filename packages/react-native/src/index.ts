@@ -130,4 +130,5 @@ export function usePlayer(options?: PlayerOptions): Player {
   }, []);
   return player;
 }
+export { isSound, MiniPlayer, type MiniPlayerProps } from './Mini';
 export { useStillness } from './Cover';

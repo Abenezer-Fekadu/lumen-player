@@ -25,6 +25,8 @@ Call `controller.dispose()` when done. Your app needs `uses-material-design: tru
 
 Sound without a picture gets a screen of its own: the cover as a record or a flower that turns while it plays, or a rounded square, to choose right under it, strokes chasing each other around the edge, and shuffle, repeat and the list of what comes next. It follows what the viewer asked their device for about animations, unless you set `motion`. Set it with `LumenAudio(cover: LumenCover.flower, waves: true, motion: true)`, or in JSON with `{'audio': {'cover': 'flower'}}`. The same choices are on the controller: `controller.cover`, `controller.shuffled`, `controller.loop`.
 
+`LumenMiniPlayer(controller: controller, onOpen: …)` is a small bar with the song and its buttons. Show it at the bottom of a page in place of `LumenPlayer`, with the same controller, and the music goes on while the listener looks around.
+
 The [example](example/lib/main.dart) uses all of them. Separate audio files go in `MediaItem.audioTracks`. The example has no folder browser; the full file library is in the React Native and web apps.
 
 `video_player` does not offer in-stream HLS subtitles, DRM or picture in picture, and this package has no casting or notification controls. List subtitles as separate files in `textTracks`.

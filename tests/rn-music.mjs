@@ -45,10 +45,34 @@ try {
   await seen(page.getByLabel('Details of Trip to Axum.mp4')).click();
   await page.getByText('Remove from favourites').click();
   await page.getByText('1 favourite', { exact: true }).waitFor();
-  // The song is still known as one: it opens on the screen for music.
+  // The song is still known as one: it opens on the screen for music, and goes on in a bar when that is left.
+  const mini = page.getByTestId('mini'), big = page.getByText('Now playing', { exact: true });
   await seen(page.getByText('Tizita', { exact: true })).click();
   await page.getByLabel('Remove from favourites').waitFor();
+  await page.keyboard.press('Escape');
+  await mini.getByText('Tizita').waitFor();
+  await tab('Network');
+  await mini.getByText('Mulatu').waitFor();
+  await shot('mini');
+  await mini.getByLabel(/^Now playing/).click();
+  await big.waitFor();
+  if (await mini.count()) throw new Error('the bar stayed');
   await page.getByLabel('Close').first().click();
+  // A film that is chosen shows itself, and ends when it is left.
+  await tab('Videos');
+  await seen(page.getByText('Videos', { exact: true })).click();
+  await seen(page.getByText('Trip to Axum.mp4')).click();
+  await mini.waitFor({ state: 'detached' });
+  await page.keyboard.press('Escape');
+  await seen(page.getByText('Trip to Axum.mp4')).waitFor();
+  if (await mini.count()) throw new Error('a film went on in the bar');
+  await seen(page.getByText('Music', { exact: true })).click();
+  await seen(page.getByText('Tizita', { exact: true })).click();
+  await page.keyboard.press('Escape');
+  await mini.getByLabel('Close').click();
+  await mini.waitFor({ state: 'detached' });
+  await seen(page.getByText('Music', { exact: true })).waitFor();
+  await tab('Playlists');
   await page.keyboard.press('Escape');
   await page.getByText('1 with a heart').waitFor();
   // The year.

@@ -67,7 +67,7 @@ export function mountMusic(player: Player, root: HTMLElement) {
   const follow = () => {
     const s = player.getState();
     const was = on, { motion } = player.config.audio, moves = motion === 'always' || (motion === 'auto' && !calm.matches);
-    on = !box.hidden && s.wantsPlay && !s.waiting && !s.ended && moves;
+    on = !box.hidden && box.clientWidth > 0 && s.wantsPlay && !s.waiting && !s.ended && moves;
     if (on !== was) since = 0;
     root.classList.toggle('resting', moves && !s.wantsPlay);
     root.classList.toggle('sounding', on);
@@ -100,5 +100,8 @@ export function mountMusic(player: Player, root: HTMLElement) {
     }),
     player.select((s) => [s.wantsPlay, s.waiting, s.ended], follow),
   ];
-  return { box, stop() { offs.forEach((f) => f()); cancelAnimationFrame(frame); player.hold('music', false); root.classList.remove('sound', 'sounding', 'resting'); } };
+  // A page may hide the player while the music goes on.
+  const seen = new ResizeObserver(() => { if (on !== box.clientWidth > 0) follow(); });
+  seen.observe(box);
+  return { box, stop() { seen.disconnect(); offs.forEach((f) => f()); cancelAnimationFrame(frame); player.hold('music', false); root.classList.remove('sound', 'sounding', 'resting'); } };
 }

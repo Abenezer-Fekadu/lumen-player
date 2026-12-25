@@ -780,6 +780,50 @@ void main() {
     await finish(t, c);
   });
 
+  testWidgets('music goes on in a small bar', (t) async {
+    platform.size = Size.zero;
+    final c = LumenController();
+    var small = false;
+    t.view.physicalSize = const Size(780, 1688);
+    t.view.devicePixelRatio = 2;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(
+      WidgetsApp(
+        color: const Color(0xff000000),
+        pageRouteBuilder: <T>(s, b) => PageRouteBuilder<T>(settings: s, pageBuilder: (x, _, _) => b(x)),
+        home: StatefulBuilder(
+          builder: (_, set) => small
+              ? Align(alignment: Alignment.bottomCenter, child: LumenMiniPlayer(controller: c, onOpen: () => set(() => small = false)))
+              : LumenPlayer(controller: c, fullPage: true, onClose: () => set(() => small = true)),
+        ),
+      ),
+    );
+    unawaited(c.openAll(const [MediaItem('/music/a.mp3', title: 'Tizita', subtitle: 'Mulatu'), MediaItem('/music/b.mp3', title: 'Blue Nile')], autoplay: true));
+    await wait(t);
+    await t.tap(find.byTooltip('Close'));
+    await wait(t);
+    expect(find.byType(LumenPlayer), findsNothing);
+    final at = c.position.value;
+    await wait(t, 8);
+    expect(c.position.value, greaterThan(at), reason: 'it goes on');
+    expect(find.text('Mulatu'), findsOneWidget);
+    await t.tap(find.byTooltip('Next'));
+    await wait(t);
+    expect(find.text('Blue Nile'), findsOneWidget);
+    await t.tap(find.byTooltip('Pause'));
+    await wait(t);
+    expect(c.wantsPlay, isFalse);
+    await t.tap(find.text('Blue Nile'));
+    await wait(t);
+    expect([find.byType(LumenPlayer).evaluate().length, c.index], [1, 1]);
+    await t.tap(find.byTooltip('Close'));
+    await wait(t);
+    await t.tap(find.byTooltip('Close'));
+    await wait(t);
+    expect([c.status, find.text('Blue Nile').evaluate().length], [LumenStatus.idle, 0]);
+    await finish(t, c);
+  });
+
   testWidgets('music has a screen of its own', (t) async {
     platform.size = Size.zero;
     const songs = [

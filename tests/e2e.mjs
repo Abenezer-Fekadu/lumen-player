@@ -487,6 +487,42 @@ test('audio file picked together with a video', async (page, t) => {
   assert.ok(drift.off < 0.3 && drift.at > 2 && drift.muted, JSON.stringify(drift));
 });
 
+test('music: goes on in a small bar, films do not', async (page, t) => {
+  await t.do((p) => p.load([1, 2].map((n) => ({ src: `/media/Someone%20-%20Hello.mp3?${n}`, title: `Song ${n}`, subtitle: 'Someone', sound: true })), { autoplay: true }));
+  await t.until(playing);
+  const mini = page.locator('#mini');
+  await page.getByLabel('Close video').click();
+  await mini.getByText('Song 1').waitFor();
+  assert.deepEqual([await page.getByText('What are you watching?').isVisible(), await page.locator('lumen-player').isVisible()], [true, false]);
+  const at = (await t.state()).currentTime;
+  await page.waitForTimeout(400);
+  assert.ok((await t.state()).currentTime > at, 'it stopped');
+  await t.shot('mini');
+  await mini.getByLabel('Next').click();
+  await mini.getByText('Song 2').waitFor();
+  assert.equal(await mini.isVisible(), true, 'the next song opened the player');
+  await mini.getByLabel('Pause').click();
+  assert.equal((await t.state()).wantsPlay, false);
+  await mini.getByLabel('Play', { exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await t.shot('mini-phone');
+  await mini.getByText('Song 2').click();
+  assert.deepEqual([await mini.isVisible(), await page.locator('lumen-player').isVisible(), (await t.state()).index], [false, true, 1]);
+  await page.getByLabel('Close video').click();
+  // Something else that is opened shows itself.
+  await t.do((p) => p.load('/media/clip.mp4', { autoplay: true }));
+  await t.until(playing);
+  assert.deepEqual([await mini.isVisible(), await page.locator('lumen-player').isVisible()], [false, true]);
+  await page.mouse.move(190, 300);
+  await page.getByLabel('Close video').click();
+  assert.deepEqual([(await t.state()).status, await mini.isVisible()], ['idle', false]);
+  await t.do((p) => p.load({ src: '/media/Someone%20-%20Hello.mp3', title: 'Song', sound: true }, { autoplay: true }));
+  await t.until(playing);
+  await page.getByLabel('Close video').click();
+  await mini.getByLabel('Stop the music').click();
+  assert.deepEqual([(await t.state()).status, await mini.isVisible(), await page.getByText('What are you watching?').isVisible()], ['idle', false, true]);
+});
+
 test('find, use and save subtitles, without a key', async (page, t) => {
   const asked = [], headers = { 'access-control-allow-origin': '*' };
   await page.route('https://v3-cinemeta.strem.io/**', (r) => { asked.push(decodeURIComponent(r.request().url())); return r.fulfill({ headers, json: { metas: [{ id: 'tt7', name: /Another/.test(r.request().url()) ? 'Another film' : 'The Clip', releaseInfo: '2010' }] } }); });

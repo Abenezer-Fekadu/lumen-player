@@ -13,10 +13,10 @@ import { PartMark, PartNote } from './Part';
 import { useStill } from './Still';
 import { Icon, Seconds, usePlayerState, type Pad } from './VideoPlayer';
 
-const onPhone = (uri = '') => /^(content|file):/.test(uri);
+export const onPhone = (uri = '') => /^(content|file):/.test(uri);
 
 /** The name, the artist and the cover: from the file itself, or else from its name. */
-function useSong(player: Player, item: MediaItem | null): { song: Song; genre: string; cover?: string; frame: boolean; /** The file has been looked into. */ known: boolean } {
+export function useSong(player: Player, item: MediaItem | null): { song: Song; genre: string; cover?: string; frame: boolean; /** The file has been looked into. */ known: boolean } {
   const [read, setRead] = useState<{ src: string; song: Partial<Song>; genre: string; cover: string } | null>(null), src = item?.src ?? '';
   const [still] = useStill(item?.picture || item?.poster);
   useEffect(() => {

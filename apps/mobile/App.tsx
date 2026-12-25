@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
 import { initialWindowMetrics, SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
-  car,  defaultConfig, episodesOf, fileName, onShared, getSetting, getTheme, mergeConfig, upgradeOptions, playerColours, lrclib, publicSubtitles, setTone, settingGroups, usePlayer, usePlayerState, VideoPlayer, withSetting,
+  car, defaultConfig, episodesOf, fileName, historyKey, isSound, MiniPlayer, onShared, getSetting, getTheme, mergeConfig, upgradeOptions, playerColours, lrclib, publicSubtitles, setTone, settingGroups, usePlayer, usePlayerState, VideoPlayer, withSetting,
   widget, type Year, type BookmarkEntry, type FavouriteEntry, type HistoryEntry, type MediaItem, type PlayerOptions, type StorageAdapter,
 } from '@lumen-player/react-native';
 import { addressOf, asksTwice, hasPrivate, paintBars, remove, stopAskingTwice } from './src/device';
@@ -63,7 +63,14 @@ export default function Root() {
 function App({ saved }: { saved: PlayerOptions }) {
   const { look, choose } = useLook();
   const player = usePlayer({ ...usual, ...saved, remember: { ...usual.remember, ...saved.remember }, theme: { ...saved.theme, ...playerColours(getTheme(look.id, look.accent)) }, storage, autoplay: true, files: deviceFiles, subtitleProvider: subtitles, lyricsProvider: lyrics, plugins: [libraryPlugin] });
-  const playing = usePlayerState(player, (st) => st.status !== 'idle');
+  const open = usePlayerState(player, (st) => st.status !== 'idle');
+  /** Music that plays on in a bar above the tabs. */
+  const [small, setSmall] = useState(false);
+  /** The player covers the lists. */
+  const playing = open && !small;
+  useEffect(() => { if (!open) setSmall(false); }, [open]);
+  /** Something that was chosen shows itself, also when the song before was small. */
+  const load: typeof player.load = (...what) => { setSmall(false); return player.load(...what); };
   const [custom, setCustom] = useState(saved);
   const [tab, setTab] = useState<Tab>('videos'), [settings, setSettings] = useState(false);
   const [visited, setVisited] = useState<Tab[]>(['videos']);
@@ -98,8 +105,15 @@ function App({ saved }: { saved: PlayerOptions }) {
 
   const secretive = usePlayerState(player, (st) => st.status !== 'idle' && !!st.item?.private);
   const show = (next: Tab) => { if (next !== tab) secret.leave(); setTab(next); setVisited((v) => (v.includes(next) ? v : [...v, next])); };
-  const close = () => { player.setFullscreen(false); player.unload(); };
-  const secret = useSecret(secretive, () => player.pause(), close);
+  const end = () => { player.setFullscreen(false); player.unload(); };
+  /** Music is not lost by going back. What is private is: its name must not stay on the screen. */
+  const close = () => {
+    const { item, status } = player.getState();
+    if (!isSound(player) || item?.private || status === 'error') return end();
+    player.setFullscreen(false);
+    setSmall(true);
+  };
+  const secret = useSecret(secretive, () => player.pause(), end);
   useBack(playing, 'video', close);
   useBack(!playing && !settings && tab !== 'videos', 'tab', () => setTab('videos'));
 
@@ -131,7 +145,7 @@ function App({ saved }: { saved: PlayerOptions }) {
     // An episode goes with the rest of its series, in order, whatever the list was sorted or searched by.
     const queue = (pool && !isAudio(entry.name) ? episodesOf(pool, entry, (e) => e.name, folderOf) : null) ?? list;
     const items = toItems(queue, near, place), index = Math.max(0, queue.findIndex((e) => e.id === entry.id));
-    void player.load(items, { index, autoplay: true, audioOnly, ...(fromStart && { startTime: 0 }), ...(at !== undefined && { startTime: at }) });
+    void load(items, { index, autoplay: true, audioOnly, ...(fromStart && { startTime: 0 }), ...(at !== undefined && { startTime: at }) });
   };
   const openLink = (input: string) => {
     const url = /^[a-z][a-z\d+.-]*:/i.test(input) ? input : `https://${input}`;
@@ -139,26 +153,26 @@ function App({ saved }: { saved: PlayerOptions }) {
     if (/^https?:\/\/([^/]+\.)?(youtube\.com|youtu\.be|netflix\.com|vimeo\.com)(\/|$)/i.test(url))
       return setLinkProblem('That is a web page, not a video file. Use a direct link such as .mp4, .m3u8 or .mpd.');
     setLinkProblem('');
-    void player.load({ src: url, ref: url, title: titleOf(url) });
+    void load({ src: url, ref: url, title: titleOf(url) });
   };
   const openFiles = async () => {
     setProblem(null);
     try {
       const items = await pickVideos();
-      if (items?.length) void player.load(items); else if (items) setProblem({ text: 'Choose a video too. Subtitles need one to go with.', again: () => void openFiles() });
+      if (items?.length) void load(items); else if (items) setProblem({ text: 'Choose a video too. Subtitles need one to go with.', again: () => void openFiles() });
     } catch { setProblem({ text: 'That file could not be read.' }); }
   };
   const again = async (e: HistoryEntry, at?: number) => {
     const from = at === undefined ? {} : { startTime: at };
     const sample = samples.find((x) => x.item.src === e.ref);
-    if (sample) return void player.load({ ...sample.item, ref: e.ref }, from);
-    if (e.ref && /^https?:/.test(e.ref)) return void player.load({ src: e.ref, ref: e.ref, title: e.title }, from);
+    if (sample) return void load({ ...sample.item, ref: e.ref }, from);
+    if (e.ref && /^https?:/.test(e.ref)) return void load({ src: e.ref, ref: e.ref, title: e.title }, from);
     if (!e.ref) return setProblem({ text: `Choose "${e.title}" again to continue where you stopped.`, again: () => void openFiles() });
     const song = phone.songs.find((v) => v.ref === e.ref), known = song ?? phone.videos.find((v) => v.ref === e.ref);
     if (song) return play(phone.songs, song, { at });
     if (known) return play([known], known, { pool: phone.videos, at });
     const found = await reopen(e.ref);
-    if (found) void player.load(found.items, { index: found.index, ...from }); else setProblem({ text: e.ref.startsWith('home:') ? `“${e.title}” could not be opened. Is the computer on, and your phone in the same Wi-Fi?` : `"${e.title}" could not be opened. It may have been moved, or its folder has to be added again.` });
+    if (found) void load(found.items, { index: found.index, ...from }); else setProblem({ text: e.ref.startsWith('home:') ? `“${e.title}” could not be opened. Is the computer on, and your phone in the same Wi-Fi?` : `"${e.title}" could not be opened. It may have been moved, or its folder has to be added again.` });
   };
   const forget = (key?: string) => void player.clearHistory(key);
 
@@ -167,9 +181,9 @@ function App({ saved }: { saved: PlayerOptions }) {
   const withOthers = useRef<(item: MediaItem, name: string) => void>(() => {});
   withOthers.current = (item, name) => {
     const { songs } = phone, same = songs.find((x) => x.name === name);
-    if (!isAudio(name) || !songs.length) return void player.load(item);
+    if (!isAudio(name) || !songs.length) return void load(item);
     if (same) return play(songs, same);
-    void player.load([item, ...toItems(songs)]);
+    void load([item, ...toItems(songs)]);
   };
   // Videos opened or shared from other apps ("Open with Lumen").
   const incoming = useCallback((url: string | null) => {
@@ -191,7 +205,7 @@ function App({ saved }: { saved: PlayerOptions }) {
     const turn = ++asked.current, link = /https?:\/\/\S+/i.exec(text ?? '')?.[0].replace(/[)\]>.,;"']+$/, '');
     if (files.length) return void Promise.all(files.map(async (src) => { const name = await fileName(src); return { name: name ?? '', item: { src, type: 'file' as const, title: name ? base(name) : 'Shared file', sound: isAudio(name ?? '') || undefined } }; })).then((all) => {
       if (turn !== asked.current) return;
-      if (all.length === 1) withOthers.current(all[0].item, all[0].name); else void player.load(all.map((x) => x.item));
+      if (all.length === 1) withOthers.current(all[0].item, all[0].name); else void load(all.map((x) => x.item));
     });
     if (link) { show('network'); return openLink(link); }
     setProblem({ text: 'Nothing in what was shared can be played. Share a video, music, or a link to one.' });
@@ -200,6 +214,8 @@ function App({ saved }: { saved: PlayerOptions }) {
 
   /** What is left of a file that is no longer in the lists. */
   const forgotten = async (entry: Entry) => {
+    const { item } = player.getState();
+    if (item && historyKey(item) === entry.id) player.unload();
     lists.gone(entry.id);
     forget(entry.id);
     void player.forgetBookmarks(entry.id);
@@ -238,7 +254,7 @@ function App({ saved }: { saved: PlayerOptions }) {
   const screens: Record<Tab, ReactNode> = {
     videos: <Videos {...files} />,
     folders: <Folders {...files} secret={secret} onChanged={() => void Promise.all([phone.load(), phone.loadSongs()])} gone={gone} onFiles={() => void openFiles()} />,
-    network: <Network {...{ seen, play, more }} history={history} again={(e) => void again(e)} forget={forget} addTo={setAdding} onLink={openLink} problem={linkProblem} onSample={(item) => { setLinkProblem(''); void player.load({ ...item, ref: item.src }); }} />,
+    network: <Network {...{ seen, play, more }} history={history} again={(e) => void again(e)} forget={forget} addTo={setAdding} onLink={openLink} problem={linkProblem} onSample={(item) => { setLinkProblem(''); void load({ ...item, ref: item.src }); }} />,
     playlists: <PlaylistsScreen {...files} lists={lists} hearts={hearts} />,
     history: <History history={history} bookmarks={bookmarks} onForgetBookmark={(key, time) => void player.forgetBookmarks(key, time)} again={(e, at) => void again(e, at)} forget={forget} addTo={setAdding} incognito={incognito} onIncognito={(on) => change('incognito', on)} years={years} songs={phone.songs} play={play} onForgetYear={(y) => void player.forgetListened(y).then(readYears)} />,
   };
@@ -253,7 +269,7 @@ function App({ saved }: { saved: PlayerOptions }) {
   useEffect(() => {
     if (!resume || (Platform.OS === 'android' && (phone.access === null || phone.songAccess === null))) return;
     setResume(null);
-    if (!playing) void player.history().then((list) => { const last = list.find((e) => e.key === resume); if (last) void again(last); });
+    if (!open) void player.history().then((list) => { const last = list.find((e) => e.key === resume); if (last) void again(last); });
   }, [resume, phone.access, phone.songAccess]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { widget.paint(getTheme(look.id, look.accent)); }, [look]);
   useEffect(() => paintBars(!!c.light && !playing), [c.light, playing]);
@@ -270,6 +286,11 @@ function App({ saved }: { saved: PlayerOptions }) {
             {settings && <Settings player={player} phone={phone} onTheme={(id) => wear({ id })} onChange={change} onReset={reset} updates={updates} onUpdates={() => { setUpdating(true); if (!updates.release) updates.check(); }} active={!playing} onClose={() => setSettings(false)} />}
           </SafeAreaView>
         </KeyboardAvoidingView>
+        {open && small && (
+          <SafeAreaView edges={settings ? ['bottom', 'left', 'right'] : ['left', 'right']} style={{ paddingHorizontal: 10, paddingBottom: 10, paddingTop: 4 }}>
+            <MiniPlayer player={player} onOpen={() => setSmall(false)} onClose={end} colors={{ background: c.raised, ink: c.ink, dim: c.dim, accent: c.accent, line: c.line }} />
+          </SafeAreaView>
+        )}
         {!settings && <TabBar tab={tab} onTab={show} />}
         {!playing && <Season place={settings ? 'settings' : tab} />}
       </Screen>

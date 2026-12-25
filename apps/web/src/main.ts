@@ -18,7 +18,7 @@ const appButtons: PlayerPlugin = {
   name: 'app-buttons',
   setup({ player }) {
     player.addControl({ id: 'customise', slot: 'top', label: 'App settings', icon: 'M4 20a1 1 0 0 0 1 1h3.2a2 2 0 0 0 1.4-.6L20.300 9.700a2.400 2.400 0 0 0 0-3.400l-2.600-2.600a2.400 2.400 0 0 0-3.400 0L3.600 14.400A2 2 0 0 0 3 15.800V20zm11-13.600 2.600 2.600-9.600 9.600H5v-2.600z', onPress: () => showPanel(!!panel.hidden) });
-    player.addControl({ id: 'close', slot: 'top', label: 'Close video', icon: icons.close, onPress: () => player.unload() });
+    player.addControl({ id: 'close', slot: 'top', label: 'Close video', icon: icons.close, onPress: () => leave() });
   },
 };
 
@@ -51,11 +51,57 @@ player.on('configchange', (c) => {
   if (next !== custom) keep(next);
 });
 player.on('itemchange', (item) => {
-  start.hidden = !!item;
+  if (!item) shrink(false);
+  start.hidden = !!item && !small;
   document.title = item?.title ? `${item.title} – Lumen` : 'Lumen Player';
-  if (item) document.querySelector('lumen-player')?.focus({ preventScroll: true });
-  else { showPanel(false); void renderHome(); }
+  if (item && !small) document.querySelector('lumen-player')?.focus({ preventScroll: true });
+  else if (!item) { showPanel(false); void renderHome(); }
 });
+
+// ---- music goes on in a small bar while the viewer looks around ----
+let small = false;
+const mini = $('mini'), cover = $('miniCover');
+$('miniBack').append(glyph('previous'));
+$('miniNext').append(glyph('next'));
+$('miniClose').append(glyph('close'));
+function shrink(on: boolean) {
+  if (on === small) return;
+  small = on;
+  document.body.classList.toggle('small', on);
+  mini.hidden = !on;
+  start.hidden = !on && !!player.getState().item;
+  if (on) { drawMini(); void renderHome(); $('miniOpen').focus({ preventScroll: true }); } else if (player.getState().item) document.querySelector('lumen-player')?.focus({ preventScroll: true });
+}
+/** Closing a film ends it; music shrinks. */
+function leave() {
+  const s = player.getState();
+  if (!s.item || s.status === 'error' || s.item.private || s.videoWidth > 0 || !(s.item.sound || s.status === 'ready')) return player.unload();
+  showPanel(false);
+  shrink(true);
+}
+function drawMini() {
+  const { item, wantsPlay, ended, status, error, playlist } = player.getState(), l = player.labels, art = item?.poster ?? item?.picture, broken = status === 'error';
+  mini.querySelector('b')!.textContent = item?.title ?? '';
+  mini.querySelector('small')!.textContent = error ? l.errors[error.code] : item?.subtitle ?? '';
+  cover.style.backgroundImage = art ? `url(${JSON.stringify(art)})` : '';
+  cover.replaceChildren(...(art ? [] : [glyph('audio')]));
+  $('miniOpen').setAttribute('aria-label', `${l.nowPlaying}: ${item?.title ?? ''}`);
+  $('miniPlay').replaceChildren(glyph(broken ? 'play' : ended ? 'replay' : wantsPlay ? 'pause' : 'play'));
+  $('miniPlay').setAttribute('aria-label', broken ? l.retry : ended ? l.replay : wantsPlay ? l.pause : l.play);
+  $('miniBack').hidden = $('miniNext').hidden = playlist.length < 2;
+  $<HTMLButtonElement>('miniBack').disabled = !player.hasPrevious;
+  $<HTMLButtonElement>('miniNext').disabled = !player.hasNext;
+}
+$('miniOpen').addEventListener('click', () => shrink(false));
+$('miniClose').addEventListener('click', () => player.unload());
+$('miniBack').addEventListener('click', () => player.previous());
+$('miniNext').addEventListener('click', () => player.next());
+$('miniPlay').addEventListener('click', () => { if (player.getState().status === 'error') player.retry(); else player.toggle(); });
+player.select((s) => [s.item, s.wantsPlay, s.ended, s.status, s.index, s.playlist], () => { if (small) drawMini(); });
+player.select((s) => [s.currentTime, s.duration], () => { const s = player.getState(); if (small) mini.querySelector('i')!.style.transform = `scaleX(${s.duration > 0 ? Math.min(1, s.currentTime / s.duration) : 0})`; });
+// Whatever is opened from the page, by any of its parts, shows itself. The next one in the list does not.
+const load = player.load.bind(player);
+player.load = (...what) => { const next = what[0] === player.getState().playlist, done = load(...what); if (!next) shrink(false); return done; };
 
 /** Keeps the controls on screen while they are being changed. */
 function showPanel(on: boolean) {
@@ -127,7 +173,7 @@ async function reopen(e: HistoryEntry) {
   if (!e.ref) files.click();
 }
 let allHistory = false;
-async function renderHome() {
+async function renderHome(quick = false) {
   const list = await player.history(), short = 5;
   $('recent').hidden = !list.length;
   $('recent').querySelector('ul')!.replaceChildren(...list.slice(0, allHistory ? undefined : short).map((e) => el('li', { class: 'file' },
@@ -137,11 +183,12 @@ async function renderHome() {
   $('more').hidden = list.length <= short;
   $('more').textContent = allHistory ? 'Show fewer' : `Show all ${list.length}`;
   $('private').hidden = !player.config.incognito;
-  await library.refresh();
+  // The folders do not change because a song goes on.
+  if (!quick) await library.refresh();
 }
 $('more').addEventListener('click', () => { allHistory = !allHistory; void renderHome(); });
 $('clear').addEventListener('click', () => { if (confirm('Forget everything you watched and where you stopped?')) void player.clearHistory(); });
-player.on('historychange', () => { if (!start.hidden) void renderHome(); });
+player.on('historychange', () => { if (!start.hidden) void renderHome(small); });
 $('samples').append(...samples.map(({ note, item }) => el('li', { class: 'file' },
   el('button', { type: 'button', onclick: () => { say(''); void player.load({ ...item, ref: item.src }); } }, glyph('play'),
     el('span', { class: 'what' }, el('b', {}, item.title!), el('small', {}, note))))));

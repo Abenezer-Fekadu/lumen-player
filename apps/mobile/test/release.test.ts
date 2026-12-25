@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import app from '../app.json';
 import notes from '../src/notes.json';
-import { linesOf, newer, read as readAll, type Answer } from '../src/release';
+import { linesOf, newer, pointOf, read as readAll, type Answer } from '../src/release';
 
 const read = (a: Answer, mine: string) => readAll([a], mine);
 const hash = 'a'.repeat(64);
@@ -15,7 +15,7 @@ describe('updates', () => {
     expect(newer('1.0.0', '1.0.0')).toBe(false);
   });
   it('reads a newer release', () => {
-    expect(read(answer(), '1.9.0')).toEqual({ version: '1.10.0', news: [{ version: '1.10.0', lines: ['New', 'Faster lists'] }], url: 'https://github.com/a/b/app', size: 40e6, sha256: hash });
+    expect(read(answer(), '1.9.0')).toEqual({ version: '1.10.0', news: [{ version: '1.10.0', lines: ['New', '**Faster** lists'] }], url: 'https://github.com/a/b/app', size: 40e6, sha256: hash });
   });
   it('leaves out what cannot be installed', () => {
     expect(read(answer(), '1.10.0')).toBeNull();
@@ -30,9 +30,17 @@ describe('updates', () => {
     // One without an app cannot be offered, nor what it changed.
     expect(readAll([answer({ tag_name: 'v2.0.0', assets: [] }), ...list], '1.9.0')).toMatchObject({ version: '1.10.0', news: [{ version: '1.10.0' }, { version: '1.9.1' }] });
   });
+  it('tells what is bold', () => {
+    expect(pointOf('**Repeat a part:** choose **Start here** twice.')).toEqual({ lead: 'Repeat a part', rest: [{ text: 'Choose ', bold: false }, { text: 'Start here', bold: true }, { text: ' twice.', bold: false }] });
+    expect(pointOf('**Out of time?** Move them.').lead).toBe('Out of time?');
+    expect(pointOf('A new icon.')).toEqual({ lead: '', rest: [{ text: 'A new icon.', bold: false }] });
+  });
   it('carries the whole changelog, up to this version', () => {
     const parts = readFileSync(new URL('../../../CHANGELOG.md', import.meta.url), 'utf8').split(/^## /m).slice(1);
     expect(notes).toEqual(parts.map((p) => { const [version, ...rest] = p.split('\n'); return { version, lines: linesOf(rest.join('\n')) }; }));
-    expect(notes[0].version).toBe(app.expo.version);
+    // The next version may be written about before it is out.
+    expect(newer(app.expo.version, notes[0].version)).toBe(false);
+    expect(notes.some((n) => n.version === app.expo.version)).toBe(true);
+    expect(notes.flatMap((n) => n.lines).filter((l) => (l.split('**').length - 1) % 2)).toEqual([]);
   });
 });

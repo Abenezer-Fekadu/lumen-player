@@ -181,7 +181,7 @@ function Surface({ player, edge, bleeds, onClose, children }: { player: Player; 
 const MARGIN = 20;
 
 /** A file that has only sound. */
-const isMusic = (player: Player) => !!player.getState().item?.sound || !!(player.engine as Partial<ExpoVideoEngine>).music;
+export const isMusic = (player: Player) => !!player.getState().item?.sound || !!(player.engine as Partial<ExpoVideoEngine>).music;
 
 /** Stands in for the picture while only the sound plays, or another screen shows it. */
 function Elsewhere({ player }: { player: Player }) {

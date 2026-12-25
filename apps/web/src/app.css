@@ -49,6 +49,13 @@ h1 { font-size: clamp(2rem, 6vw, 3.25rem); line-height: 1.08; letter-spacing: -.
 .tools { display: flex; gap: 8px; padding: 8px 0 4px }
 .tools input, .tools select { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; min-width: 0 } .tools input { flex: 1 }
 [aria-busy] .rows { opacity: .45 }
+#mini { position: absolute; left: 50%; bottom: 14px; z-index: 2; translate: -50%; width: min(680px, calc(100% - 28px)); height: 66px; display: flex; align-items: center; padding: 0 8px 0 10px; overflow: hidden; background: var(--raised); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 8px 28px rgb(0 0 0 / .35) }
+#mini button { border: 0; background: none; width: 42px; height: 48px; display: grid; place-items: center; flex: none; border-radius: 12px } #mini button:hover { background: var(--panel) } #mini button:disabled { opacity: .3; pointer-events: none }
+#mini svg { width: 26px; height: 26px; fill: var(--ink) } #mini #miniClose svg { width: 17px; height: 17px; fill: var(--dim) }
+#mini #miniOpen { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 12px; text-align: left } #mini #miniOpen:hover { background: none }
+#miniCover { width: 44px; height: 44px; flex: none; border-radius: 12px; display: grid; place-items: center; background: var(--line) center / cover } #mini #miniCover svg { width: 22px; height: 22px; fill: var(--accent) }
+#mini > i { position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: var(--accent); transform-origin: left; transform: scaleX(0) }
+.small #start .inner { padding-bottom: 120px } .small #stage lumen-player { display: none }
 #drop { position: absolute; inset: 14px; z-index: 3; display: grid; place-items: center; border: 3px dashed var(--accent); border-radius: 22px; background: color-mix(in srgb, var(--bg) 88%, transparent); font-size: 1.5rem; font-weight: 650; pointer-events: none }
 
 #panel { width: 360px; flex: none; overflow: auto; background: var(--bg); border-left: 1px solid var(--line); padding: 18px 16px 28px }

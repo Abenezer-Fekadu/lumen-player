@@ -8,8 +8,17 @@ export function newer(a: string, b: string) {
   for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
   return false;
 }
-/** The points of a text in Markdown, as plain sentences. */
-export const linesOf = (text: string) => text.split('\n').map((l) => l.replace(/^\s*([-*]|#+)\s+/, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\*\*|`/g, '').trim()).filter(Boolean);
+/** The points of a text in Markdown. Only what is bold stays marked. */
+export const linesOf = (text: string) => text.split('\n').map((l) => l.replace(/^\s*([-*]|#+)\s+/, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/`/g, '').trim()).filter(Boolean);
+
+/** A point as it is drawn: what it is about, when it begins with that in bold, and the rest in pieces. */
+export function pointOf(line: string): { lead: string; rest: { text: string; bold: boolean }[] } {
+  const [, lead = '', body] = /^(?:\*\*(.+?)[.:]?\*\*\s+)?(.*)$/s.exec(line)!;
+  const rest = body.split(/\*\*(.+?)\*\*/).map((text, i) => ({ text, bold: i % 2 === 1 })).filter((p) => p.text);
+  // It begins a line of its own there.
+  if (lead && rest[0]) rest[0].text = rest[0].text[0].toUpperCase() + rest[0].text.slice(1);
+  return { lead, rest };
+}
 
 /** The newest release in GitHub's answer that this version can be replaced with, and what changed on the way there. */
 export function read(answers: Answer[], mine: string): Release | null {

@@ -611,3 +611,119 @@ class _MusicState extends State<_Music> with TickerProviderStateMixin {
     );
   }
 }
+
+/// What plays, in a small bar for the bottom of a page, so that music goes on while the listener looks around.
+/// Show it in place of [LumenPlayer], with the same controller. Draws nothing while nothing is open.
+class LumenMiniPlayer extends StatelessWidget {
+  const LumenMiniPlayer({super.key, required this.controller, required this.onOpen, this.onClose, this.background});
+  final LumenController controller;
+
+  /// The listener wants the whole screen again.
+  final VoidCallback onOpen;
+
+  /// The listener is done. Closes the controller if left out.
+  final VoidCallback? onClose;
+  final Color? background;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: controller,
+    builder: (context, _) {
+      final c = controller, item = c.item, cfg = c.config, t = cfg.theme, broken = c.error;
+      if (c.status == LumenStatus.idle || item == null) return const SizedBox.shrink();
+      final many = c.playlist.length > 1, below = broken != null ? cfg.label('error.${broken.name}') : item.subtitle;
+      final (name, icon) = broken != null
+          ? ('retry', Icons.play_arrow_rounded)
+          : c.ended
+          ? ('replay', Icons.replay_rounded)
+          : c.wantsPlay
+          ? ('pause', Icons.pause_rounded)
+          : ('play', Icons.play_arrow_rounded);
+      final note = ColoredBox(
+        color: t.foreground.withValues(alpha: .12),
+        child: Icon(Icons.music_note_rounded, color: t.accent),
+      );
+      final poster = item.poster;
+      return Material(
+        color: background ?? const Color(0xff1d1e23),
+        borderRadius: BorderRadius.circular(18),
+        clipBehavior: Clip.antiAlias,
+        child: SizedBox(
+          height: 64,
+          child: Stack(
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Semantics(
+                      button: true,
+                      label: '${cfg.label('nowPlaying')}: ${item.title ?? ''}',
+                      excludeSemantics: true,
+                      onTap: onOpen,
+                      child: InkWell(
+                        onTap: onOpen,
+                        child: Padding(
+                          padding: const EdgeInsets.only(left: 10),
+                          child: Row(
+                            spacing: 11,
+                            children: [
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(12),
+                                child: SizedBox.square(
+                                  dimension: 44,
+                                  child: poster != null && poster.startsWith('http')
+                                      ? Image.network(poster, fit: BoxFit.cover, errorBuilder: (_, _, _) => note)
+                                      : note,
+                                ),
+                              ),
+                              Expanded(
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      item.title ?? '',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(color: t.foreground, fontSize: 14.5, fontWeight: FontWeight.w700),
+                                    ),
+                                    if (below != null)
+                                      Text(
+                                        below,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(color: t.foreground.withValues(alpha: .7), fontSize: 12.5),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (many)
+                    LumenButton(c, icon: Icons.skip_previous_rounded, label: cfg.label('previous'), onPressed: c.hasPrevious ? c.previous : null),
+                  LumenButton(c, icon: icon, label: cfg.label(name), size: 30, onPressed: broken != null ? c.retry : c.toggle),
+                  if (many) LumenButton(c, icon: Icons.skip_next_rounded, label: cfg.label('next'), onPressed: c.hasNext ? c.next : null),
+                  LumenButton(c, icon: Icons.close_rounded, label: cfg.label('close'), size: 20, onPressed: onClose ?? c.close),
+                ],
+              ),
+              Align(
+                alignment: Alignment.bottomLeft,
+                child: ValueListenableBuilder(
+                  valueListenable: c.position,
+                  builder: (_, at, _) => FractionallySizedBox(
+                    widthFactor: c.duration > Duration.zero ? (at.inMilliseconds / c.duration.inMilliseconds).clamp(0.0, 1.0) : 0,
+                    child: ColoredBox(color: t.accent, child: const SizedBox(height: 3, width: double.infinity)),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}
