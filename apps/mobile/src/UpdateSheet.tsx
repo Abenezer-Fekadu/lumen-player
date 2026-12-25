@@ -40,7 +40,7 @@ export function UpdateButton({ up }: { up: Updates }) {
     <View style={{ gap: 11 }}>
       {!!problem && <Text accessibilityLiveRegion="polite" style={[ui.text, { color: c.bad }]}>{problem}</Text>}
       {!problem && stage === 'ready' && <Text accessibilityLiveRegion="polite" style={ui.text}>Downloaded. The app closes for a moment while Android installs it.</Text>}
-      <Primary label={stage === 'ready' ? 'Install' : problem ? 'Try again' : `Update (${Math.ceil(release.size / 1e6)} MB)`} onPress={up.get} />
+      <Primary label={stage === 'ready' ? 'Install' : problem ? 'Try again' : `Update (${Math.round(release.size / 1e6)} MB)`} onPress={up.get} />
     </View>
   );
 }
