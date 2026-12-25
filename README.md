@@ -223,7 +223,7 @@ chmod +x lumen-player-linux-x86_64.AppImage && ./lumen-player-linux-x86_64.AppIm
 
 It plays what Chromium plays: MP4, WebM and most MKV files with H.264, VP9 or AV1. H.265 depends on the graphics card.
 
-For the Play Store, run **Play Store** from the Actions page, and download the `.aab` from the page of the run. It is built from the same code and signed with the same key, but without `extra.updates` in `app.json`: the permissions and the search for updates go with it, as the store does not accept apps that update themselves. It publishes nothing. In the Play Console, let Google sign with this same key. Otherwise, people who have Lumen from GitHub cannot go over to the store without uninstalling it first.
+For the Play Store, run **Play Store** from the Actions page, and download the `.aab` from the page of the run. It is built from the same code and signed with the same key, but without anything that updates the app: `extra.updates` in `app.json`, the permissions to install and the module that does it are left out, as the store does not accept apps that update themselves. The run fails if any of it is still there. It publishes nothing. In the Play Console, let Google sign with this same key. Otherwise, people who have Lumen from GitHub cannot go over to the store without uninstalling it first.
 
 The icons are drawn by `node tools/make-icons.mjs`.
 

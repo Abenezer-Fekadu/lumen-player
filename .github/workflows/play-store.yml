@@ -16,8 +16,15 @@ jobs:
           if [ -z "$KEYSTORE" ]; then echo "::error::Add the secrets LUMEN_KEYSTORE_BASE64 and LUMEN_KEYSTORE_PASSWORD, see README.md"; exit 1; fi
           echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/lumen.keystore"
       # The store updates apps itself and refuses ones that do. Only this copy changes, not the repository.
-      - name: Leave out the updates from GitHub
-        run: node -e "const fs = require('fs'), f = 'apps/mobile/app.json', a = JSON.parse(fs.readFileSync(f)); delete a.expo.extra.updates; fs.writeFileSync(f, JSON.stringify(a, null, 2))"
+      - name: Leave out everything that updates the app
+        run: |
+          cat > "$RUNNER_TEMP/play.cjs" <<'JS'
+          const fs = require('fs'), json = (file, change) => { const all = JSON.parse(fs.readFileSync(file, 'utf8')); change(all); fs.writeFileSync(file, JSON.stringify(all, null, 2)); };
+          json('apps/mobile/app.json', (a) => { delete a.expo.extra.updates; });
+          json('apps/mobile/modules/library/expo-module.config.json', (m) => { m.android.modules = m.android.modules.filter((x) => !x.endsWith('.UpdaterModule')); });
+          fs.rmSync('apps/mobile/modules/library/android/src/main/java/app/lumen/library/UpdaterModule.kt');
+          JS
+          node "$RUNNER_TEMP/play.cjs"
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - uses: actions/setup-java@v4
@@ -38,6 +45,7 @@ jobs:
           manifest=$(find intermediates -path '*merged_manifest*/release/*' -name AndroidManifest.xml | head -1)
           test -n "$manifest" || { echo "::error::The merged manifest was not found"; exit 1; }
           if grep -E 'REQUEST_INSTALL_PACKAGES|UPDATE_PACKAGES_WITHOUT_USER_ACTION' "$manifest"; then echo "::error::The app can still update itself, which the store refuses"; exit 1; fi
+          if unzip -p "$bundle" 'base/dex/*.dex' | grep -aq 'app/lumen/library/UpdaterModule'; then echo "::error::The updater is still in the app"; exit 1; fi
           jarsigner -verify -verbose -certs "$bundle" > "$RUNNER_TEMP/signed.txt"
           if ! grep -q 'jar verified' "$RUNNER_TEMP/signed.txt" || grep -q 'CN=Android Debug' "$RUNNER_TEMP/signed.txt"; then echo "::error::It is not signed with the key of Lumen"; exit 1; fi
           version=$(node -p "require('$GITHUB_WORKSPACE/apps/mobile/app.json').expo.version")
