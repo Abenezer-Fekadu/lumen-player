@@ -200,6 +200,8 @@ class LumenWidget : AppWidgetProvider() {
         putString("song", heardFrom(songs).firstOrNull { it.key == keys.firstOrNull() }?.uri.orEmpty())
       }.apply()
       cover(context, null)
+      val app = context.applicationContext
+      last(app)?.let { last -> work.execute { coverOf(app, last.uri)?.let { if (track == null) cover(app, it) } } }
     }
 
     fun paint(context: Context, look: Map<String, String>) {
@@ -259,8 +261,8 @@ class LumenWidget : AppWidgetProvider() {
       val tint = { id: Int, name: String -> views.setInt(id, "setColorFilter", colour(name)) }
       tint(R.id.lumen_back, "panel")
       val mood = store.getInt("mood", 0)
-      views.setViewVisibility(R.id.lumen_wash, if (mood == 0 || picture == null) View.GONE else View.VISIBLE)
-      if (mood != 0) views.setInt(R.id.lumen_wash, "setColorFilter", washOf(mood, colour("panel")))
+      views.setViewVisibility(R.id.lumen_wash, View.VISIBLE)
+      views.setInt(R.id.lumen_wash, "setColorFilter", washOf(if (mood == 0 || picture == null) colour("accent") else mood, colour("panel")))
 
       val key = now?.key ?: store.getString("key", "").orEmpty()
       val title = now?.title ?: store.getString("title", "").orEmpty()
@@ -279,6 +281,7 @@ class LumenWidget : AppWidgetProvider() {
       if (picture != null) views.setImageViewBitmap(R.id.lumen_cover, picture)
       tint(R.id.lumen_blank_back, "raised")
       tint(R.id.lumen_blank_sign, "accent")
+      views.setImageViewResource(R.id.lumen_blank_sign, if ((now?.song ?: store.getString("song", "")).isNullOrEmpty()) R.drawable.lumen_play else R.drawable.lumen_note)
 
       val button = { id: Int, what: String, shown: Boolean ->
         views.setViewVisibility(id, if (shown) View.VISIBLE else View.GONE)

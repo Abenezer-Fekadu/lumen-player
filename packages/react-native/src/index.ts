@@ -63,7 +63,7 @@ export const widget = {
    * the widget plays those without opening the app, and shows the last few when it is tall enough.
    */
   keep: (history: HistoryEntry[], songOf: (entry: HistoryEntry) => string | undefined = () => undefined) => media?.keepWidget(history.map((e) => e.key), history[0]?.title ?? '', history[0]?.subtitle ?? '', JSON.stringify(
-    history.flatMap((e) => { const uri = songOf(e); return uri ? [{ key: e.key, uri, title: e.title ?? '', artist: e.subtitle ?? '', at: e.finished ? 0 : Math.round(e.time * 1000) }] : []; }).slice(0, 5),
+    history.flatMap((e) => { const uri = songOf(e); return uri ? [{ key: e.key, uri, title: e.title ?? '', artist: e.subtitle ?? '', at: e.finished || e.time > e.duration - 10 ? 0 : Math.round(e.time * 1000) }] : []; }).slice(0, 5),
   )),
   /** What the widget plays without the app, to go on with when the app opens. Null when that is nothing. */
   playsAlone: async () => (await media?.playsAlone()) ?? null,

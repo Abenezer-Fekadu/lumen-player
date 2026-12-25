@@ -190,7 +190,8 @@ class CarService : MediaLibraryService() {
       .setHandleAudioBecomingNoisy(true).setWakeMode(C.WAKE_MODE_LOCAL).build()
     car.addListener(object : Player.Listener {
       override fun onMediaItemTransition(item: MediaItem?, reason: Int) = remember()
-      override fun onIsPlayingChanged(isPlaying: Boolean) { if (!isPlaying) remember() }
+      // Not for each hitch: writing holds up the buttons of the widget.
+      override fun onPlayWhenReadyChanged(on: Boolean, reason: Int) { if (!on) remember() }
       override fun onShuffleModeEnabledChanged(on: Boolean) { session?.setMediaButtonPreferences(buttons()) }
       override fun onEvents(player: Player, events: Player.Events) { if (events.containsAny(Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_MEDIA_METADATA_CHANGED, Player.EVENT_TIMELINE_CHANGED)) tell() }
       // One bad file does not end the music.
@@ -265,7 +266,8 @@ class CarService : MediaLibraryService() {
   /** Where the music stopped, for the next drive. */
   private fun remember() {
     val now = car.currentMediaItem ?: return
-    LumenWidget.stopped(this, now.mediaId.substringAfter(CarLibrary.IN), car.currentPosition)
+    // What was all but over begins again.
+    LumenWidget.stopped(this, now.mediaId.substringAfter(CarLibrary.IN), car.currentPosition.takeUnless { car.duration != C.TIME_UNSET && it > car.duration - 10000 } ?: 0)
     store.edit().putString("song", now.mediaId).putLong("at", car.currentPosition).putBoolean("shuffle", car.shuffleModeEnabled).apply()
   }
 

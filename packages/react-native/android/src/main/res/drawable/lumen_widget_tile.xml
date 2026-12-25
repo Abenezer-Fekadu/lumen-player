@@ -1,4 +1,6 @@
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+  <!-- A size, so that it stays a square where a cover would. -->
+  <size android:width="96dp" android:height="96dp" />
   <solid android:color="#FFFFFFFF" />
   <corners android:radius="12dp" />
 </shape>
