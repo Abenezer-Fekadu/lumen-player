@@ -4,6 +4,8 @@ The part for a version becomes the text of its release, which the app shows befo
 
 ## 0.12.0
 
+- **A heart on the widget:** add the song that plays to your **favourites**, or take it out again, without opening Lumen. The heart is there when you next open the app, and in the car.
+- **A sleep timer on the widget:** press the **moon** to stop the music in **15, 30 or 60 minutes**, and once more to turn it off. The widget says when it stops. If you open Lumen in the meantime, the timer goes on there. The moon needs a widget that is **four columns wide**, and two rows high on most phones.
 - **Songs from the widget count too:** what you hear from the widget or in the car, without opening Lumen, now shows in your **history** and your **year in music**. It is added when you next open the app. Nothing is kept in **incognito mode**.
 - **Your sound everywhere:** the **equaliser**, volume boost, even loudness, skipping silence, mono and the other audio settings now also work when music plays without the app. Only **crossfade** still needs the app.
 

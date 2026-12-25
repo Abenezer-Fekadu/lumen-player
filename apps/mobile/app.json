@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Lumen Player", "slug": "lumen-player", "version": "0.11.0", "scheme": "lumen",
+    "name": "Lumen Player", "slug": "lumen-player", "version": "0.12.0", "scheme": "lumen",
     "orientation": "default", "backgroundColor": "#0c0d10", "icon": "./assets/icon.png",
     "ios": {
       "bundleIdentifier": "app.lumen.player", "supportsTablet": true,

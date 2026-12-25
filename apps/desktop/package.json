@@ -3,7 +3,7 @@
   "productName": "Lumen Player",
   "description": "Plays links and files, with subtitles, audio files, chapters and themes",
   "private": true,
-  "version": "0.11.0",
+  "version": "0.12.0",
   "author": {
     "name": "Abenezer Fekadu",
     "email": "50666961+Abenezer-Fekadu@users.noreply.github.com"

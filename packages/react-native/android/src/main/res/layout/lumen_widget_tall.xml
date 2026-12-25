@@ -22,6 +22,7 @@
         <ImageView android:id="@+id/lumen_next" android:layout_width="44dp" android:layout_height="48dp" android:padding="10dp" android:src="@drawable/lumen_next" android:tint="#f3f1ec" android:contentDescription="@string/lumen_widget_next" android:visibility="gone" />
         <ImageView android:id="@+id/lumen_shuffle" android:layout_width="44dp" android:layout_height="48dp" android:padding="11dp" android:src="@drawable/lumen_shuffle" android:tint="#f3f1ec" android:contentDescription="@string/lumen_widget_shuffle" android:visibility="gone" />
         <FrameLayout android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+        <ImageView android:id="@+id/lumen_sleep" android:layout_width="44dp" android:layout_height="48dp" android:padding="11dp" android:src="@drawable/lumen_moon" android:tint="#a5a29b" android:contentDescription="@string/lumen_widget_sleep" android:visibility="gone" />
         <ImageView android:id="@+id/lumen_heart" android:layout_width="44dp" android:layout_height="48dp" android:padding="10dp" android:src="@drawable/lumen_heart_empty" android:tint="#a5a29b" android:contentDescription="@string/lumen_widget_like" android:visibility="gone" />
       </LinearLayout>
     </LinearLayout>

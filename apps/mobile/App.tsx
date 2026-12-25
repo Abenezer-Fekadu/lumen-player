@@ -28,6 +28,7 @@ import { c, confirm, Incognito, OpenSettings, Option, Questions, Screen, Sheet, 
 const storage: StorageAdapter = {
   get: (k) => AsyncStorage.getItem(k), set: (k, v) => AsyncStorage.setItem(k, v), remove: (k) => AsyncStorage.removeItem(k),
 };
+const none: FavouriteEntry[] = [];
 const CUSTOM = 'lumen:custom';
 /** What this app does unless the viewer chose otherwise. */
 const usual: PlayerOptions = { background: true, remember: { plays: true } };
@@ -79,7 +80,7 @@ function App({ saved }: { saved: PlayerOptions }) {
   const [visited, setVisited] = useState<Tab[]>(['videos']);
   const [linkProblem, setLinkProblem] = useState('');
   const [problem, setProblem] = useState<{ text: string; again?: () => void } | null>(null);
-  const [history, setHistory] = useState<HistoryEntry[]>([]), [hearts, setHearts] = useState<FavouriteEntry[]>([]), [resume, setResume] = useState<string | null>(null), [bookmarks, setBookmarks] = useState<BookmarkEntry[]>([]);
+  const [history, setHistory] = useState<HistoryEntry[]>([]), [hearts, setHearts] = useState<FavouriteEntry[] | null>(null), [resume, setResume] = useState<string | null>(null), [bookmarks, setBookmarks] = useState<BookmarkEntry[]>([]);
   const seen = useMemo(() => new Map(history.map((e) => [e.key, e])), [history]);
   const updates = useUpdates(), [updating, setUpdating] = useState(false);
   const phone = usePhone(playing), lists = usePlaylists();
@@ -243,7 +244,7 @@ function App({ saved }: { saved: PlayerOptions }) {
     hide: !hasPrivate ? undefined : (entry) => confirm(`Move “${entry.title ?? entry.name}” to the private folder?`,
       `It leaves your gallery, your history and every other app. You find it under Folders, behind the lock of your phone. If you ever uninstall Lumen, move it back first.${asksTwice() !== false && !entry.ref.startsWith('folder:') ? ' Android then asks to delete it from its old place: allow that, the private copy is already safe.' : ''}`,
       'Move', () => secret.take(entry, () => void hidden(entry)), undefined, 'lock'),
-    liked: (entry) => hearts.some((e) => e.key === entry.id),
+    liked: (entry) => !!hearts?.some((e) => e.key === entry.id),
     like: (entry, on) => void player.setFavourite(toItems([entry])[0], on, entry.duration),
     tone: Platform.OS !== 'android' ? undefined : (entry, kind) => void (async () => {
       try {
@@ -258,16 +259,17 @@ function App({ saved }: { saved: PlayerOptions }) {
     videos: <Videos {...files} />,
     folders: <Folders {...files} secret={secret} onChanged={() => void Promise.all([phone.load(), phone.loadSongs()])} gone={gone} onFiles={() => void openFiles()} />,
     network: <Network {...{ seen, play, more }} history={history} again={(e) => void again(e)} forget={forget} addTo={setAdding} onLink={openLink} problem={linkProblem} onSample={(item) => { setLinkProblem(''); void load({ ...item, ref: item.src }); }} />,
-    playlists: <PlaylistsScreen {...files} lists={lists} hearts={hearts} />,
+    playlists: <PlaylistsScreen {...files} lists={lists} hearts={hearts ?? none} />,
     history: <History history={history} bookmarks={bookmarks} onForgetBookmark={(key, time) => void player.forgetBookmarks(key, time)} again={(e, at) => void again(e, at)} forget={forget} addTo={setAdding} incognito={incognito} onIncognito={(on) => change('incognito', on)} years={years} songs={phone.songs} play={play} onForgetYear={(y) => void player.forgetListened(y).then(readYears)} />,
   };
   // Play on the widget while the app was closed: go on with the last one, once the files it may belong to are known.
   // What the car shows besides the songs of the phone. Android reads it itself, so the app need not run then.
   const drive = useMemo(() => {
     const songs = (list: { ref?: string }[]) => list.flatMap((e) => (e.ref?.startsWith('media:') ? [e.ref.slice(6)] : []));
-    return [{ id: 'hearts', title: 'Favourites', songs: songs(hearts) }, ...lists.all.map((p) => ({ id: p.id, title: p.name, songs: songs(p.entries) }))].filter((s) => s.songs.length);
+    return [{ id: 'hearts', title: 'Favourites', songs: songs(hearts ?? none) }, ...lists.all.map((p) => ({ id: p.id, title: p.name, songs: songs(p.entries) }))].filter((s) => s.songs.length);
   }, [hearts, lists.all]);
-  useEffect(() => { car?.keep(drive); }, [drive]);
+  const ready = hearts !== null; // before, it would forget them for a moment
+  useEffect(() => { if (ready) car?.keep(drive); }, [drive, ready]);
   useEffect(() => car?.follow(player), [player]);
   useEffect(() => widget.onResume(setResume), []);
   useEffect(() => {
@@ -282,12 +284,14 @@ function App({ saved }: { saved: PlayerOptions }) {
     if (!car || Platform.OS !== 'android' || phone.songAccess === null) return;
     const songs = new Map(phone.songs.map((x) => [x.ref, x]));
     // First what was heard, so that a song that goes on here counts once.
-    const heard = await car.heard();
+    const itemOf = ({ uri, title, artist }: { uri: string; title: string; artist: string }): MediaItem => {
+      const ref = `media:${uri}`, song = songs.get(ref);
+      return song ? toItems([song])[0] : { src: uri, id: ref, ref, title, subtitle: artist || undefined, sound: true };
+    };
+    const [heard, loved] = await Promise.all([car.heard(), car.hearts()]);
+    for (const e of loved) await player.setFavourite(itemOf(e), e.on, e.duration);
     if (heard.length) {
-      await player.addListened(heard.map(({ uri, title, artist, ...e }) => {
-        const ref = `media:${uri}`, song = songs.get(ref);
-        return { ...e, item: song ? toItems([song])[0] : { src: uri, id: ref, ref, title, subtitle: artist || undefined, sound: true } };
-      }));
+      await player.addListened(heard.map((e) => ({ ...e, item: itemOf(e) })));
       void readYears();
     }
     const now = await widget.playsAlone(), song = now && songs.get(`media:${now.uri}`), { item, wantsPlay } = player.getState();
@@ -295,6 +299,7 @@ function App({ saved }: { saved: PlayerOptions }) {
     if (!song || (wantsPlay && item && historyKey(item) === song.id)) return;
     play(phone.songs, song, { at: now.at });
     if (now.shuffled) player.setShuffle(true);
+    if (now.sleep) player.setSleep(now.sleep);
   };
   useEffect(() => { if (AppState.currentState === 'active') void follow.current(); }, [phone.songs, phone.songAccess]);
   useEffect(() => { const sub = AppState.addEventListener('change', (s) => { if (s === 'active') void follow.current(); }); return () => sub.remove(); }, []);

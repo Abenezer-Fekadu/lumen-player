@@ -60,6 +60,7 @@ class ShownRecord : Record {
   @Field val stepBack: Int = 10
   @Field val key: String = ""
   @Field val liked: Boolean? = null
+  @Field val sleepAt: Double? = null
 }
 class SoundRecord : Record {
   @Field val skipSilence: Boolean = false
@@ -178,6 +179,7 @@ class MediaModule : Module() {
     Function("keepWidget") { keys: List<String>, title: String, artist: String, songs: String -> LumenWidget.keep(context.applicationContext, keys, title, artist, songs) }
     Function("followAlone") { json: String -> val app = context.applicationContext; main.post { CarService.follow(app, json) }; Unit }
     AsyncFunction("heardAlone") { promise: Promise -> val app = context.applicationContext; main.post { CarService.heard(app) { promise.resolve(it) } } }
+    AsyncFunction("lovedAlone") { promise: Promise -> val app = context.applicationContext; main.post { promise.resolve(CarService.loved(app)) } }
     /** What plays without the app, begun on the widget. */
     AsyncFunction("playsAlone") { promise: Promise -> main.post { promise.resolve(CarService.give()) } }
 
@@ -277,7 +279,7 @@ class MediaModule : Module() {
     }
     Function("setImmersive") { on: Boolean -> main.post { immerse(on) }; Unit }
     Function("untune") { player: VideoPlayer -> main.post { if ((session?.player as? LocalPlayer)?.exo === player.player) handOver(); tuners.remove(player)?.close() }; Unit }
-    Function("show") { what: ShownRecord? -> main.post { show(what?.let { Shown(it.title, it.artist, it.artwork, it.uri, it.next, it.previous, it.step, it.stepBack, it.key, it.liked) }) }; Unit }
+    Function("show") { what: ShownRecord? -> main.post { show(what?.let { Shown(it.title, it.artist, it.artwork, it.uri, it.next, it.previous, it.step, it.stepBack, it.key, it.liked, it.sleepAt?.toLong()) }) }; Unit }
     Function("setPicture") { on: Boolean -> main.post { picture = on; applyPicture() }; Unit }
     AsyncFunction("waitForTurn") { wide: Boolean, promise: Promise -> main.post { waitForTurn(wide, promise) }; Unit }
 
@@ -443,7 +445,7 @@ class MediaModule : Module() {
     if (player !== heard) { heard?.removeListener(beat); player?.addListener(beat); heard = player }
     val what = shown
     if (player == null || what == null) { picturedFor = null; return LumenWidget.show(app, null) }
-    LumenWidget.show(app, Track(what.key, what.title, what.artist, LumenWidget.going(player), what.next, what.previous, what.liked, what.uri.takeIf { it.startsWith("content://media/external/audio/") }.orEmpty()))
+    LumenWidget.show(app, Track(what.key, what.title, what.artist, LumenWidget.going(player), what.next, what.previous, what.liked, what.uri.takeIf { it.startsWith("content://media/external/audio/") }.orEmpty(), what.sleepAt))
     val data = local?.metadata ?: return
     if (data == picturedFor || what.key.isEmpty() || !LumenWidget.used(app)) return
     picturedFor = data

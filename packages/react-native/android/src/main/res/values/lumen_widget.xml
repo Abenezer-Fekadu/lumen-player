@@ -9,6 +9,9 @@
   <string name="lumen_widget_previous">Previous</string>
   <string name="lumen_widget_shuffle">Shuffle all songs</string>
   <string name="lumen_widget_play_song">Play %1$s</string>
+  <string name="lumen_widget_sleep">Sleep timer</string>
+  <string name="lumen_widget_sleeps">Stops at %1$s</string>
+  <string name="lumen_widget_sleeps_end">Stops after this song</string>
   <string name="lumen_widget_like">Add to favourites</string>
   <string name="lumen_widget_unlike">Remove from favourites</string>
 </resources>

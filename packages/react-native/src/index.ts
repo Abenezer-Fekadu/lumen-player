@@ -13,12 +13,14 @@ export const car = media && {
   /** Music that plays without the app, from the car or the widget, then sounds as it does in the app. Crossfade needs the app. */
   follow(player: Player): () => void {
     const tell = () => {
-      const { audio: a, remember, incognito } = player.config;
-      media!.followAlone(JSON.stringify({ skipSilence: a.skipSilence, equaliser: a.equaliser, boost: a.boost, level: a.level, unplug: a.unplug, channels: a.channels, normalise: a.normalise, mix: a.others === 'mix', notes: (remember.history || remember.plays) && !incognito, hidden: incognito }));
+      const { audio: a, controls, remember, storage, incognito } = player.config;
+      media!.followAlone(JSON.stringify({ skipSilence: a.skipSilence, equaliser: a.equaliser, boost: a.boost, level: a.level, unplug: a.unplug, channels: a.channels, normalise: a.normalise, mix: a.others === 'mix', notes: (remember.history || remember.plays) && !incognito, hidden: incognito, hearts: controls.favourites && !!storage && !incognito, sleep: controls.sleep }));
     };
     tell();
     return player.on('configchange', tell);
   },
+  /** The hearts that the widget gave or took back that way since the last time you asked, the oldest first, for `player.setFavourite`. It knows the favourites from the shelf `hearts` of `keep`. */
+  async hearts(): Promise<{ uri: string; title: string; artist: string; duration: number; on: boolean }[]> { return JSON.parse(await media!.lovedAlone()); },
   /** What was heard that way since the last time you asked, for `player.addListened`. Each part is given once. */
   async heard(): Promise<(Omit<Listened, 'item'> & { uri: string; title: string; artist: string })[]> { return JSON.parse(await media!.heardAlone()); },
 };
@@ -109,6 +111,13 @@ export function createPlayer(options?: PlayerOptions): Player {
   return player;
 }
 
+/** The moon of the widget: 15 minutes, 30, 60, and off again. The same as in Hearts.kt. */
+const nextSleep = (now: number | 'end' | null) => {
+  if (now === 'end') return null;
+  // What is left of a timer that the app took over belongs to the step it came from.
+  const steps = [15, 30, 60], from = !now || Number.isInteger(now) ? now ?? 0 : steps.find((n) => n > now) ?? now;
+  return steps.find((n) => n > from) ?? null;
+};
 /** Tells the notification and the lock screen what plays, and follows their buttons. */
 function nowPlaying(player: Player) {
   let last = '';
@@ -121,6 +130,7 @@ function nowPlaying(player: Player) {
       artwork: incognito ? '' : item.poster ?? (/^https?:/.test(item.picture ?? '') ? item.picture! : ''), uri: incognito ? '' : item.picture || item.src,
       next: player.hasNext, previous: player.hasPrevious, step: stepOf(player.config, 1), stepBack: stepOf(player.config, -1),
       key: incognito ? '' : historyKey(item), liked: player.canFavourite ? player.getState().favourite : null,
+      sleepAt: !player.config.controls.sleep ? null : player.getState().sleep === 'end' ? -1 : player.getState().sleepAt ?? 0,
     };
     const text = JSON.stringify(shown);
     if (text !== last) { last = text; media!.show(shown); }
@@ -129,12 +139,12 @@ function nowPlaying(player: Player) {
   const offs = [
     player.subscribe(() => {
       const s = player.getState();
-      if (s.item !== was.item || s.status !== was.status || s.index !== was.index || s.playlist !== was.playlist || s.audioOnly !== was.audioOnly || s.favourite !== was.favourite || s.duration !== was.duration || s.cast !== was.cast) tell();
+      if (s.item !== was.item || s.status !== was.status || s.index !== was.index || s.playlist !== was.playlist || s.audioOnly !== was.audioOnly || s.favourite !== was.favourite || s.sleep !== was.sleep || s.sleepAt !== was.sleepAt || s.duration !== was.duration || s.cast !== was.cast) tell();
       was = s;
     }),
     player.on('configchange', tell),
   ];
-  const sub = media!.addListener('command', ({ name }) => { if (name === 'next') player.next(); else if (name === 'previous') player.previous(); else player.toggleFavourite(); });
+  const sub = media!.addListener('command', ({ name }) => { if (name === 'next') player.next(); else if (name === 'previous') player.previous(); else if (name === 'sleep') player.setSleep(nextSleep(player.getState().sleep)); else player.toggleFavourite(); });
   player.on('destroy', () => { offs.forEach((off) => off()); sub.remove(); });
 }
 

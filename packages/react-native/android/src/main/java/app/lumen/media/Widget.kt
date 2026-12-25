@@ -19,6 +19,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.text.format.DateFormat
 import android.util.LruCache
 import android.util.Size
 import android.util.SizeF
@@ -27,11 +28,12 @@ import android.widget.RemoteViews
 import androidx.media3.common.Player
 import app.lumen.volume.R
 import java.io.File
+import java.util.Date
 import java.util.concurrent.Executors
 import org.json.JSONArray
 
 /** What the widget says. `key` is '' for what nobody else should see. */
-data class Track(val key: String, val title: String, val artist: String, val playing: Boolean, val next: Boolean, val previous: Boolean, /** Null when there are no hearts. */ val liked: Boolean?, /** Its address, when it is a song of this phone. */ val song: String = "")
+data class Track(val key: String, val title: String, val artist: String, val playing: Boolean, val next: Boolean, val previous: Boolean, /** Null when there are no hearts. */ val liked: Boolean?, /** Its address, when it is a song of this phone. */ val song: String = "", /** When the sleep timer stops it, in milliseconds since 1970. 0 when it does not, -1 after this song, null when there is no such timer. */ val sleepAt: Long? = null)
 /** A song that was heard lately. `at` is where it stopped, in milliseconds. */
 data class Heard(val key: String, val uri: String, val title: String, val artist: String, val at: Long)
 
@@ -41,14 +43,16 @@ fun heardFrom(json: String): List<Heard> = runCatching {
   (0 until all.length()).map { all.getJSONObject(it) }.map { Heard(it.getString("key"), it.getString("uri"), it.optString("title"), it.optString("artist"), it.optLong("at")) }.filter { it.uri.startsWith("content://media/") }
 }.getOrDefault(emptyList())
 
-/** The arrangements, by the size in dp from which they fit. `buttons` is how many stand beside play: next, then the heart, then previous. */
+/** The arrangements, by the size in dp from which they fit. `buttons` is how many stand beside play: next, then the heart, then previous, then the sleep timer. */
 enum class Arrangement(val width: Int, val height: Int, val buttons: Int) {
   STRIP(100, 40, 0), ROW(220, 40, 1), WIDE(290, 40, 2), LONG(340, 40, 3),
-  SQUARE(100, 110, 0), SMALL(230, 110, 1), CARD(275, 110, 2), FULL(320, 110, 3),
+  SQUARE(100, 110, 0), SMALL(230, 110, 1), CARD(275, 110, 2), FULL(320, 110, 3), BROAD(370, 110, 4),
   /** With the last songs below. */
-  TALL(275, 190, 2), GRAND(320, 190, 3);
+  TALL(275, 190, 4), GRAND(370, 236, 4);
   val line get() = height < 110
   val songs get() = height >= 190
+  /** The buttons have a line of their own. */
+  val deep get() = this == TALL
 }
 fun shapeOf(width: Int, height: Int) = Arrangement.entries.lastOrNull { width >= it.width && height >= it.height } ?: Arrangement.STRIP
 
@@ -121,7 +125,7 @@ class LumenWidget : AppWidgetProvider() {
     private val covers = LruCache<String, Bitmap>(12)
     /** One of the last songs was pressed while the app plays. Gets its key. */
     var asked: ((String) -> Unit)? = null
-    /** Next, previous and like are for the app to do. */
+    /** Next, previous, like and sleep are for the app to do. */
     var command: ((String) -> Unit)? = null
     /** A widget was put on the home screen while something plays. */
     var wanted: (() -> Unit)? = null
@@ -259,7 +263,7 @@ class LumenWidget : AppWidgetProvider() {
     private fun view(context: Context, shape: Arrangement, now: Track?, picture: Bitmap?, alone: Boolean, songs: List<Pair<Heard, Bitmap?>>): RemoteViews {
       val store = store(context)
       val colour = { name: String -> Color.parseColor(store.getString(name, null) ?: colours[name]) }
-      val views = RemoteViews(context.packageName, when { shape == Arrangement.SQUARE -> R.layout.lumen_widget_square; shape.line -> R.layout.lumen_widget_row; shape.songs -> R.layout.lumen_widget_tall; else -> R.layout.lumen_widget_card })
+      val views = RemoteViews(context.packageName, when { shape == Arrangement.SQUARE -> R.layout.lumen_widget_square; shape.line -> R.layout.lumen_widget_row; shape.deep -> R.layout.lumen_widget_deep; shape.songs -> R.layout.lumen_widget_tall; else -> R.layout.lumen_widget_card })
       val tint = { id: Int, name: String -> views.setInt(id, "setColorFilter", colour(name)) }
       tint(R.id.lumen_back, "panel")
       val mood = store.getInt("mood", 0)
@@ -272,9 +276,12 @@ class LumenWidget : AppWidgetProvider() {
       views.setTextViewText(R.id.lumen_title, title.ifEmpty { context.applicationInfo.loadLabel(context.packageManager) })
       views.setTextColor(R.id.lumen_title, colour("ink"))
       if (shape != Arrangement.SQUARE) {
-        views.setTextViewText(R.id.lumen_artist, artist)
+        // When it stops, rather than how long is left: that would have to be drawn again every minute.
+        val sleeps = now?.sleepAt?.takeIf { it != 0L }?.let { if (it < 0) context.getString(R.string.lumen_widget_sleeps_end) else context.getString(R.string.lumen_widget_sleeps, DateFormat.getTimeFormat(context).format(Date(it))) }
+        val about = listOfNotNull(sleeps, artist.ifEmpty { null }).joinToString(" · ")
+        views.setTextViewText(R.id.lumen_artist, about)
         views.setTextColor(R.id.lumen_artist, colour("dim"))
-        views.setViewVisibility(R.id.lumen_artist, if (artist.isEmpty()) View.GONE else View.VISIBLE)
+        views.setViewVisibility(R.id.lumen_artist, if (about.isEmpty()) View.GONE else View.VISIBLE)
       }
 
       if (shape.line) views.setViewVisibility(R.id.lumen_picture, if (shape == Arrangement.STRIP) View.GONE else View.VISIBLE)
@@ -304,6 +311,10 @@ class LumenWidget : AppWidgetProvider() {
         button(R.id.lumen_shuffle, "shuffle", alone && shape.buttons >= 1)
         tint(R.id.lumen_shuffle, "ink")
         button(R.id.lumen_heart, "like", now?.liked != null && shape.buttons >= 2)
+        if (shape.buttons >= 4) {
+          button(R.id.lumen_sleep, "sleep", now?.sleepAt != null)
+          tint(R.id.lumen_sleep, if ((now?.sleepAt ?: 0L) != 0L) "accent" else "dim")
+        }
         tint(R.id.lumen_previous, "ink")
         tint(R.id.lumen_next, "ink")
         tint(R.id.lumen_heart, if (now?.liked == true) "accent" else "dim")

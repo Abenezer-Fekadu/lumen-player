@@ -3,7 +3,7 @@ import { AppState, Platform } from 'react-native';
 import type { VideoPlayer as NativePlayer } from 'expo-video';
 import type { CastAdapter, CastDevice, CastState, EngineSink, MediaFacts, MediaItem, SourceType, Speaker, Tone } from '@lumen-player/core';
 
-interface Shown { title: string; artist: string; artwork: string; uri: string; next: boolean; previous: boolean; step: number; stepBack: number; /** For the widget: who it is, or '' for what nobody else should see. */ key: string; liked: boolean | null }
+interface Shown { title: string; artist: string; artwork: string; uri: string; next: boolean; previous: boolean; step: number; stepBack: number; /** For the widget: who it is, or '' for what nobody else should see. */ key: string; liked: boolean | null; /** When the sleep timer stops it. 0 when it does not, -1 after this one, null when there is no such timer. */ sleepAt: number | null }
 interface Sound { skipSilence: boolean; equaliser: string; boost: number; level: boolean; unplug: boolean; channels: string }
 /** Colours such as #17181c. */
 export interface WidgetLook { panel: string; raised: string; ink: string; dim: string; accent: string; onAccent: string }
@@ -11,7 +11,7 @@ interface Remote { time: number; duration: number; paused: boolean; waiting: boo
 interface Events {
   /** Another app shared something while this one runs. Ask with `takeShared`. */
   shared: Record<string, never>;
-  command: { name: 'next' | 'previous' | 'like' };
+  command: { name: 'next' | 'previous' | 'like' | 'sleep' };
   /** The widget wants to go on with something. Ask with `takeResume`. */
   resume: Record<string, never>;
   devices: { devices: CastDevice[] };
@@ -93,7 +93,9 @@ export interface MediaModule {
   /** Forgets what the widget remembers unless it is one of these. */
   keepWidget(keys: string[], title: string, artist: string, songs: string): void;
   /** What plays without the app, begun on the widget: a song of the phone, and where it is in seconds. */
-  playsAlone(): Promise<{ uri: string; at: number; shuffled: boolean } | null>;
+  playsAlone(): Promise<{ uri: string; at: number; shuffled: boolean; sleep: number } | null>;
+  /** The hearts that were given and taken back without the app since the last time, as JSON. */
+  lovedAlone(): Promise<string>;
   /** What a music file says about itself. `cover` is the address of a small file, or ''. */
   tags(uri: string): Promise<{ title: string; artist: string; album: string; genre?: string; cover: string }>;
   /** What a file on the phone says about itself, for people who want to know more. */
