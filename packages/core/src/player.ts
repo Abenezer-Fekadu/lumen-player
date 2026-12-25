@@ -11,7 +11,7 @@ import { fits, nextFit } from './fit';
 import { cuesAt, parseCues, toVtt, type Cue } from './subtitles';
 import type {
   Bookmark, BookmarkEntry, FavouriteEntry,
-  AudioCompanion, CastState, CustomControl, EngineSink, EngineState, ExternalAudioTrack, ExternalTextTrack, Fit, HistoryEntry, MediaEngine, MediaItem,
+  AudioCompanion, CastState, CustomControl, EngineSink, EngineState, ExternalAudioTrack, ExternalTextTrack, Fit, HistoryEntry, Listened, MediaEngine, MediaItem,
   MediaTrack, PlayerError, PlayerEvents, PlayerState, SkipMarker, SubtitleSearchState,
   Tone,
 } from './types';
@@ -1183,6 +1183,31 @@ export class Player {
       const old = list.find((e) => e.key === key), length = duration || old?.duration || 0, rest = list.filter((e) => e.key !== key);
       return watched ? [{ ...old, key, title: item.title, subtitle: item.subtitle, ref: item.ref, time: Math.floor(length), duration: Math.floor(length), at: Date.now(), finished: true }, ...rest] : rest;
     });
+  }
+  /**
+   * Adds what was heard outside this player, such as in a service of the phone, oldest first: to the history, the places where
+   * things stopped, and the year in music, as far as each is remembered. Leave out what was heard in incognito mode.
+   */
+  async addListened(list: Listened[]) {
+    if (!list.length) return;
+    const { remember, storage } = this._config, here = this.state.item, last = new Map(list.map((e) => [historyKey(e.item), e]));
+    this.tally.include(list);
+    // What is open here is known better, and what is too short was only tried.
+    const news = [...last.values()].filter((e) => e.time >= 5 && e.duration > 0 && !(here && historyKey(here) === historyKey(e.item)));
+    if (storage && (remember.history || remember.position) && news.length) {
+      const known = new Map((await this.history()).map((e) => [e.key, e.at])), newer = news.filter((e) => !((known.get(historyKey(e.item)) ?? 0) > e.at));
+      if (remember.position) for (const { item, time, duration, finished } of newer) {
+        if (finished || time < 10 || time > duration * 0.95) await this.store('remove', this.positionKey(item)); else await this.store('set', this.positionKey(item), JSON.stringify([Math.floor(time), Math.floor(duration)]));
+      }
+      if (remember.history) await this.changeHistory((old) => {
+        const added = newer.map(({ item, at, time, duration, finished }): HistoryEntry => {
+          const done = finished || time > duration * 0.95;
+          return { key: historyKey(item), title: item.title, subtitle: item.subtitle, ref: item.ref, poster: /^https?:/.test(item.poster ?? '') ? item.poster : undefined, time: Math.floor(finished ? duration : time), duration: Math.floor(duration), at, finished: done };
+        }), keys = new Set(added.map((e) => e.key));
+        return [...added, ...old.filter((e) => !keys.has(e.key))].sort((a, b) => b.at - a.at);
+      });
+    }
+    await this.tally.settled();
   }
   /** Forgets one entry with its position, or everything. */
   async clearHistory(key?: string) {

@@ -73,6 +73,10 @@ export interface MediaModule {
   clip(uri: string, from: number, to: number, name: string, sound: boolean): Promise<string | null>;
   stopClip(): void;
   keepCar(json: string): void;
+  /** The settings that also hold for music that plays without the app. */
+  followAlone(json: string): void;
+  /** What was heard without the app since the last time, as JSON. */
+  heardAlone(): Promise<string>;
   homeSearch(): Promise<boolean>;
   homeLook(host: string): Promise<Home>;
   homeList(home: Home, path: string): Promise<string>;

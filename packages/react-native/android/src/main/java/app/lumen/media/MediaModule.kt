@@ -176,11 +176,14 @@ class MediaModule : Module() {
     Function("offerWidget") { LumenWidget.offer(context.applicationContext) }
     Function("paintWidget") { look: Map<String, String> -> LumenWidget.paint(context.applicationContext, look) }
     Function("keepWidget") { keys: List<String>, title: String, artist: String, songs: String -> LumenWidget.keep(context.applicationContext, keys, title, artist, songs) }
+    Function("followAlone") { json: String -> val app = context.applicationContext; main.post { CarService.follow(app, json) }; Unit }
+    AsyncFunction("heardAlone") { promise: Promise -> val app = context.applicationContext; main.post { CarService.heard(app) { promise.resolve(it) } } }
     /** What plays without the app, begun on the widget. */
     AsyncFunction("playsAlone") { promise: Promise -> main.post { promise.resolve(CarService.give()) } }
 
     OnCreate {
       home = context.applicationContext
+      LumenWidget.refresh(context.applicationContext)
       LumenWidget.command = command
       LumenWidget.asked = chosen
       LumenWidget.wanted = { main.post { picturedFor = null; widget() } }

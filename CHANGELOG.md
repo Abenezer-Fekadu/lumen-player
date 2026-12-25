@@ -2,6 +2,11 @@
 
 The part for a version becomes the text of its release, which the app shows before it updates. The app carries all of it too: run `node tools/notes.mjs` after a change.
 
+## 0.12.0
+
+- **Songs from the widget count too:** what you hear from the widget or in the car, without opening Lumen, now shows in your **history** and your **year in music**. It is added when you next open the app. Nothing is kept in **incognito mode**.
+- **Your sound everywhere:** the **equaliser**, volume boost, even loudness, skipping silence, mono and the other audio settings now also work when music plays without the app. Only **crossfade** still needs the app.
+
 ## 0.11.0
 
 - **Music goes on when you leave it:** press back or close, and the song shrinks to a bar above the tabs instead of stopping. It has the cover, the name, and buttons for back, play and next. Tap it to open the music screen again, or press **✕** when you really want it to stop. It is there in the web and Linux apps too. Private songs still close at once.

@@ -3,13 +3,24 @@ import * as Battery from 'expo-battery';
 import { useEffect, useRef, useState } from 'react';
 import { AppState, processColor } from 'react-native';
 import { ExpoVideoEngine } from './engine';
-import type { HistoryEntry, MediaFacts } from '@lumen-player/core';
+import type { HistoryEntry, Listened, MediaFacts } from '@lumen-player/core';
 import { media, type Home, type HomeFile, type WidgetLook } from './media';
 export { setTone, type WidgetLook } from './media';
 /** What a file on the phone says about itself; `factTexts` puts it into words. Nothing where that is not possible. */
 /** Android Auto shows all songs of the phone by itself. This adds lists of the app, by the `content:` addresses of their songs, and leaves out folders by their id. */
 export const car = media && {
   keep: (shelves: { id: string; title: string; songs: string[] }[], hidden: string[] = []): void => media!.keepCar(JSON.stringify({ shelves, hidden })),
+  /** Music that plays without the app, from the car or the widget, then sounds as it does in the app. Crossfade needs the app. */
+  follow(player: Player): () => void {
+    const tell = () => {
+      const { audio: a, remember, incognito } = player.config;
+      media!.followAlone(JSON.stringify({ skipSilence: a.skipSilence, equaliser: a.equaliser, boost: a.boost, level: a.level, unplug: a.unplug, channels: a.channels, normalise: a.normalise, mix: a.others === 'mix', notes: (remember.history || remember.plays) && !incognito, hidden: incognito }));
+    };
+    tell();
+    return player.on('configchange', tell);
+  },
+  /** What was heard that way since the last time you asked, for `player.addListened`. Each part is given once. */
+  async heard(): Promise<(Omit<Listened, 'item'> & { uri: string; title: string; artist: string })[]> { return JSON.parse(await media!.heardAlone()); },
 };
 export type { Home, HomeFile } from './media';
 /**

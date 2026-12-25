@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.MediaStore.Audio.Media
 import android.view.KeyEvent
 import androidx.annotation.OptIn
@@ -22,6 +23,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.CommandButton
@@ -50,6 +52,18 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 data class CarSong(val uri: String, val title: String, val artist: String = "", val album: String = "", val albumId: String = "", val folder: String = "")
+/** The settings that also hold while the app is away. `hidden` is incognito mode. */
+data class Ways(val sound: Sound = Sound(false, "off", 0.0, false, true), val normalise: Boolean = false, val mix: Boolean = false, val notes: Boolean = false, val hidden: Boolean = false) {
+  companion object {
+    fun from(json: String): Ways = runCatching {
+      val all = JSONObject(json)
+      Ways(
+        Sound(all.optBoolean("skipSilence"), all.optString("equaliser", "off"), all.optDouble("boost", 0.0), all.optBoolean("level"), all.optBoolean("unplug", true), all.optString("channels", "stereo")),
+        all.optBoolean("normalise"), all.optBoolean("mix"), all.optBoolean("notes"), all.optBoolean("hidden")
+      )
+    }.getOrDefault(Ways())
+  }
+}
 /** A list that the app made: favourites, or a playlist. */
 data class CarShelf(val id: String, val title: String, val songs: List<String>)
 
@@ -128,12 +142,39 @@ class CarService : MediaLibraryService() {
   private var session: MediaLibrarySession? = null
   private val work = MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor())
   private var library: CarLibrary? = null
+  private lateinit var tuner: Tuner
+  private val loudness = lazy { Loudness(applicationContext) }
+  private var ways = Ways()
+  private val diary = Diary(SystemClock::elapsedRealtime, System::currentTimeMillis) { if (ways.notes) DiaryFile.add(applicationContext, it) }
+  private var length = 0L
   private val store by lazy { getSharedPreferences("lumen-car", Context.MODE_PRIVATE) }
 
   private val appBegins = object : Player.Listener {
     // It also says that it plays after a hitch. By then the car may have paused it.
     override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying && app?.playWhenReady == true) turnTo(app) }
   }
+  /** Everything as the viewer set it in the app. */
+  private fun follow(next: Ways) {
+    note() // what was heard until now belongs to the settings until now
+    ways = next
+    tuner.apply(next.sound)
+    car.setAudioAttributes(MUSIC, !next.mix)
+    even()
+    tell()
+  }
+  /** Brings the song to the loudness of all others, when that is wanted. */
+  private fun even() {
+    val uri = if (ways.normalise) car.currentMediaItem?.mediaId?.substringAfter(CarLibrary.IN).orEmpty() else ""
+    if (tuner.song == uri) return
+    tuner.song = uri
+    tuner.channels.level = 1f
+    if (uri.isNotEmpty()) loudness.value.ask(uri) { main.post { if (tuner.song == uri) tuner.channels.level = it } }
+  }
+  private fun measure() { if (car.duration != C.TIME_UNSET) length = car.duration }
+  private fun note() = diary.note(car.currentPosition, length)
+  /** Now and then, so that little is lost if Android ends the app. */
+  private val noting = object : Runnable { override fun run() { note(); main.postDelayed(this, 60_000) } }
+
   /** The widget began it, not a car. Then the app takes over when it opens. */
   private var small = false
   private fun tell() {
@@ -141,7 +182,7 @@ class CarService : MediaLibraryService() {
     if (now == null || (session?.player !== car && !car.playWhenReady)) return LumenWidget.showAlone(this, null)
     val data = now.mediaMetadata
     val uri = now.mediaId.substringAfter(CarLibrary.IN)
-    LumenWidget.showAlone(this, Track("media:$uri", data.title?.toString().orEmpty(), data.artist?.toString().orEmpty(), LumenWidget.going(car), car.hasNextMediaItem(), car.hasPreviousMediaItem(), null, uri))
+    LumenWidget.showAlone(this, Track(if (ways.hidden) "" else "media:$uri", data.title?.toString().orEmpty(), data.artist?.toString().orEmpty(), LumenWidget.going(car), car.hasNextMediaItem(), car.hasPreviousMediaItem(), null, uri))
   }
   private fun begin(id: String, position: Long, shuffled: Boolean, failed: () -> Unit) {
     val found = work.submit(Callable { queue(id, position) ?: queue(CarLibrary.SONGS) ?: throw UnsupportedOperationException("No songs") })
@@ -186,22 +227,45 @@ class CarService : MediaLibraryService() {
     super.onCreate()
     setMediaNotificationProvider(DefaultMediaNotificationProvider.Builder(this).setNotificationId(NOTE).build().apply { setSmallIcon(R.drawable.lumen_play) })
     car = ExoPlayer.Builder(this)
-      .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
+      .setAudioAttributes(MUSIC, true)
       .setHandleAudioBecomingNoisy(true).setWakeMode(C.WAKE_MODE_LOCAL).build()
     car.addListener(object : Player.Listener {
-      override fun onMediaItemTransition(item: MediaItem?, reason: Int) = remember()
+      override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+        if (old.mediaItem?.mediaId != new.mediaItem?.mediaId) diary.note(old.positionMs, length, reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION)
+        else diary.moved(old.positionMs, new.positionMs)
+      }
+      override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+        // The next song is often read before it begins.
+        length = 0
+        measure()
+        diary.open(item?.mediaId?.substringAfter(CarLibrary.IN).orEmpty(), item?.mediaMetadata?.title?.toString().orEmpty(), item?.mediaMetadata?.artist?.toString().orEmpty(), car.currentPosition)
+        even()
+        remember()
+      }
+      override fun onPlaybackStateChanged(state: Int) {
+        measure()
+        if (state == Player.STATE_ENDED) diary.note(length, length, true)
+      }
+      override fun onIsPlayingChanged(isPlaying: Boolean) {
+        measure()
+        main.removeCallbacks(noting)
+        if (isPlaying) main.postDelayed(noting, 60_000)
+      }
       // Not for each hitch: writing holds up the buttons of the widget.
-      override fun onPlayWhenReadyChanged(on: Boolean, reason: Int) { if (!on) remember() }
+      override fun onPlayWhenReadyChanged(on: Boolean, reason: Int) { if (!on) { note(); remember() } }
       override fun onShuffleModeEnabledChanged(on: Boolean) { session?.setMediaButtonPreferences(buttons()) }
+      override fun onTimelineChanged(timeline: Timeline, reason: Int) = measure()
       override fun onEvents(player: Player, events: Player.Events) { if (events.containsAny(Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_MEDIA_METADATA_CHANGED, Player.EVENT_TIMELINE_CHANGED)) tell() }
       // One bad file does not end the music.
       override fun onPlayerError(error: PlaybackException) { if (car.hasNextMediaItem()) { car.seekToNextMediaItem(); car.prepare() } }
     })
+    tuner = Tuner(car)
     session = MediaLibrarySession.Builder(this, car, Answers()).setId("lumen-car").setMediaButtonPreferences(buttons()).apply {
       packageManager.getLaunchIntentForPackage(packageName)?.let { setSessionActivity(PendingIntent.getActivity(this@CarService, 1, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)) }
     }.build()
     running = this
     follow()
+    follow(ways(this))
   }
 
   override fun onGetSession(controllerInfo: ControllerInfo): MediaLibrarySession? = session
@@ -214,11 +278,15 @@ class CarService : MediaLibraryService() {
   override fun onDestroy() {
     running = null
     main.removeCallbacks(clear)
+    main.removeCallbacks(noting)
+    note()
     remember()
     LumenWidget.showAlone(this, null)
     followed?.removeListener(appBegins)
     session?.release()
     session = null
+    tuner.close()
+    if (loudness.isInitialized()) loudness.value.close()
     car.release()
     work.shutdown()
     super.onDestroy()
@@ -266,6 +334,7 @@ class CarService : MediaLibraryService() {
   /** Where the music stopped, for the next drive. */
   private fun remember() {
     val now = car.currentMediaItem ?: return
+    if (ways.hidden) return
     // What was all but over begins again.
     LumenWidget.stopped(this, now.mediaId.substringAfter(CarLibrary.IN), car.currentPosition.takeUnless { car.duration != C.TIME_UNSET && it > car.duration - 10000 } ?: 0)
     store.edit().putString("song", now.mediaId).putLong("at", car.currentPosition).putBoolean("shuffle", car.shuffleModeEnabled).apply()
@@ -345,6 +414,7 @@ class CarService : MediaLibraryService() {
   companion object {
     /** Not the number that the app uses for its own. */
     private const val NOTE = 1002
+    private val MUSIC = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
     private val SHUFFLE = SessionCommand("app.lumen.car.SHUFFLE", Bundle.EMPTY)
     private val CARS = setOf("com.google.android.projection.gearhead", "com.google.android.carassistant", "com.google.android.googlequicksearchbox", "com.android.car.media", "com.google.android.apps.automotive.templates.host", "com.android.systemui")
     private var running: CarService? = null
@@ -385,6 +455,17 @@ class CarService : MediaLibraryService() {
       }
       return true
     }
+    private fun ways(context: Context) = Ways.from(context.getSharedPreferences("lumen-car", Context.MODE_PRIVATE).getString("ways", "").orEmpty())
+    /** How the viewer wants music to play, for when the app is away. Only on the main thread. */
+    fun follow(context: Context, json: String) {
+      val store = context.getSharedPreferences("lumen-car", Context.MODE_PRIVATE)
+      if (store.getString("ways", "") == json) return
+      store.edit().putString("ways", json).apply()
+      running?.follow(Ways.from(json))
+    }
+    /** What was heard while the app was away, as a list. Each part is given once. Only on the main thread. */
+    fun heard(context: Context, done: (String) -> Unit) { running?.note(); DiaryFile.take(context.applicationContext, done) }
+
     /** What the widget began and still plays, for the app to go on with. Null when a car plays. */
     fun give(): Bundle? = running?.takeIf { it.small && it.car.playWhenReady && it.session?.player === it.car }?.car?.let { on ->
       val uri = on.currentMediaItem?.mediaId?.substringAfter(CarLibrary.IN) ?: return null

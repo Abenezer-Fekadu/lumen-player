@@ -320,6 +320,19 @@ export interface HistoryEntry {
   finished: boolean;
 }
 
+/** A stretch of listening that happened outside the player, for `player.addListened`. Times in seconds. */
+export interface Listened {
+  item: MediaItem;
+  /** When it ended, in milliseconds since 1970. */
+  at: number;
+  /** Where the song was by then. */
+  time: number; duration: number; finished: boolean;
+  /** How long this stretch was, and how long the song was heard by then in all. */
+  seconds: number; heard: number;
+  /** The song counts as played: with this stretch, and by now. */
+  play: boolean; counted: boolean;
+}
+
 export interface PlayerState extends EngineState {
   status: 'idle' | 'loading' | 'ready' | 'error';
   /** What the viewer asked for; stays true while buffering. */

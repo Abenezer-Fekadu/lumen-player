@@ -268,6 +268,7 @@ function App({ saved }: { saved: PlayerOptions }) {
     return [{ id: 'hearts', title: 'Favourites', songs: songs(hearts) }, ...lists.all.map((p) => ({ id: p.id, title: p.name, songs: songs(p.entries) }))].filter((s) => s.songs.length);
   }, [hearts, lists.all]);
   useEffect(() => { car?.keep(drive); }, [drive]);
+  useEffect(() => car?.follow(player), [player]);
   useEffect(() => widget.onResume(setResume), []);
   useEffect(() => {
     if (!resume || (Platform.OS === 'android' && (phone.access === null || phone.songAccess === null))) return;
@@ -276,18 +277,27 @@ function App({ saved }: { saved: PlayerOptions }) {
     void player.history().then((list) => { const last = list.find((e) => e.key === resume); if (last) void again(last); });
   }, [resume, phone.access, phone.songAccess]); // eslint-disable-line react-hooks/exhaustive-deps
   // Music that the widget began without the app goes on here once the app is opened, where it is by then.
-  const follow = useRef(() => {});
-  follow.current = () => {
-    if (Platform.OS !== 'android' || !phone.songs.length) return;
-    void widget.playsAlone().then((now) => {
-      const song = now && phone.songs.find((x) => x.ref === `media:${now.uri}`);
-      if (!song) return;
-      play(phone.songs, song, { at: now.at });
-      if (now.shuffled) player.setShuffle(true);
-    });
+  const follow = useRef(async () => {});
+  follow.current = async () => {
+    if (!car || Platform.OS !== 'android' || phone.songAccess === null) return;
+    const songs = new Map(phone.songs.map((x) => [x.ref, x]));
+    // First what was heard, so that a song that goes on here counts once.
+    const heard = await car.heard();
+    if (heard.length) {
+      await player.addListened(heard.map(({ uri, title, artist, ...e }) => {
+        const ref = `media:${uri}`, song = songs.get(ref);
+        return { ...e, item: song ? toItems([song])[0] : { src: uri, id: ref, ref, title, subtitle: artist || undefined, sound: true } };
+      }));
+      void readYears();
+    }
+    const now = await widget.playsAlone(), song = now && songs.get(`media:${now.uri}`), { item, wantsPlay } = player.getState();
+    // Android may say twice that the app is open.
+    if (!song || (wantsPlay && item && historyKey(item) === song.id)) return;
+    play(phone.songs, song, { at: now.at });
+    if (now.shuffled) player.setShuffle(true);
   };
-  useEffect(() => { if (AppState.currentState === 'active') follow.current(); }, [phone.songs]);
-  useEffect(() => { const sub = AppState.addEventListener('change', (s) => { if (s === 'active') follow.current(); }); return () => sub.remove(); }, []);
+  useEffect(() => { if (AppState.currentState === 'active') void follow.current(); }, [phone.songs, phone.songAccess]);
+  useEffect(() => { const sub = AppState.addEventListener('change', (s) => { if (s === 'active') void follow.current(); }); return () => sub.remove(); }, []);
   useEffect(() => { widget.paint(getTheme(look.id, look.accent)); }, [look]);
   useEffect(() => paintBars(!!c.light && !playing), [c.light, playing]);
   return (

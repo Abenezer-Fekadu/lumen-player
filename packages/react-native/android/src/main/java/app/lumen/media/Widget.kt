@@ -141,9 +141,9 @@ class LumenWidget : AppWidgetProvider() {
       val new = now != null && now.song != alone?.song
       alone = now
       settle(context)
-      if (!new || track !== alone) return
+      if (!new || track !== alone || now!!.key.isEmpty()) return
       val app = context.applicationContext
-      work.execute { val picture = coverOf(app, now!!.song); if (alone?.song == now.song) cover(app, picture) }
+      work.execute { val picture = coverOf(app, now.song); if (alone?.song == now.song) cover(app, picture) }
     }
     /** Where a song stopped that played without the app. */
     fun stopped(context: Context, song: String, at: Long) = store(context).edit().putString("stopped", song).putLong("at", at).apply()
@@ -167,7 +167,7 @@ class LumenWidget : AppWidgetProvider() {
       track = now
       if (now != null && (was?.key != now.key || was.title != now.title || was.artist != now.artist)) store(context).edit().apply {
         if (now.key.isEmpty()) { remove("key"); remove("title"); remove("artist") } else { putString("key", now.key); putString("title", now.title); putString("artist", now.artist) }
-        putString("song", now.song)
+        putString("song", if (now.key.isEmpty()) "" else now.song)
       }.apply()
       if (now?.key == "") cover(context, null)
       draw(context)
@@ -230,6 +230,8 @@ class LumenWidget : AppWidgetProvider() {
     }
     private const val FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
 
+    /** Android asks for this too, but not when the app was stopped at that moment. */
+    fun refresh(context: Context) = draw(context)
     private fun draw(context: Context) {
       val app = context.applicationContext
       work.execute {

@@ -1,6 +1,6 @@
 import { historyKey } from './history';
 import type { PlayerConfig } from './config';
-import type { MediaItem, PlayerState, StorageAdapter } from './types';
+import type { Listened, MediaItem, PlayerState, StorageAdapter } from './types';
 
 /** What was listened to in one year. It never leaves the device. */
 interface Kept { since: number; songs: Record<string, [plays: number, seconds: number, title: string, artist: string, ref: string]>; months: number[]; hours: number[] }
@@ -53,6 +53,8 @@ export class Tally {
   private waiting = 0;
   private seen = 0;
   private job: Promise<void> = Promise.resolve();
+  /** What was just heard elsewhere. If it goes on here, it is still the same time of listening. */
+  private before: Listened | null = null;
 
   constructor(private config: () => PlayerConfig, private now = () => Date.now()) {}
 
@@ -60,7 +62,13 @@ export class Tally {
     const now = this.now(), on = (x: PlayerState) => !x.paused && !x.waiting;
     if (s.item && this.item && historyKey(s.item) !== historyKey(this.item) || (!s.item && this.item)) this.close();
     if (!s.item?.sound || !this.config().remember.plays || this.config().incognito || s.item.private) { this.item = null; return; }
-    if (!this.item) { this.heard = 0; this.counted = false; this.seen = now; }
+    if (!this.item) {
+      const { before } = this, same = before && historyKey(before.item) === historyKey(s.item) && now - before.at < 60_000;
+      this.heard = same ? before.heard : 0;
+      this.counted = !!same && before.counted;
+      this.seen = now;
+      this.before = null;
+    }
     this.item = s.item;
     const moved = s.currentTime - was.currentTime;
     if (moved && historyKey(s.item) === historyKey(was.item ?? s.item)) {
@@ -82,15 +90,27 @@ export class Tally {
   }
   /** Writes down what is left. */
   close(over = true) { if (this.item && this.waiting >= 1) this.keep(false); if (over) { this.item = null; this.waiting = 0; } }
+  /** Counts what was heard elsewhere. */
+  include(list: Listened[]) {
+    if (!this.config().remember.plays) return;
+    for (const e of list) this.write(e.item, e.seconds, e.heard, e.play, new Date(e.at));
+    const last = list[list.length - 1];
+    if (last && !last.finished) this.before = last;
+  }
   private keep(play: boolean) {
-    const { storage } = this.config(), item = this.item, seconds = this.waiting, at = new Date(this.now());
+    const seconds = this.waiting;
     this.waiting = 0;
-    if (!storage || !item) return;
+    if (this.item) this.write(this.item, seconds, this.heard, play, new Date(this.now()));
+  }
+  private write(item: MediaItem, seconds: number, heard: number, play: boolean, at: Date) {
+    const { storage } = this.config();
+    if (!storage) return;
     const key = historyKey(item);
     this.job = this.job.then(async () => {
       const year = at.getFullYear(), kept = (await read(storage, year)) ?? none(at.getTime()), old = kept.songs[key];
       // What was only tried does not make a list of songs, but its time does count once it is there.
-      if (old || play) kept.songs[key] = [(old?.[0] ?? 0) + (play ? 1 : 0), Math.round((old?.[1] ?? 0) + seconds), item.title ?? '', item.subtitle ?? '', item.ref ?? ''];
+      // Its own time then includes what was heard of it before it counted.
+      if (old || play) kept.songs[key] = [(old?.[0] ?? 0) + (play ? 1 : 0), Math.round(old ? old[1] + seconds : Math.max(seconds, heard)), item.title ?? '', item.subtitle ?? '', item.ref ?? ''];
       kept.months[at.getMonth()] = Math.round(kept.months[at.getMonth()] + seconds);
       kept.hours[at.getHours()] = Math.round(kept.hours[at.getHours()] + seconds);
       const all = Object.entries(kept.songs);
