@@ -2,6 +2,8 @@
 
 A video player for links and local files. Use it as a finished app, or put it inside your own web, React Native, Flutter or native app. One configuration format works everywhere.
 
+**[Website, downloads and guide](https://lumen-hoshi-web.vercel.app/lumen/)**
+
 | You are building with | Use | Plays with |
 | --- | --- | --- |
 | Any website or web framework | `packages/web` | The browser's `<video>`, with [hls.js](https://github.com/video-dev/hls.js) and [dash.js](https://github.com/Dash-Industry-Forum/dash.js) loaded only when needed |
